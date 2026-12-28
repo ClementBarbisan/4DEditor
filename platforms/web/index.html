@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>@TITLE@</title>
+<style>
+html, body { margin: 0; height: 100%; background: #0d0e12; color: #e8e9ee; font: 16px/1.5 system-ui, sans-serif; overflow: hidden }
+#canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; outline: none }
+#panel { position: fixed; left: 50%; bottom: 12%; transform: translateX(-50%); padding: 16px 24px; background: rgba(13, 14, 18, .82); border-radius: 10px; text-align: center; max-width: 80vw }
+#panel button { font: inherit; color: inherit; background: #6a4db8; border: 0; border-radius: 6px; padding: 8px 18px; margin: 10px 4px 0; cursor: pointer }
+#panel button:focus-visible { outline: 2px solid #c9b6ff; outline-offset: 2px }
+#panel[hidden] { display: none }
+</style>
+</head>
+<body>
+<canvas id="canvas" tabindex="0"></canvas>
+<div id="panel" role="status"><span id="text">Loading…</span><div id="buttons" hidden><button id="play">Play</button><button id="restart">Start again</button></div></div>
+<script>
+var panel = document.getElementById("panel"), text = document.getElementById("text"), buttons = document.getElementById("buttons"), canvas = document.getElementById("canvas"), begun = false;
+window.gameState = function (playing, error) {
+    panel.hidden = playing; if (playing) begun = true;
+    text.textContent = error || (begun ? "Paused" : "Click to play. Esc releases the mouse."); buttons.hidden = !!error; document.getElementById("restart").hidden = !begun;
+};
+// Some browsers and embedded pages refuse to hold the mouse. The game then follows the free pointer, and Esc pauses.
+function start() { canvas.focus(); var free = function () { if (!document.pointerLockElement) Module._PlayUnlocked(1); }; try { var p = canvas.requestPointerLock(); if (p && p.catch) p.catch(free); } catch (e) { free(); } }
+document.addEventListener("pointerlockerror", function () { Module._PlayUnlocked(1); });
+document.getElementById("play").onclick = start; canvas.addEventListener("mousedown", function () { if (!panel.hidden) start(); });
+document.getElementById("restart").onclick = function () { Module._RestartGame(); start(); };
+document.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+var Module = {
+    canvas: canvas,
+    preRun: [function () {
+        var files = window.GAME_FILES || {};
+        for (var path in files) {
+            var parts = ("game/" + path).split("/"), dir = ""; parts.pop();
+            parts.forEach(function (p) { dir += "/" + p; if (!Module.FS.analyzePath(dir).exists) Module.FS.mkdir(dir); });
+            var s = atob(files[path]), data = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) data[i] = s.charCodeAt(i);
+            Module.FS.writeFile("/game/" + path, data);
+        }
+        window.GAME_FILES = null;
+    }],
+    onAbort: function () { window.gameState(false, "The game stopped because of a problem. Reload the page to start again."); }
+};
+</script>
+<script src="game.js"></script>
+<script src="player.js"></script>
+</body>
+</html>

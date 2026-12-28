@@ -1,0 +1,137 @@
+#pragma once
+#include "../engine/Animation.h"
+#include "../engine/Components.h"
+#include "../engine/Physics4D.h"
+#include "../engine/Script.h"
+#include "../engine/Sound.h"
+#include "GameView.h"
+#include "Projects.h"
+#include <functional>
+#include <string>
+#include <vector>
+
+// Options for automated runs, see README.
+struct EditorStartup {
+    std::string platform, graphics, scene, select, focusTab, mode, tool, buildTo, script, material, import, animation;
+    bool play = false, hasCam = false, vr = false, vrSimulated = false;
+    Vec4 camPos; float yaw = 0, pitch = 0, turnW = 0;
+};
+
+class Editor {
+public:
+    Editor(); ~Editor();
+    void Init(Renderer* renderer, const std::string& projectRoot, const std::string& editorHome, const EditorStartup& start);
+    void Frame(float dt);
+    void RequestExit();
+    void ImportFiles(const std::vector<std::string>& paths);   // dropped onto the window
+    bool wantsExit = false; std::string nextProject;       // open this one after the exit
+    std::string WindowTitle() const;
+    std::string Describe() const;              // one-line state summary for automated runs
+
+private:
+    enum class Tool { Select, Move, Rotate, Scale };
+    enum class Play { Stopped, Playing, Paused };
+
+    // Editor.cpp
+    void MenuBar(); void Toolbar(); void StatusBar(); void DockLayout(ImGuiID dock); void Shortcuts();
+    void HierarchyPanel(); void HierarchyNode(GameObject& o);
+    void ProjectPanel(); void ConsolePanel(); void BuildDialog(); void UnsavedDialog();
+    void CreateMenu(GameObject* parent);
+    GameObject* Spawn(const std::string& name, GameObject* parent);
+    void NewScene(); bool OpenScene(const std::string& path); bool Save(bool as); void Guard(std::function<void()> action);
+    void StartPlay(); void StopPlay(); void SetPaused(bool p);
+    std::vector<std::string> SceneFiles() const;         // every scene in the project, sorted
+    static std::string SceneName(const std::string& path);
+    void SwitchSceneIfRequested();
+    struct BuildSettings { std::vector<std::string> scenes; std::string start, name; bool fullscreen = false, vr = false, vulkan = false; int target = 0; };   // scenes and start are paths
+    bool BuildGame(const BuildSettings& b, const std::string& folder, bool run, std::string& message);
+    BuildSettings LoadBuildSettings() const; void SaveBuildSettings();
+    void OpenBuildDialog(const std::string& startScene = "");
+    void Changed() { dirty = true; }
+    void CommitUndo(); void Undo(); void Redo(); void Restore(const std::string& snapshot);
+    void DeleteSelection(); void DuplicateSelection(); void SaveAsPrefab(GameObject& o); GameObject* InstantiatePrefab(const std::string& path);
+    GameObject* Primary() const { return selection.empty() ? nullptr : scene.Find(selection.back()); }
+    bool IsSelected(uint64_t id) const { return std::find(selection.begin(), selection.end(), id) != selection.end(); }
+    void Select(uint64_t id, bool toggle = false);
+    std::vector<GameObject*> SelectedRoots() const;      // selected objects without a selected ancestor
+
+    // SceneView.cpp
+    void ScenePanel(float dt); void GamePanel(); void PreviewPanel(float dt);
+    void FlyCamera(float dt); void Focus(); void Gizmo(const Camera4& cam, ImVec2 pos, ImVec2 size, bool hovered);
+    void AxisWidget(const Camera4& cam, ImVec2 centre, float r); void WRuler(ImVec2 pos, ImVec2 size);
+    void Icons(const Camera4& cam, ImVec2 pos, ImVec2 size); void Pick(const Camera4& cam, ImVec2 pos, ImVec2 size); uint64_t ObjectAt(const Camera4& cam, ImVec2 pos, ImVec2 size, bool icons) const;
+    Camera4 SceneCamera() const; float ShaderTime() const;
+
+    // Inspector.cpp
+    void InspectorPanel();
+
+    // MaterialPanel.cpp
+    struct Step { std::string scene, material, text, animation; };  // undo: a whole scene, or the text of one material or animation
+    int MaterialUsers(const std::string& name) const; void SetMaterial(GameObject& o, const std::string& name); void SetTexture(GameObject& o, const std::string& texture);
+    std::string ImportSound(const std::string& path); void PreviewSound(const std::string& name); uint64_t previewVoice = 0; std::string previewedSound;
+    std::string ImportImage(const std::string& path); void NewMaterialDialog(); ImTextureID MaterialThumbnail(const std::string& name);
+    void MaterialChanged(const std::string& name, const std::string& before); void CommitMaterial(); void SwapMaterial(Step& s);
+    void OpenNewMaterial(uint64_t target) { openNewMaterial = true; newMaterialTarget = target; newMaterialName[0] = 0; }
+    bool EditMaterial(const std::string& name);
+    void AddPlayerController(GameObject& o, const std::string& type);
+
+    // ModelPanel.cpp
+    GameObject* AddModel(const std::string& name, GameObject* parent); void OpenImportModel(const std::string& path); void OpenModel(const std::string& name); void ModelDialog(); bool ImportModelFile(const std::string& path, bool place, bool falls);
+
+    // ParticlePanel.cpp
+    void ParticlePanel(); void PreviewParticles(float dt); void SpawnParticles(int preset, GameObject* parent);
+
+    // AnimationPanel.cpp
+    struct Original { uint64_t id; std::string component, field, material; AnimatedField value; Mat4 rotation; std::shared_ptr<Surface> look; };   // look: with `material`, for objects that share one
+    struct AnimationView { uint64_t object = 0; std::string clip; bool model = false, shown = false, playing = false, record = false, grabbed = false; float time = 0, from = 0, span = 0, length = 0; int track = -1, key = -1; };
+    void AnimationPanel(float dt); void OpenAnimation(const std::string& name); void OpenAnimationAt(const std::string& what); void HideAnimation(); void ShowAnimation(GameObject& root); void PutOriginals(bool swap); void Remember(GameObject& root); std::string SceneText();
+    AnimationClip* EditClip(); void CommitAnimation(); void SwapAnimation(Step& s); void SetKey(const std::string& object, const AnimatedField& f, const AnimatedField* before);
+    AnimationView anim; std::vector<Original> originals; std::map<std::string, AnimatedField> seen; std::string animationDirty, animationBefore; bool animationFocused = false; char newAnimationName[64] = "";
+
+    // ScriptPanel.cpp
+    struct OpenScript;
+    void ScriptPanel(); void CodeEditor(OpenScript& s); void NewScriptDialog();
+    void OpenScriptFile(const std::string& name, int line = 0); bool OpenScriptFromMessage(const std::string& message, bool dryRun);
+    bool SaveScript(OpenScript& s); bool SaveAllScripts(); bool AnyScriptModified() const;
+    void ReloadScript(const std::string& name); void AttachScript(GameObject& o, const std::string& name);
+    void OpenNewScript(bool attach) { openNewScript = true; attachNewScript = attach; newKind = 0; newScriptName[0] = 0; }
+
+    // GraphPanel.cpp
+    struct OpenGraph;
+    void GraphPanel(float dt); void GraphCanvas(OpenGraph& g); void GraphPreview(OpenGraph& g, float width, float dt); void GraphAddMenu(OpenGraph& g);
+    void OpenGraphFile(const std::string& name); bool SaveGraph(OpenGraph& g); bool SaveAllGraphs(); bool AnyGraphModified() const;
+    void OpenNewShader(bool fullscreen, bool graph = false) { openNewScript = true; newKind = (fullscreen ? 2 : 1) + (graph ? 2 : 0); newScriptName[0] = 0; }
+    ScriptInfo CheckCode(const std::string& name, const std::string& text);
+
+    Renderer* renderer = nullptr;
+    std::string root, home, scenePath; ProjectWindow projects;       // root: the project; home: where the editor is
+    Scene scene; Physics4D physics;
+    Play play = Play::Stopped; bool stepOnce = false, playInVR = false, vrSimulated = false; std::string vrProblem; std::string editSnapshot; std::vector<uint64_t> editSelection;
+    std::vector<uint64_t> selection;
+    std::vector<Step> undo, redo; std::string current, saved; bool dirty = false;
+    std::function<void()> pending; bool openUnsaved = false, exiting = false;
+
+    RenderStats sceneStats;
+    RenderTarget sceneRT, gameRT, previewRT, insetRT, particleRT;
+    bool particlesPaused = false; float particleSpeed = 1, particleYaw = 0, particlePitch = -12, particleZoom = 5, particleW = 0;
+    Vec4 camPos{ -7, 6, -15, 0 }; Mat4 camHeading = RotatePlane(XZ, -24 * kDeg); float camPitch = -17, camSpeed = 8; bool flying = false;
+    ViewMode viewMode = ViewMode::Slice; bool showGrid = true, showGhosts = true, showShadows = true, showEffects = true;
+    Tool tool = Tool::Move; bool localSpace = false; float snap = 0.5f, snapAngle = 15; bool snapping = false;
+
+    int gizmoHot = -1, gizmoActive = -1; ImVec2 gizmoMouse, gizmoDir; float gizmoUnits = 0; Vec4 gizmoA, gizmoB;
+    struct Grab { uint64_t id; Vec4 pos; Mat4 rot; Vec4 scale; }; std::vector<Grab> grabs;
+
+    bool previewSpin = true; int previewMode = 2; Mat4 previewRot;
+    char filter[64] = ""; uint64_t renaming = 0; char renameText[128] = ""; bool renameFocus = false;
+    std::string selectedMaterial, materialDirty, materialBefore; int previewShape = 0; bool openNewMaterial = false; uint64_t newMaterialTarget = 0; char newMaterialName[64] = "";
+    struct Thumbnail { RenderTarget target; std::string text; }; std::map<std::string, Thumbnail> thumbnails; double nextRefresh = 0;
+    std::string projectDir;
+    std::vector<std::string> modelFiles; std::string modelProblem; int modelShape = 0, modelTriangles = 3000, modelParts = 12; float modelThickness = 0.6f, modelTwist = 0; bool modelPlace = true, modelFalls = false;   // the import window
+    std::string assetDir; bool showLog[3] = { true, true, true };
+    bool openBuild = false; BuildSettings build; char buildName[64] = ""; char buildFolder[512] = ""; std::string buildMessage;
+    std::vector<std::unique_ptr<OpenScript>> scripts; std::string activeScript, closingScript; bool scriptFocused = false, showReference = true;
+    std::vector<std::shared_ptr<OpenGraph>> graphs; std::string activeGraph; bool graphFocused = false; char nodeFilter[64] = "";
+    bool openNewScript = false, attachNewScript = false; int newKind = 0;   // 0 script, 1 material shader, 2 fullscreen shader, 3 and 4 the same as graphs
+    char newScriptName[64] = "", referenceFilter[64] = "";
+    std::string focusTab; int focusDelay = 0, settle = 0; bool resetLayout = false, showDemo = false, openAbout = false;
+};

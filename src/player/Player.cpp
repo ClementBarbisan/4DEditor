@@ -1,0 +1,40 @@
+#include "Player.h"
+#include "../engine/Assets.h"
+#include "../engine/Log.h"
+#include "../engine/Sound.h"
+#include "../engine/VR.h"
+#ifdef ENGINE_VULKAN
+#include "backends/imgui_impl_vulkan.h"
+#else
+#include "backends/imgui_impl_opengl3.h"
+#endif
+#include <algorithm>
+
+bool Player::Load(const std::string& name) {
+    std::string err, text; Json j; if (!ReadTextFile(root + "/scenes/" + name + ".scene4d", text) || !Json::Parse(text, j, err)) { LOG_ERROR("Could not load the scene %s %s", name.c_str(), err.c_str()); return false; }
+    scene.SwitchTo(j); physics.Reset(); return true;
+}
+void Player::Restart() { Audio::StopAll(); scene.Clear(); Load(start); menu = false; }
+bool Player::Init(const std::string& folder, std::string& error) {
+    root = folder; Assets::SetRoot(root); std::string text, e; Json game, shaders;
+    if (!ReadTextFile(root + "/game.json", text) || !Json::Parse(text, game, e) || !ReadTextFile(root + "/shaders.json", text) || !Json::Parse(text, shaders, e)) { error = "The game's files are missing or damaged."; return false; }
+    if (auto* f = game.Find("start")) start = f->StringOr(""); if (auto* f = game.Find("title")) title = f->StringOr("Game"); if (auto* f = game.Find("fullscreen")) fullscreen = f->BoolOr(false);
+    IMGUI_CHECKVERSION(); ImGui::CreateContext(); ImGuiIO& io = ImGui::GetIO(); io.IniFilename = nullptr; 
+#ifdef _WIN32
+    if (!io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeui.ttf"))
+#endif
+    io.Fonts->AddFontDefaultVector();
+    ImGui::GetStyle().FontSizeBase = 18; ImGui::StyleColorsDark();
+#ifdef ENGINE_VULKAN
+    auto& v = Vk::Get(); ImGui_ImplVulkan_InitInfo i{}; i.ApiVersion = VK_API_VERSION_1_1; i.Instance = v.instance; i.PhysicalDevice = v.gpu; i.Device = v.device; i.QueueFamily = v.family; i.Queue = v.queue; i.DescriptorPoolSize = 32; i.MinImageCount = 2; i.ImageCount = 16; i.PipelineInfoMain.RenderPass = Renderer::FlatPass(); i.PipelineInfoMain.MSAASamples = VK_SAMPLE_COUNT_1_BIT;      // text is drawn up to twice for each of the 4 frames on their way
+    const bool gui = ImGui_ImplVulkan_LoadFunctions(VK_API_VERSION_1_1, [](const char* n, void*) { return Vk::Get().proc(Vk::Get().instance, n); }) && ImGui_ImplVulkan_Init(&i);
+#else
+    const bool gui = ImGui_ImplOpenGL3_Init("#version 300 es");
+#endif
+    if (!gui || !renderer.Init(shaders)) { error = "The graphics could not be started."; return false; }
+    if (!Load(start)) { error = "The first scene is missing or damaged."; return false; } return true;
+}
+void Player::Update(float dt, bool input) {
+    Audio::SetPaused(menu); struct AtEnd { float dt; ~AtEnd() { Audio::Tick(dt); } } sound{ dt }; scene.gameInput = input && !menu; if (menu) return; dt = std::min(dt, 0.1f); scene.Update(dt); physics.Update(scene, dt);
+    if (!scene.nextScene.empty()) { std::string n = std::move(scene.nextScene); scene.nextScene.clear(); Load(n); }
+}

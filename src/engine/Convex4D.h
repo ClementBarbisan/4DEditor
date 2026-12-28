@@ -1,0 +1,42 @@
+// Exact collision between convex 4D shapes: polytopes from their cells, curved shapes from formulas.
+#pragma once
+#include "Math4D.h"
+#include <string>
+#include <utility>
+#include <vector>
+
+struct ConvexShape {
+    enum Kind { Polytope, Ball, Spherinder, Cubinder, Duocylinder, Hypercone };
+    struct Plane { Vec4 n; float d; };         // dot(n, p) <= d inside; the flat cells of the shape
+    Kind kind = Polytope;
+    std::vector<Vec4> verts;                   // polytopes only
+    std::vector<std::pair<int, int>> edges;    // polytopes only
+    std::vector<Plane> planes;
+    float bound = 0;                           // radius around the local origin
+    Vec4 centroid, moment;                     // centre of mass, and mean squared distance from it per axis
+};
+const ConvexShape* GetConvexShape(const std::string& mesh);   // nullptr if the mesh is not convex
+// Objects that are not convex, such as rings, as a set of convex parts with the mass of the whole. nullptr if the mesh has none.
+struct ConvexSet {
+    struct Part { ConvexShape shape; float round = 0; Vec4 centre; float reach = 0, inner = 0; };   // reach: a ball around centre that holds the part, inner: one inside it
+    std::vector<Part> parts; Vec4 centroid, moment; float bound = 0;
+};
+const ConvexSet* GetConvexSet(const std::string& mesh);
+void ForgetConvex(const std::string& mesh);                    // after a mesh has changed
+const ConvexShape* PointShape();                              // with a radius: a hypersphere
+
+struct ConvexInstance {
+    const ConvexShape* shape = nullptr;
+    Vec4 origin; Mat4 rot; Vec4 scale{ 1, 1, 1, 1 };
+    float radius = 0;                          // rounds the shape outwards
+};
+struct ConvexContact { Vec4 p; float depth; };
+
+Vec4 ConvexSupport(const ConvexInstance& s, const Vec4& dir);  // farthest point in a direction
+// Points spread around the farthest feature: the corners of a flat cell, the rim of a disc, or nearly one point.
+void ConvexFeature(const ConvexInstance& s, const Vec4& dir, float spread, std::vector<Vec4>& out);
+// Where a line enters and leaves the shape (its rounding radius is ignored). normal: the surface at the entry.
+bool RaycastConvex(const ConvexInstance& s, const Vec4& from, const Vec4& dir, float& enter, float& leave, Vec4& normal);
+// Smallest movement that separates the shapes: b must move by n * depth. Returns false when they do not touch;
+// n is then a direction that separates them; with `nearest`, for shapes with a radius, it is the one of the shortest gap.
+bool CollideConvex(const ConvexInstance& a, const ConvexInstance& b, Vec4& n, float& depth, std::vector<ConvexContact>& contacts, bool nearest = false);

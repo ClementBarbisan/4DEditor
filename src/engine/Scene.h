@@ -1,0 +1,174 @@
+// GameObject / Component model, scene serialization and the component registry.
+#pragma once
+#include "Json.h"
+#include "Math4D.h"
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+class Scene;
+struct GameObject;
+
+// A value that a Lua script or a shader exposes to the inspector.
+struct ScriptProperty {
+    enum Type { Number, Bool, String, Vector, Color, Texture };   // Texture: a file name in `text`
+    std::string name; Type type = Number;
+    float number = 0; bool flag = false; std::string text; Vec4 vec; float min = 0, max = 0;   // min == max: unbounded
+};
+struct ScriptRuntime;
+
+// A value that changes over the life of a particle: keys sorted by time, 0 to 1. Numbers use only v.x.
+struct ParticleKey { float t = 0; Vec4 v; };
+namespace ParticleKeys {
+Vec4 At(const std::vector<ParticleKey>& keys, float t);
+std::string Text(const std::vector<ParticleKey>& keys, bool color);          // "0:1; 0.5:0.2" or "0:1,0.5,0.2,1; ..."
+bool Parse(const std::string& text, std::vector<ParticleKey>& keys, bool color);   // leaves keys alone if the text is wrong
+}
+
+// Every component describes its fields once in Reflect(). Saving, loading, undo and the
+// inspector are all visitors over that description.
+struct Visitor {
+    virtual ~Visitor() = default;
+    virtual void Float(const char* name, float& v, float speed = 0.05f, float min = 0, float max = 0) = 0;  // min==max: unbounded
+    virtual void Bool(const char* name, bool& v) = 0;
+    virtual void Vector(const char* name, Vec4& v, float speed = 0.05f) = 0;
+    virtual void Planes(const char* name, Angles6& v) = 0;
+    virtual void Color(const char* name, Vec4& v) = 0;
+    virtual void Enum(const char* name, int& v, const char* const* names, int count) = 0;
+    virtual void Text(const char* name, std::string& v) = 0;
+    virtual void MeshRef(const char* name, std::string& v) = 0;
+    virtual void SceneRef(const char* name, std::string& v) = 0;    // name of another scene, checked when building a game
+    virtual void ScriptRef(const char* name, std::string& v) = 0;   // Lua file, checked when building a game
+    virtual void Properties(std::vector<ScriptProperty>& v) = 0;
+    virtual void MaterialRef(const char* name, std::string& v) { Text(name, v); }
+    virtual void TextureRef(const char* name, std::string& v) { Text(name, v); }
+    virtual void SoundRef(const char* name, std::string& v) { Text(name, v); }
+    virtual void ClipRef(const char* name, std::string& v, bool /*of a model*/) { Text(name, v); }      // an animation, or one that came with the model
+    virtual void ShaderRef(const char* name, std::string& v, bool /*fullscreen*/) { Text(name, v); }   // its properties follow with Properties()
+    virtual void Int(const char* name, int& v, int min, int max) { float f = (float)v; Float(name, f, 0.1f, (float)min, (float)max); v = (int)std::lround(f); }
+    virtual void Keys(const char* name, std::vector<ParticleKey>& v, bool color) { std::string s = ParticleKeys::Text(v, color); Text(name, s); ParticleKeys::Parse(s, v, color); }
+    virtual bool Interactive() const { return false; }              // the inspector: fields without effect may be left out
+};
+
+struct Component {
+    GameObject* owner = nullptr;
+    bool enabled = true;
+    bool started = false;
+    virtual ~Component() = default;
+    virtual const char* TypeName() const = 0;
+    virtual void Reflect(Visitor&) {}
+    virtual void Start(Scene&) {}
+    virtual void Update(Scene&, float /*dt*/) {}
+    virtual void OnCollision(Scene&, GameObject& /*other*/) {}      // first contact
+    virtual void OnCollisionExit(Scene&, GameObject& /*other*/) {}  // contact ended
+    virtual void OnAnimationEnd(Scene&, const std::string& /*clip*/) {}
+};
+
+struct ComponentType { std::string name, category; std::function<std::unique_ptr<Component>()> create; };
+std::vector<ComponentType>& ComponentTypes();
+std::unique_ptr<Component> CreateComponent(const std::string& name);
+const char* CurrentTypeName(const char* name);    // today's name of a component that was renamed
+struct ComponentRegistrar { ComponentRegistrar(const char* name, const char* category, std::function<std::unique_ptr<Component>()> f); };
+#define REGISTER_COMPONENT(T, CATEGORY) \
+    const char* T::TypeName() const { return #T; } \
+    static ComponentRegistrar s_register_##T(#T, CATEGORY, [] { return std::unique_ptr<Component>(new T()); })
+
+struct Transform4 {
+    Vec4 position;
+    Mat4 rotation;             // orthonormal
+    Vec4 scale{ 1, 1, 1, 1 };
+    Affine4 Local() const { return { rotation * Diagonal(scale), position }; }
+};
+
+struct GameObject {
+    uint64_t id = 0;
+    std::string name = "GameObject";
+    bool active = true;
+    bool destroyed = false;    // removed at the end of the frame
+    Transform4 transform;
+    GameObject* parent = nullptr;
+    std::vector<std::unique_ptr<GameObject>> children;
+    std::vector<std::unique_ptr<Component>> components;
+
+    Affine4 World() const;
+    Mat4 WorldRotation() const;                // rotation only, ignores scale
+    void SetWorldPosition(const Vec4& p);
+    void SetWorldRotation(const Mat4& r);
+    bool ActiveInHierarchy() const;
+    bool IsDescendantOf(const GameObject* o) const;
+
+    template <class T> T* Get() const {
+        for (auto& c : components) if (auto* t = dynamic_cast<T*>(c.get())) return t;
+        return nullptr;
+    }
+    template <class T> T* Add() {
+        auto c = std::make_unique<T>(); T* r = c.get(); r->owner = this;
+        components.push_back(std::move(c));
+        return r;
+    }
+    Component* Add(const std::string& type);
+};
+
+struct Environment {
+    Vec4 skyTop{ 0.16f, 0.30f, 0.62f, 1 }, skyHorizon{ 0.74f, 0.80f, 0.90f, 1 }, ground{ 0.28f, 0.27f, 0.30f, 1 };
+    float ambient = 0.55f, fogDensity = 0.006f;
+    Vec4 gravity{ 0, -9.81f, 0, 0 };
+    bool passthrough = false;                  // in VR: the cameras' view of the real room in place of the sky
+    void Reflect(Visitor& v);
+};
+
+class Scene {
+public:
+    std::string name = "Untitled";
+    Environment env;
+    std::vector<std::unique_ptr<GameObject>> roots;
+
+    // Runtime state, valid while playing.
+    float time = 0;
+    int score = 0;                             // kept when switching scenes
+    std::map<std::string, float> globals;      // free-form values for scripts, also kept when switching scenes
+    std::shared_ptr<ScriptRuntime> scripts;    // Lua state, created by the first script that starts
+    bool hold = false;                         // physics waits during this frame, for example until the real room is known
+    std::string nextScene;                     // see LoadScene
+    bool gameInput = false;                    // true when the game view has the mouse and keyboard
+    std::vector<std::string> hud;              // text lines, rebuilt by components every frame
+
+    GameObject* Create(const std::string& name, GameObject* parent = nullptr);
+    GameObject* Find(uint64_t id) const;
+    GameObject* Find(const std::string& name) const;
+    void ForEach(const std::function<void(GameObject&)>& f) const;   // depth first, all objects
+    void Destroy(GameObject& o) { o.destroyed = true; }
+    void FlushDestroyed();
+    bool Reparent(GameObject& o, GameObject* newParent);              // keeps the world position and rotation
+
+    // Switches to another scene, by file name without extension, once the current frame is finished.
+    void LoadScene(const std::string& sceneName) { nextScene = sceneName; }
+    void SwitchTo(const Json& j);              // loads j but keeps score and globals; called by the editor and the game
+    struct AssetReferences References() const; // files that objects refer to
+
+    void Update(float dt);                     // starts new components, then updates active ones
+
+    Json Save() const;
+    void Load(const Json& j);
+    static Json SaveObject(const GameObject& o);
+    GameObject* Instantiate(const Json& j, GameObject* parent = nullptr);  // assigns fresh ids
+    void Clear();
+
+private:
+    uint64_t nextId = 1;
+    mutable std::unordered_map<uint64_t, GameObject*> index; mutable bool indexStale = true;   // for Find(id)
+    std::unique_ptr<GameObject> ReadObject(const Json& j, bool keepIds);
+};
+
+struct AssetReferences { std::vector<std::string> scenes, scripts, materials, textures, shaders, meshes, animations, sounds; };
+AssetReferences ReferencesOf(const std::function<void(Visitor&)>& reflect);
+
+// A single Reflect() description to and from JSON, for assets that are not part of a scene.
+Json WriteFields(const std::function<void(Visitor&)>& reflect);
+void ReadFields(const Json& j, const std::function<void(Visitor&)>& reflect);
+bool ReadTextFile(const std::string& path, std::string& out);
+bool WriteTextFile(const std::string& path, const std::string& text);   // UTF-8 paths

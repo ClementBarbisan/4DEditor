@@ -1,0 +1,441 @@
+// The built-in code editor for Lua scripts: tabs, syntax colours, live error checking and a reference.
+#include "Editor.h"
+#include "../engine/Assets.h"
+#include "../engine/CustomShader.h"
+#include "../engine/Log.h"
+#include "../engine/ShaderGraph.h"
+#include "../engine/Script.h"
+#include "Icons.h"
+#include "Platform.h"
+#include "imgui_internal.h"
+#include <cstring>
+#include <filesystem>
+
+namespace fs = std::filesystem;
+
+struct Editor::OpenScript {
+    struct Token { int begin, end; ImU32 color; };
+    std::string name, text, saved;
+    ScriptInfo info; double checkAt = 0;             // 0: checked already
+    int cursor = 0, setCursor = -1, column = 0, line = 0;
+    bool focus = false, select = true, open = true, indexed = false, warned = false;
+    fs::file_time_type time;
+    std::vector<Token> tokens; std::vector<int> lines;
+    bool Modified() const { return text != saved; }
+    void Index();
+};
+
+namespace {
+// The panel edits scripts and shaders; the ending tells which one a file is.
+bool IsShader(const std::string& name) { return Shaders::IsGraph(name) || (name.size() > 5 && name.compare(name.size() - 5, 5, ".hlsl") == 0); }
+std::string FileOf(const std::string& name) { return (IsShader(name) ? Assets::Root() + "/shaders/" : Scripts::Folder() + "/") + name; }
+fs::path PathOf(const std::string& name) { return fs::u8path(FileOf(name)); }
+std::vector<std::string> AllFiles() { auto r = Scripts::List(); for (auto& n : Shaders::List()) r.push_back(Shaders::FileName(n)); return r; }   // graphs included
+
+const char* const kKeywords[] = { "and", "break", "do", "else", "elseif", "end", "false", "for", "function", "goto", "if", "in", "local", "nil", "not", "or", "repeat", "return", "then", "true", "until", "while" };
+const char* const kEngine[] = { "self", "scene", "input", "physics", "event", "sound", "game", "vec4", "hud", "after", "log", "print", "properties", "math", "string", "table", "start", "update", "on_collision", "on_collision_end", "on_animation_end" };
+const char* const kHlslWords[] = { "bool", "break", "color", "const", "continue", "do", "else", "false", "float", "float2", "float3", "float3x3", "float4", "float4x4", "for", "if", "in", "inout", "int", "int2", "int3", "int4", "out", "property", "range", "return", "static", "struct", "texture", "Texture2D", "true", "uint", "vector", "void", "while" };
+const char* const kHlslEngine[] = { "SurfaceInfo", "ScreenInfo", "surface", "fullscreen", "time", "Noise", "Fbm", "Hash", "SampleSurface", "ScreenColor", "ScreenDepth", "ScreenStencil", "ScreenWorld", "ScreenRay", "ToLinear", "ToScreen", "SkyColor", "gScreen", "gCamPos" };
+template <size_t N> bool In(const char* const (&list)[N], const std::string& w) { for (auto* k : list) if (w == k) return true; return false; }
+
+struct Ref { const char* group; const char* code; const char* help; };
+const Ref kShaderReference[] = {
+    { "Properties", "property float amount = 0.5 range(0, 1);\n", "A number that appears in the Inspector. The range is optional. Scripts change it with self:set(\"MeshRenderer\", \"amount\", 0.8)." },
+    { "Properties", "property color tint = (1, 0.5, 0.2);\n", "A color. Other types: vector, with four numbers, and bool, with true or false." },
+    { "Properties", "property texture image;\n", "An image from the project. Up to four per shader." },
+    { "Material shaders", "void surface(inout SurfaceInfo s)\n{\n}\n", "Runs for every visible point of a surface. It starts with the look set in the material and may change it." },
+    { "Material shaders", "s.color", "Surface color as linear light, a float3. Lighting is added afterwards." },
+    { "Material shaders", "s.emission", "Light the surface gives off, a float3. Values above 1 are fine." },
+    { "Material shaders", "s.roughness", "Also: s.specular, and s.unlit, which shows the color without lighting when it is 1." },
+    { "Material shaders", "s.opacity", "0 to 1. Needs Blend set to Cutout, Transparent or Additive in the material." },
+    { "Material shaders", "s.world", "4D position in the scene, a float4. s.position is the same in the object's own axes." },
+    { "Material shaders", "s.normal", "4D direction of the surface in the scene. May be changed to fake bumps. s.localNormal is in the object's axes." },
+    { "Material shaders", "s.facing", "1 where the surface faces the camera, 0 at its rim. s.distance is the distance to the camera." },
+    { "Material shaders", "SampleSurface(image, s, 1)", "Wraps an image around the shape; the number is the size of one repeat. Returns a float4." },
+    { "Fullscreen shaders", "float3 fullscreen(ScreenInfo s)\n{\n    return s.color;\n}\n", "Runs for every pixel of the finished image and returns its new color." },
+    { "Fullscreen shaders", "s.uv", "Place in the image, from (0, 0) at the top left to (1, 1)." },
+    { "Fullscreen shaders", "s.depth", "Distance along the view. The sky is at the far plane of the camera." },
+    { "Fullscreen shaders", "s.stencil", "The Stencil Value written by the material that is visible here, or 0." },
+    { "Fullscreen shaders", "ScreenColor(s.uv)", "The image at another place. Also: ScreenDepth, ScreenStencil, and ScreenWorld for the 4D position seen there." },
+    { "Fullscreen shaders", "1 / gScreen.xy", "Size of one pixel, to look at neighbours: ScreenColor(s.uv + float2(1, 0) / gScreen.xy)." },
+    { "Both", "time", "Seconds. Runs with the game, and always in the editor." },
+    { "Both", "Noise(p)", "Smooth random value from 0 to 1 at a float4 position. Fbm(p) has finer detail." },
+    { "Both", "lerp(a, b, k)", "Mixes two values. All other HLSL functions work as well: sin, frac, saturate, smoothstep, dot, length..." },
+};
+const Ref kReference[] = {
+    { "Events", "function start()\nend\n", "Runs once when the game starts." },
+    { "Events", "function update(dt)\nend\n", "Runs every frame. dt is the time since the last frame, in seconds." },
+    { "Events", "function on_collision(other)\nend\n", "Something started touching this object. Both need a Collider." },
+    { "Events", "function on_collision_end(other)\nend\n", "Something stopped touching this object." },
+    { "This object", "self.position", "World position, a vec4. Assign a whole vec4: self.position = vec4(0, 1, 0, 0). Changing only .x of it has no effect." },
+    { "This object", "self:move(vec4(0, 1, 0, 0) * dt)", "Moves relative to where it is now." },
+    { "This object", "self:rotate(\"XW\", 45 * dt)", "Turns by an angle in degrees, in the plane XY, XZ, YZ, XW, YW or ZW." },
+    { "This object", "self.scale", "Size along each axis, a vec4. A single number works too: self.scale = 2." },
+    { "This object", "self.rotation", "Six angles in degrees: self.rotation = { XY = 0, XW = 45 }." },
+    { "This object", "self.color", "Colour as vec4(red, green, blue, 1), each from 0 to 1. Needs a MeshRenderer." },
+    { "This object", "self.material = \"Bricks\"", "Shows a material from the project. Setting self.color afterwards changes only this object." },
+    { "This object", "self:set(\"MeshRenderer\", \"Texture Offset\", vec4(scene.time(), 0, 0, 0))", "Slides the image along the object. Other objects with the same material stay as they are." },
+    { "This object", "self.velocity", "Speed as a vec4. Needs a Rigidbody." },
+    { "This object", "self:push(vec4(0, 5, 0, 0))", "Gives the object a kick; heavier objects react less. Needs a Rigidbody." },
+    { "This object", "self.grounded", "True while standing on something. Needs a Rigidbody." },
+    { "This object", "self.forward", "Direction it faces. Also: right, up, and ana (its +W direction)." },
+    { "This object", "self.name", "Also: active, visible, mesh, parent, local_position." },
+    { "This object", "self:distance_to(other)", "4D distance between two objects." },
+    { "This object", "self:destroy()", "Removes the object at the end of the frame." },
+    { "This object", "self:get(\"Light\", \"Intensity\")", "Reads any Inspector field of any component." },
+    { "This object", "self:set(\"Light\", \"Intensity\", 5)", "Changes any Inspector field of any component." },
+    { "This object", "self:has(\"Rigidbody\")", "Whether it has a component. self:add(\"Rigidbody\") adds one." },
+    { "This object", "self:find_child(\"Name\")", "Finds an object below this one. self:children() lists the direct ones." },
+    { "This object", "other:send(\"open\", 1)", "Calls the function open(1) in the scripts of another object." },
+    { "Physics", "local hit = physics.raycast(self.position, self.forward, 20)\nif hit then\n    log(hit.object.name, hit.point, hit.normal, hit.distance)\nend\n", "The first collider along a line, or nil. The number is the reach. Whatever the line starts inside is not hit, so a ray may start in the object itself." },
+    { "Physics", "physics.raycast(from, direction, 20, { ignore = self, triggers = true, radius = 0.2 })", "Options: ignore an object or a list of objects with all their children, also hit triggers, or sweep a ball instead of a point." },
+    { "Physics", "for _, hit in ipairs(physics.raycast_all(from, direction, 20)) do\nend\n", "Everything along a line, nearest first." },
+    { "Physics", "for _, object in ipairs(physics.overlap_sphere(self.position, 3, { ignore = self })) do\nend\n", "The objects with a collider inside or touching a hypersphere. Options: ignore, triggers." },
+    { "Physics", "physics.overlap_box(center, vec4(2, 2, 2, 2), { rotation = { XW = 45 } })", "The same for a box, given by its edge lengths. Options: rotation, ignore, triggers." },
+    { "Physics", "self:is_touching(other)", "Whether the colliders of two objects touch right now, triggers included." },
+    { "Physics", "self:touching()", "The list of all objects that touch this one right now." },
+    { "Script events", "local opened = event(\"door_opened\")", "An event that every script in the scene reaches by its name. Keep it in a variable, or pass it to other scripts." },
+    { "Script events", "opened:connect(function(door)\nend)", "Runs the function each time the event fires, until this script's object is destroyed. :once() runs it only the first time." },
+    { "Script events", "opened:fire(self)", "Runs all connected functions, in any script, with these values. opened(self) does the same." },
+    { "Script events", "scene.find(\"Door\"):event(\"opened\"):connect(function()\nend)", "An event that belongs to one object. The door fires its own with self:event(\"opened\"):fire()." },
+    { "Script events", "local connection = opened:connect(on_open)\nconnection:disconnect()", "Stops listening." },
+    { "Scene", "scene.find(\"Player\")", "The first object with that name, or nil. scene.find_all returns a list." },
+    { "Scene", "scene.spawn{ mesh = \"24-Cell\", position = vec4(0, 5, 0, 0), physics = true }", "Creates an object. Also: name, scale, color, material, solid, script. mesh can be one of your 3D models." },
+    { "Scene", "scene.spawn_prefab(\"Name\", vec4(0, 1, 0, 0))", "Creates a copy of a prefab from the project." },
+    { "Scene", "scene.load(\"Islands\")", "Switches to another scene. Include it in the build." },
+    { "Scene", "scene.time()", "Seconds since the scene started." },
+    { "Input", "input.down(\"Space\")", "True while a key is held: letters, 1 to 5, Space, Shift, Ctrl, Enter, Up, Down, Left, Right, MouseLeft, MouseRight. Letters go by position (W is Z on AZERTY)." },
+    { "Input", "input.pressed(\"F\")", "True only in the frame in which the key goes down." },
+    { "VR", "vr.active()", "True while the game is shown in a headset." },
+    { "VR", "local pos, forward, up = vr.head()", "Where the player's head is and which way it looks. nil when it is not tracked." },
+    { "VR", "local pos, forward, up = vr.hand(\"left\")", "The same for a hand. vr.aim(\"right\") gives the pose for pointing at things." },
+    { "VR", "vr.trigger(\"right\")", "How far the trigger is pressed, 0 to 1. vr.grip(\"right\") does the same for the grip button." },
+    { "VR", "local x, y = vr.stick(\"left\")", "Where a stick points, -1 to 1." },
+    { "VR", "vr.button(\"a\")", "True while held: a, b, x, y, left_stick, right_stick, menu." },
+    { "VR", "vr.is_bare(\"right\")", "True while the headset sees this hand without a controller." },
+    { "VR", "vr.pinch(\"right\", \"index\")", "How firmly the thumb touches a finger, 0 to 1: index, middle, ring or little. With a controller, index is the trigger." },
+    { "VR", "local pos, forward, up = vr.finger(\"right\", \"index\")", "Where a fingertip of a bare hand is, or nil: thumb, index, middle, ring, little. Also: palm, wrist." },
+    { "VR", "vr.passthrough()", "True while the player sees their real room behind the scene." },
+    { "VR", "for i, part in ipairs(vr.room()) do ... end", "What the scan of the real room contains: part.label (FLOOR, WALL_FACE, TABLE, ...), part.position and part.size. Empty without a scan." },
+    { "VR", "vr.scan_room()", "Asks the player to scan the room with the headset." },
+    { "VR", "vr.vibrate(\"right\", 0.5, 0.1)", "Shakes a controller: strength 0 to 1, then seconds." },
+    { "This object", "self:start_particles()", "Starts the object's Particle System again. self:stop_particles() lets the last ones fade away." },
+    { "Events", "function on_animation_end(clip)\nend\n", "An animation that plays once has reached its end. clip is its name." },
+    { "This object", "self:play(\"Walk\", 0.3)", "Plays an animation of the 3D model or of the project, here fading in for 0.3 seconds. Calling it again while it plays changes nothing." },
+    { "This object", "self:play(\"Open\", { loop = false, speed = 2, restart = true })", "The same with options: fade, speed (negative plays backwards), loop (true, false or \"pingpong\"), restart." },
+    { "This object", "self:stop_animation()", "Everything stays as it is at that moment. With a name: only that animation." },
+    { "This object", "self:is_playing(\"Walk\")", "Whether this animation plays now; without a name: any." },
+    { "This object", "self:animations()", "The names of all animations that this object can play." },
+    { "Sounds", "sound.play(\"Bell\")", "Plays a sound of the project, the same in both ears. Options: volume, pitch, loop, fade (seconds), at (a place or an object), near, far, muffling." },
+    { "Sounds", "sound.play(\"Bell\", { at = vec4(0, 1, 0, 0), volume = 0.8, pitch = 1.2 })", "Plays it at a place in the world: quieter with distance in all four directions, and muffled along W." },
+    { "Sounds", "self:play_sound(\"Bell\")", "Plays a sound that moves with the object. Without a name: the sound of its AudioSource. Takes the same options." },
+    { "Sounds", "self:stop_sound(0.5)", "Stops all sounds of the object, here fading out for half a second." },
+    { "Sounds", "local music = sound.play(\"Music\", { loop = true })\nmusic.volume = 0.5\nmusic:stop(2)", "What play returns can be changed later: volume, pitch, position. music.time is where it is, music:is_playing() whether it still plays." },
+    { "Sounds", "sound.volume(0.5)", "The volume of everything; without a number: what it is now. sound.stop_all() stops every sound, sound.list() names them." },
+    { "This object", "self:emit(20)", "Sends out this many particles at once." },
+    { "This object", "self:set(\"MeshRenderer\", \"speed\", 3)", "Also changes a property of the object's shader, by its name in the shader. self:get reads it." },
+    { "Input", "local x, y = input.mouse()", "Mouse movement in this frame." },
+    { "Game", "game.score = game.score + 1", "The score. Any other name works too, for numbers: game.keys = 2. Kept when the scene changes." },
+    { "Game", "hud(\"Hello\")", "Shows a line of text on screen for this frame." },
+    { "Game", "after(2, function() end)", "Runs a function once, after a number of seconds." },
+    { "Game", "log(self.position)", "Writes to the Console." },
+    { "Vectors", "vec4(x, y, z, w)", "Supports + - * /, .length, :normalized() and :dot(v)." },
+};
+
+struct EditContext { Editor* editor; std::string* text; int* cursor; int* setCursor; };
+int OnEdit(ImGuiInputTextCallbackData* d) {
+    auto& c = *(EditContext*)d->UserData;
+    if (d->EventFlag == ImGuiInputTextFlags_CallbackResize) { c.text->resize(d->BufTextLen); d->Buf = c.text->data(); return 0; }
+    if (d->EventFlag == ImGuiInputTextFlags_CallbackEdit && d->CursorPos > 0) {
+        int p = d->CursorPos; char last = d->Buf[p - 1];
+        if (last == '\t' && ImGui::IsKeyPressed(ImGuiKey_Tab)) { d->DeleteChars(p - 1, 1); d->InsertChars(p - 1, "    "); }
+        else if (last == '\n' && (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter))) {
+            int b = p - 1; while (b > 0 && d->Buf[b - 1] != '\n') b--;             // keep the indentation of the line above
+            std::string line(d->Buf + b, d->Buf + p - 1), indent = line.substr(0, std::min(line.find_first_not_of(" \t"), line.size()));
+            size_t e = line.find_last_not_of(" \t\r"); std::string t = e == std::string::npos ? "" : line.substr(indent.size(), e + 1 - indent.size());
+            auto ends = [&](const char* w) { size_t n = strlen(w); return t.size() >= n && t.compare(t.size() - n, n, w) == 0 && (t.size() == n || !isalnum((unsigned char)t[t.size() - n - 1])); };
+            bool function = t.find("function") != std::string::npos && !t.empty() && t.back() == ')' && t.find(" end") == std::string::npos;
+            if (ends("then") || ends("do") || ends("else") || ends("repeat") || (!t.empty() && t.back() == '{') || function) indent += "    ";
+            if (!indent.empty()) d->InsertChars(p, indent.c_str());
+        }
+    }
+    if (*c.setCursor >= 0) { d->CursorPos = d->SelectionStart = d->SelectionEnd = std::min(*c.setCursor, d->BufTextLen); *c.setCursor = -1; }
+    *c.cursor = d->CursorPos;
+    return 0;
+}
+}
+
+// Splits the text into lines and coloured tokens.
+void Editor::OpenScript::Index() {
+    indexed = true; tokens.clear(); lines = { 0 };
+    const std::string& s = text; int n = (int)s.size(); bool hlsl = IsShader(name);
+    for (int i = 0; i < n; i++) if (s[i] == '\n') lines.push_back(i + 1);
+    const ImU32 comment = IM_COL32(106, 150, 100, 255), string = IM_COL32(222, 160, 120, 255), number = IM_COL32(180, 210, 160, 255), keyword = IM_COL32(200, 140, 235, 255), engine = IM_COL32(110, 190, 240, 255), plain = IM_COL32(220, 223, 230, 255), call = IM_COL32(225, 215, 150, 255);
+    auto word = [&](int i) { return isalnum((unsigned char)s[i]) || s[i] == '_'; };
+    auto longBracket = [&](int i) {                  // end of [[...]] or [==[...]==] starting at i, or -1
+        int k = i + 1, eq = 0; while (k < n && s[k] == '=') { k++; eq++; }
+        if (k >= n || s[i] != '[' || s[k] != '[') return -1;
+        size_t e = s.find("]" + std::string(eq, '=') + "]", k); return e == std::string::npos ? n : (int)e + eq + 2;
+    };
+    for (int i = 0; i < n;) {
+        int b = i; ImU32 col = plain;
+        if (hlsl && s[i] == '/' && i + 1 < n && (s[i + 1] == '/' || s[i + 1] == '*')) { i = (int)(s[i + 1] == '/' ? std::min(s.find('\n', i), (size_t)n) : std::min(s.find("*/", i + 2), (size_t)n - 2) + 2); col = comment; }
+        else if (hlsl && s[i] == '#') { i = (int)std::min(s.find('\n', i), (size_t)n); col = string; }
+        else if (!hlsl && s[i] == '-' && i + 1 < n && s[i + 1] == '-') {
+            int e = i + 2 < n ? longBracket(i + 2) : -1;
+            i = e >= 0 ? e : (int)std::min(s.find('\n', i), (size_t)n); col = comment;
+        } else if (s[i] == '"' || s[i] == '\'') {
+            char q = s[i++]; while (i < n && s[i] != q && s[i] != '\n') i += s[i] == '\\' && i + 1 < n ? 2 : 1;
+            if (i < n && s[i] == q) i++;
+            i = std::min(i, n); col = string;
+        } else if (!hlsl && s[i] == '[' && longBracket(i) >= 0) { i = longBracket(i); col = string; }
+        else if (isdigit((unsigned char)s[i])) { while (i < n && (word(i) || s[i] == '.')) i++; col = number; }
+        else if (word(i)) {
+            while (i < n && word(i)) i++;
+            std::string w = s.substr(b, i - b); bool member = b > 0 && (s[b - 1] == '.' || s[b - 1] == ':');
+            int k = i; while (k < n && s[k] == ' ') k++;
+            col = member ? (k < n && s[k] == '(' ? call : plain) : (hlsl ? In(kHlslWords, w) : In(kKeywords, w)) ? keyword : (hlsl ? In(kHlslEngine, w) : In(kEngine, w)) ? engine : k < n && s[k] == '(' ? call : plain;
+        } else { while (i < n && !word(i) && !strchr("-\"'[/#", s[i])) i++; if (i == b) i++; }
+        tokens.push_back({ b, i, col });
+    }
+}
+
+ScriptInfo Editor::CheckCode(const std::string& name, const std::string& text) {
+    if (!IsShader(name)) return Scripts::Check(text, name);
+    ScriptInfo i; i.ok = renderer->CheckShader(name.substr(0, name.size() - 5), Shaders::Parse(text), i.error, i.line); return i;
+}
+
+Editor::Editor() = default;
+Editor::~Editor() = default;
+
+bool Editor::AnyScriptModified() const { if (AnyGraphModified()) return true; for (auto& s : scripts) if (s->Modified()) return true; return false; }
+bool Editor::SaveAllScripts() { bool ok = true; for (auto& s : scripts) if (s->Modified()) ok &= SaveScript(*s); return SaveAllGraphs() && ok; }
+
+void Editor::OpenScriptFile(const std::string& name, int line) {
+    if (Shaders::IsGraph(name)) { OpenGraphFile(name.substr(0, name.size() - 8)); return; }
+    OpenScript* s = nullptr; for (auto& o : scripts) if (o->name == name) s = o.get();
+    if (!s) {
+        auto n = std::make_unique<OpenScript>(); n->name = name; std::error_code ec;
+        if (!ReadTextFile(FileOf(name), n->text)) { LOG_ERROR("Could not open script %s", name.c_str()); return; }
+        n->text.erase(std::remove(n->text.begin(), n->text.end(), '\r'), n->text.end());
+        n->saved = n->text; n->time = fs::last_write_time(PathOf(name), ec); n->info = CheckCode(name, n->text);
+        scripts.push_back(std::move(n)); s = scripts.back().get();
+    }
+    s->select = true; focusTab = "Script"; focusDelay = 2;   // after the click that asked for it has been handled
+    if (line > 0) {
+        if (!s->indexed) s->Index();
+        s->setCursor = s->lines[std::min(line, (int)s->lines.size()) - 1]; s->focus = true;
+    }
+}
+
+bool Editor::SaveScript(OpenScript& s) {
+    std::error_code ec;
+    if (!WriteTextFile(FileOf(s.name), s.text)) { LOG_ERROR("Could not write script %s", s.name.c_str()); return false; }
+    s.saved = s.text; s.time = fs::last_write_time(PathOf(s.name), ec); s.info = CheckCode(s.name, s.text); s.checkAt = 0; s.warned = false;
+    ReloadScript(s.name);
+    return true;
+}
+
+// While the game runs, objects using a changed script start it afresh.
+void Editor::ReloadScript(const std::string& name) {
+    if (IsShader(name)) { if (Shaders::Refresh()) thumbnails.clear(); return; }
+    if (play == Play::Stopped) return;
+    int n = 0;
+    scene.ForEach([&](GameObject& o) { for (auto& c : o.components) if (auto* l = dynamic_cast<LuaScript*>(c.get())) if (l->script == name) { l->Restart(); n++; } });
+    if (n) LOG_INFO("Reloaded %s on %d object%s", name.c_str(), n, n == 1 ? "" : "s");
+}
+
+void Editor::AttachScript(GameObject& o, const std::string& name) { auto* c = o.Add<LuaScript>(); c->script = name; c->SyncProperties(); Changed(); }
+
+// Opens the script named in an error such as "Spin.lua:12: ...".
+bool Editor::OpenScriptFromMessage(const std::string& m, bool dryRun) {
+    std::string best; int line = 0; size_t at = std::string::npos;
+    for (auto& n : AllFiles()) {
+        size_t p = m.find(n + ":");
+        if (p == std::string::npos || !isdigit((unsigned char)m[std::min(p + n.size() + 1, m.size() - 1)])) continue;
+        if (p < at || (p == at && n.size() > best.size())) { at = p; best = n; line = atoi(m.c_str() + p + n.size() + 1); }
+    }
+    if (best.empty()) return false;
+    if (!dryRun) OpenScriptFile(best, line);
+    return true;
+}
+
+void Editor::NewScriptDialog() {
+    if (openNewScript) { ImGui::OpenPopup("###New Script"); openNewScript = false; }
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    bool graph = newKind > 2; std::string ending = graph ? ".graph4d" : newKind ? ".hlsl" : ".lua";
+    if (!ImGui::BeginPopupModal(newKind ? graph ? "New Shader Graph###New Script" : newKind == 1 ? "New Material Shader###New Script" : "New Fullscreen Shader###New Script" : "New Script###New Script", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+    if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 18);
+    bool enter = ImGui::InputText("Name", newScriptName, sizeof newScriptName, ImGuiInputTextFlags_EnterReturnsTrue);
+    std::string name = newScriptName; if (name.size() > ending.size() && name.substr(name.size() - ending.size()) == ending) name.resize(name.size() - ending.size());
+    bool valid = !name.empty() && name[0] != '.' && name[0] != ' ' && name.back() != ' ' && name.back() != '.';
+    for (char c : name) valid &= !strchr("<>:\"/\\|?*", c) && (unsigned char)c >= 32;
+    std::error_code ec; bool exists = valid && (fs::exists(PathOf(name + ending), ec) || (newKind && (fs::exists(PathOf(name + ".hlsl"), ec) || fs::exists(PathOf(name + ".graph4d"), ec))));
+    GameObject* target = newKind ? nullptr : Primary();
+    if (target) ImGui::Checkbox(("Attach to '" + target->name + "'").c_str(), &attachNewScript);
+    if (exists) ImGui::TextColored(ImVec4(1, 0.8f, 0.4f, 1), "A file with this name already exists.");
+    else if (!valid && !name.empty()) ImGui::TextColored(ImVec4(1, 0.5f, 0.4f, 1), "Names cannot contain < > : \" / \\ | ? *");
+    ImGui::BeginDisabled(!valid || exists); bool create = ImGui::Button("Create"); ImGui::EndDisabled();
+    ImGui::SameLine(); bool close = ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape);
+    if ((create || enter) && valid && !exists) {
+        name += ending; close = true;
+        if (WriteTextFile(FileOf(name), newKind == 0 ? std::string(Scripts::kTemplate) : graph ? ShaderGraph::New(newKind == 4).Save() : newKind == 1 ? Shaders::kSurfaceTemplate : Shaders::kFullscreenTemplate)) {
+            Shaders::Refresh();
+            if (target && attachNewScript) AttachScript(*target, name);
+            OpenScriptFile(name);
+        } else LOG_ERROR("Could not create script %s", name.c_str());
+    }
+    if (close) ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+}
+
+void Editor::ScriptPanel() {
+    if (auto* sv = ImGui::FindWindowByName("Scene")) if (sv->DockId) ImGui::SetNextWindowDockID(sv->DockId, ImGuiCond_FirstUseEver);
+    // Files changed by another program are picked up, unless they also have edits here.
+    static double nextLook = 0; double now = ImGui::GetTime();
+    if (now > nextLook) {
+        nextLook = now + 1;
+        for (auto& s : scripts) {
+            std::error_code ec; auto t = fs::last_write_time(PathOf(s->name), ec); std::string text;
+            if (ec || t == s->time) continue;
+            if (s->Modified()) { if (!s->warned) LOG_WARN("%s was changed outside the editor. Saving here will replace that version.", s->name.c_str()); s->warned = true; s->time = t; continue; }
+            if (!ReadTextFile(FileOf(s->name), text)) continue;
+            text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
+            s->text = s->saved = text; s->time = t; s->indexed = false; s->info = CheckCode(s->name, text); ReloadScript(s->name);
+            ImGui::ClearActiveID();
+        }
+    }
+    bool visible = ImGui::Begin("Script");
+    scriptFocused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+    if (!visible) { ImGui::End(); return; }
+
+    if (ImGui::Button(ICON_ADD " New")) OpenNewScript(false);
+    ImGui::SameLine();
+    if (ImGui::Button(ICON_FOLDER " Open")) ImGui::OpenPopup("open");
+    if (ImGui::BeginPopup("open")) {
+        auto list = AllFiles(); if (list.empty()) ImGui::TextDisabled("There are no scripts yet");
+        for (auto& n : list) if (ImGui::MenuItem(n.c_str())) OpenScriptFile(n);
+        ImGui::EndPopup();
+    }
+    OpenScript* cur = nullptr; for (auto& s : scripts) if (s->name == activeScript) cur = s.get();
+    ImGui::SameLine(); ImGui::BeginDisabled(!cur || !cur->Modified());
+    if (ImGui::Button(ICON_SAVE " Save")) SaveScript(*cur);
+    ImGui::SetItemTooltip("Ctrl+S. While the game runs, saving restarts this script right away."); ImGui::EndDisabled();
+    GameObject* target = Primary(); bool attached = false;
+    if (target && cur) for (auto& c : target->components) if (auto* l = dynamic_cast<LuaScript*>(c.get())) attached |= l->script == cur->name;
+    if (!cur || !IsShader(cur->name)) {
+    ImGui::SameLine(); ImGui::BeginDisabled(!cur || !target || attached);
+    if (ImGui::Button((attached ? "Attached to " + target->name : target ? "Attach to " + target->name : std::string("Attach to selection")).c_str())) AttachScript(*target, cur->name);
+    ImGui::EndDisabled();
+    }
+    ImGui::SameLine(); ImGui::Checkbox("Reference", &showReference);
+
+    if (scripts.empty()) {
+        ImGui::Spacing(); ImGui::TextWrapped("Scripts give objects behaviour. Create one, attach it to an object, and press Play. No rebuild is needed.");
+        activeScript.clear(); ImGui::End(); return;
+    }
+    if (scriptFocused && cur && ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S) && cur->Modified()) SaveScript(*cur);
+
+    if (ImGui::BeginTabBar("files", ImGuiTabBarFlags_FittingPolicyScroll)) {
+        for (auto& p : scripts) {
+            OpenScript& s = *p; ImGui::PushID(s.name.c_str());
+            ImGuiTabItemFlags f = (s.Modified() ? ImGuiTabItemFlags_UnsavedDocument : 0) | (s.select ? ImGuiTabItemFlags_SetSelected : 0); s.select = false;
+            if (ImGui::BeginTabItem(s.name.c_str(), &s.open, f)) { activeScript = s.name; CodeEditor(s); ImGui::EndTabItem(); }
+            ImGui::PopID();
+        }
+        ImGui::EndTabBar();
+    }
+    for (auto& s : scripts) if (!s->open && s->Modified() && closingScript.empty()) { closingScript = s->name; ImGui::OpenPopup("Close script"); }
+    if (ImGui::BeginPopupModal("Close script", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        OpenScript* s = nullptr; for (auto& o : scripts) if (o->name == closingScript) s = o.get();
+        ImGui::Text("Save changes to %s first?", closingScript.c_str()); bool done = !s;
+        if (ImGui::Button("Save") && s) done = SaveScript(*s);
+        ImGui::SameLine(); if (ImGui::Button("Don't Save") && s) { s->text = s->saved; done = true; }
+        ImGui::SameLine(); if (ImGui::Button("Cancel") && s) { s->open = true; done = true; }
+        if (done) { closingScript.clear(); ImGui::CloseCurrentPopup(); }
+        ImGui::EndPopup();
+    } else closingScript.clear();
+    scripts.erase(std::remove_if(scripts.begin(), scripts.end(), [](auto& s) { return !s->open && !s->Modified(); }), scripts.end());
+    ImGui::End();
+}
+
+void Editor::CodeEditor(OpenScript& s) {
+    float em = ImGui::GetFontSize(), footer = ImGui::GetFrameHeightWithSpacing(), side = showReference ? em * 19 : 0;
+    ImVec2 avail = ImGui::GetContentRegionAvail(); if (avail.x < em * 40) side = 0;
+    ImFont* code = ImGui::GetIO().Fonts->Fonts.Size > 1 ? ImGui::GetIO().Fonts->Fonts[1] : nullptr;
+    ImGui::PushFont(code, 0);
+    float fs_ = ImGui::GetFontSize(), digits = ImGui::CalcTextSize("0000").x + 14;
+    ImVec2 size(std::max(avail.x - side - digits - (side > 0 ? 8 : 0), 50.0f), std::max(avail.y - footer, 50.0f)), corner = ImGui::GetCursorScreenPos();
+    ImGui::SetCursorScreenPos(ImVec2(corner.x + digits, corner.y));
+
+    if (s.focus) { ImGui::SetKeyboardFocusHere(); s.focus = false; }
+    EditContext ctx{ this, &s.text, &s.cursor, &s.setCursor };
+    ImGuiID id = ImGui::GetID("##code");
+    ImGui::PushStyleColor(ImGuiCol_InputTextCursor, IM_COL32_WHITE); ImGui::PushStyleColor(ImGuiCol_Text, 0);   // the coloured text is drawn below
+    bool changed = ImGui::InputTextMultiline("##code", s.text.data(), s.text.capacity() + 1, size,
+        ImGuiInputTextFlags_AllowTabInput | ImGuiInputTextFlags_CallbackResize | ImGuiInputTextFlags_CallbackEdit | ImGuiInputTextFlags_CallbackAlways, OnEdit, &ctx);
+    ImGui::PopStyleColor(2);
+    if (changed) { s.indexed = false; s.checkAt = ImGui::GetTime() + 0.4; }
+    if (!s.indexed) s.Index();
+    if (s.checkAt > 0 && ImGui::GetTime() > s.checkAt) { s.checkAt = 0; s.info = CheckCode(s.name, s.text); }
+
+    ImGuiWindow* child = nullptr; for (auto* w : GImGui->Windows) if (w->ChildId == id && w->WasActive) child = w;
+    if (child) {
+        ImGuiInputTextState* st = ImGui::GetInputTextState(id); bool active = st && ImGui::GetActiveID() == id;
+        ImVec2 at(child->Pos.x + ImGui::GetStyle().FramePadding.x - (active ? st->Scroll.x : 0), child->Pos.y + ImGui::GetStyle().FramePadding.y - child->Scroll.y);
+        int n = (int)s.lines.size(), first = std::clamp((int)((child->Pos.y - at.y) / fs_) - 1, 0, n - 1), last = std::min(n, first + (int)(child->Size.y / fs_) + 3);
+        ImDrawList* dl = child->DrawList; ImRect clip = child->InnerClipRect;
+        dl->PushClipRect(clip.Min, clip.Max, true);
+        ImDrawList* gutter = ImGui::GetWindowDrawList();
+        gutter->PushClipRect(corner, ImVec2(corner.x + digits, corner.y + size.y), true);
+        int cursorLine = (int)(std::upper_bound(s.lines.begin(), s.lines.end(), s.cursor) - s.lines.begin()) - 1;
+        s.line = cursorLine + 1; s.column = s.cursor - s.lines[cursorLine] + 1;
+        size_t t = std::lower_bound(s.tokens.begin(), s.tokens.end(), s.lines[first], [](auto& k, int p) { return k.end <= p; }) - s.tokens.begin();
+        for (int l = first; l < last; l++) {
+            float y = at.y + l * fs_, x = at.x; char num[16]; snprintf(num, sizeof num, "%d", l + 1);
+            bool bad = !s.info.ok && s.info.line == l + 1;
+            gutter->AddText(ImVec2(corner.x + digits - 10 - ImGui::CalcTextSize(num).x, y), bad ? IM_COL32(255, 110, 100, 255) : l == cursorLine ? IM_COL32(200, 203, 215, 255) : IM_COL32(100, 104, 120, 255), num);
+            if (bad) dl->AddRectFilled(ImVec2(clip.Min.x, y), ImVec2(clip.Max.x, y + fs_), IM_COL32(220, 60, 50, 60));
+            int begin = s.lines[l], end = l + 1 < n ? s.lines[l + 1] - 1 : (int)s.text.size();
+            while (t < s.tokens.size() && s.tokens[t].end <= begin) t++;
+            for (size_t k = t; k < s.tokens.size() && s.tokens[k].begin < end; k++) {
+                const char *a = s.text.data() + std::max(begin, s.tokens[k].begin), *b = s.text.data() + std::min(end, s.tokens[k].end);
+                if (a >= b) continue;
+                dl->AddText(ImVec2(x, y), s.tokens[k].color, a, b); x += ImGui::GetFont()->CalcTextSizeA(fs_, FLT_MAX, 0, a, b).x;   // unlike ImGui::CalcTextSize, not rounded
+            }
+        }
+        gutter->PopClipRect(); dl->PopClipRect();
+    }
+    ImGui::PopFont();
+
+    if (side > 0) {
+        ImGui::SetCursorScreenPos(ImVec2(corner.x + avail.x - side, corner.y));
+        ImGui::BeginChild("reference", ImVec2(side, size.y), ImGuiChildFlags_Borders);
+        ImGui::SetNextItemWidth(-FLT_MIN); ImGui::InputTextWithHint("##find", "Search the reference", referenceFilter, sizeof referenceFilter);
+        const char* group = "";
+        const Ref* list = IsShader(s.name) ? kShaderReference : kReference; size_t count = IsShader(s.name) ? std::size(kShaderReference) : std::size(kReference);
+        for (size_t entry = 0; entry < count; entry++) {
+            const Ref& r = list[entry];
+            if (referenceFilter[0] && !ImStristr(r.code, nullptr, referenceFilter, nullptr) && !ImStristr(r.help, nullptr, referenceFilter, nullptr)) continue;
+            if (strcmp(group, r.group)) { group = r.group; ImGui::SeparatorText(group); }
+            std::string shown(r.code, strcspn(r.code, "\n"));
+            ImGui::PushFont(code, 0); bool insert = ImGui::Selectable(shown.c_str()); ImGui::PopFont();
+            if (ImGui::BeginItemTooltip()) { ImGui::PushTextWrapPos(em * 24); ImGui::TextUnformatted(r.help); ImGui::TextDisabled("Click to insert"); ImGui::PopTextWrapPos(); ImGui::EndTooltip(); }
+            if (insert) {
+                int p = std::min(s.cursor, (int)s.text.size()); s.text.insert(p, r.code);
+                s.setCursor = p + (int)strlen(r.code); s.cursor = s.setCursor; s.focus = true; s.indexed = false; s.checkAt = ImGui::GetTime() + 0.1;
+            }
+        }
+        ImGui::EndChild();
+    }
+
+    ImGui::SetCursorScreenPos(ImVec2(corner.x, corner.y + size.y + ImGui::GetStyle().ItemSpacing.y));
+    ImGui::AlignTextToFramePadding();
+    if (!s.info.ok) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 0.45f, 0.4f, 1));
+        if (ImGui::Selectable((ICON_ERROR "  " + s.info.error).c_str(), false, 0, ImVec2(avail.x - em * 11, 0)) && s.info.line > 0) { s.setCursor = s.lines[std::min(s.info.line, (int)s.lines.size()) - 1]; s.focus = true; }
+        ImGui::PopStyleColor(); ImGui::SetItemTooltip("Click to go to line %d", s.info.line);
+    } else ImGui::TextDisabled("No errors found");
+    ImGui::SameLine(avail.x - em * 9); ImGui::TextDisabled("Line %d, column %d", s.line, s.column);
+}

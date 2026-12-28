@@ -1,0 +1,333 @@
+#include "Animation.h"
+#include "Scene.h"
+#include "Sound.h"
+#include "CustomShader.h"
+#include "Log.h"
+#include <algorithm>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+
+// ---------------------------------------------------------------- visitors
+
+namespace {
+Json ToJson(const Vec4& v) { Json a = Json::MakeArray(); for (int i = 0; i < 4; i++) a.arr.emplace_back(v[i]); return a; }
+Json ToJson(const Angles6& v) { Json a = Json::MakeArray(); for (float f : v.a) a.arr.emplace_back(f); return a; }
+void FromJson(const Json* j, Vec4& v) { if (j) for (int i = 0; i < 4 && i < (int)j->arr.size(); i++) v[i] = j->arr[i].FloatOr(v[i]); }
+void FromJson(const Json* j, Angles6& v) { if (j) for (int i = 0; i < 6 && i < (int)j->arr.size(); i++) v.a[i] = j->arr[i].FloatOr(v.a[i]); }
+
+struct SaveVisitor : Visitor {
+    Json& j;
+    SaveVisitor(Json& j) : j(j) {}
+    void Float(const char* n, float& v, float, float, float) override { j.Set(n, v); }
+    void Bool(const char* n, bool& v) override { j.Set(n, v); }
+    void Vector(const char* n, Vec4& v, float) override { j.Set(n, ToJson(v)); }
+    void Planes(const char* n, Angles6& v) override { j.Set(n, ToJson(v)); }
+    void Color(const char* n, Vec4& v) override { j.Set(n, ToJson(v)); }
+    void Enum(const char* n, int& v, const char* const* names, int count) override { j.Set(n, names[std::clamp(v, 0, count - 1)]); }
+    void Text(const char* n, std::string& v) override { j.Set(n, v); }
+    void MeshRef(const char* n, std::string& v) override { j.Set(n, v); }
+    void SceneRef(const char* n, std::string& v) override { j.Set(n, v); }
+    void ScriptRef(const char* n, std::string& v) override { j.Set(n, v); }
+    void Properties(std::vector<ScriptProperty>& v) override {
+        Json a = Json::MakeArray();
+        for (auto& p : v) {
+            Json o = Json::MakeObject(); o.Set("name", p.name);
+            if (p.type == ScriptProperty::Number) o.Set("value", p.number); else if (p.type == ScriptProperty::Bool) o.Set("value", p.flag);
+            else if (p.type == ScriptProperty::String || p.type == ScriptProperty::Texture) o.Set("value", p.text); else o.Set("value", ToJson(p.vec));
+            a.arr.push_back(std::move(o));
+        }
+        j.Set("Properties", std::move(a));
+    }
+};
+struct LoadVisitor : Visitor {  // missing fields keep their defaults, so old files still load
+    const Json& j;
+    LoadVisitor(const Json& j) : j(j) {}
+    void Float(const char* n, float& v, float, float min, float max) override {
+        if (auto* f = j.Find(n)) { v = f->FloatOr(v); if (min < max) v = std::clamp(v, min, max); }
+    }
+    void Bool(const char* n, bool& v) override { if (auto* f = j.Find(n)) v = f->BoolOr(v); }
+    void Vector(const char* n, Vec4& v, float) override { FromJson(j.Find(n), v); }
+    void Planes(const char* n, Angles6& v) override { FromJson(j.Find(n), v); }
+    void Color(const char* n, Vec4& v) override { FromJson(j.Find(n), v); }
+    void Enum(const char* n, int& v, const char* const* names, int count) override {
+        if (auto* f = j.Find(n)) for (int i = 0; i < count; i++) if (f->str == names[i]) v = i;
+    }
+    void Text(const char* n, std::string& v) override { if (auto* f = j.Find(n)) v = f->StringOr(v.c_str()); }
+    void MeshRef(const char* n, std::string& v) override { Text(n, v); }
+    void SceneRef(const char* n, std::string& v) override { Text(n, v); }
+    void ScriptRef(const char* n, std::string& v) override { Text(n, v); }
+    void Properties(std::vector<ScriptProperty>& v) override {
+        auto* a = j.Find("Properties"); if (!a) return;
+        v.clear();
+        for (auto& o : a->arr) {
+            auto *n = o.Find("name"), *x = o.Find("value"); if (!n || !x) continue;
+            ScriptProperty p; p.name = n->str;
+            if (x->type == Json::Number) p.number = x->FloatOr(0); else if (x->type == Json::Bool) { p.type = ScriptProperty::Bool; p.flag = x->BoolOr(false); }
+            else if (x->type == Json::String) { p.type = ScriptProperty::String; p.text = x->str; } else { p.type = ScriptProperty::Vector; FromJson(x, p.vec); }
+            v.push_back(p);
+        }
+    }
+};
+struct RefVisitor : Visitor {
+    AssetReferences refs; std::string shader;
+    void ShaderRef(const char*, std::string& v, bool) override { shader = v; if (!v.empty()) refs.shaders.push_back(v); }
+    void MaterialRef(const char*, std::string& v) override { if (!v.empty()) refs.materials.push_back(v); }
+    void TextureRef(const char*, std::string& v) override { if (!v.empty()) refs.textures.push_back(v); }
+    void Float(const char*, float&, float, float, float) override {}
+    void Bool(const char*, bool&) override {}
+    void Vector(const char*, Vec4&, float) override {}
+    void Planes(const char*, Angles6&) override {}
+    void Color(const char*, Vec4&) override {}
+    void Enum(const char*, int&, const char* const*, int) override {}
+    void Text(const char*, std::string&) override {}
+    void SoundRef(const char*, std::string& v) override { if (!v.empty()) refs.sounds.push_back(v); }
+    void ClipRef(const char*, std::string& v, bool model) override { if (!v.empty() && !model) refs.animations.push_back(v); }
+    void MeshRef(const char*, std::string& v) override { if (!v.empty()) refs.meshes.push_back(v); }
+    void ScriptRef(const char*, std::string& v) override { shader.clear(); if (!v.empty()) refs.scripts.push_back(v); }
+    void Properties(std::vector<ScriptProperty>& v) override {
+        if (shader.empty()) return;
+        auto p = v; Shaders::Sync(p, shader); for (auto& x : p) if (x.type == ScriptProperty::Texture && !x.text.empty()) refs.textures.push_back(x.text);
+    }
+    void SceneRef(const char*, std::string& v) override { if (!v.empty()) refs.scenes.push_back(v); }
+};
+}
+
+// ---------------------------------------------------------------- registry
+
+std::vector<ComponentType>& ComponentTypes() { static std::vector<ComponentType> t; return t; }
+ComponentRegistrar::ComponentRegistrar(const char* name, const char* category, std::function<std::unique_ptr<Component>()> f) {
+    ComponentTypes().push_back({ name, category, std::move(f) });
+}
+const char* CurrentTypeName(const char* n) { return !_stricmp(n, "PlayerController4D") ? "FirstPersonController" : n; }
+std::unique_ptr<Component> CreateComponent(const std::string& saved) {
+    std::string name = CurrentTypeName(saved.c_str());
+    for (auto& t : ComponentTypes()) if (t.name == name) return t.create();
+    return nullptr;
+}
+
+// ---------------------------------------------------------------- GameObject
+
+Affine4 GameObject::World() const { return parent ? parent->World() * transform.Local() : transform.Local(); }
+Mat4 GameObject::WorldRotation() const { return parent ? parent->WorldRotation() * transform.rotation : transform.rotation; }
+void GameObject::SetWorldPosition(const Vec4& p) { transform.position = parent ? Inverse(parent->World()).Point(p) : p; }
+void GameObject::SetWorldRotation(const Mat4& r) { transform.rotation = Orthonormalize(parent ? Transpose(parent->WorldRotation()) * r : r); }
+bool GameObject::ActiveInHierarchy() const { return active && !destroyed && (!parent || parent->ActiveInHierarchy()); }
+bool GameObject::IsDescendantOf(const GameObject* o) const {
+    for (auto* p = parent; p; p = p->parent) if (p == o) return true;
+    return false;
+}
+Component* GameObject::Add(const std::string& type) {
+    auto c = CreateComponent(type);
+    if (!c) return nullptr;
+    c->owner = this;
+    components.push_back(std::move(c));
+    return components.back().get();
+}
+
+// ---------------------------------------------------------------- Scene
+
+void Environment::Reflect(Visitor& v) {
+    v.Color("Sky Top", skyTop);
+    v.Color("Sky Horizon", skyHorizon);
+    v.Color("Ground", ground);
+    v.Float("Ambient", ambient, 0.01f, 0, 3);
+    v.Float("Fog Density", fogDensity, 0.0005f, 0, 0.5f);
+    v.Vector("Gravity", gravity);
+    v.Bool("Passthrough", passthrough);
+}
+
+GameObject* Scene::Create(const std::string& n, GameObject* parent) {
+    auto o = std::make_unique<GameObject>();
+    o->id = nextId++; o->name = n; o->parent = parent;
+    auto& list = parent ? parent->children : roots;
+    list.push_back(std::move(o)); indexStale = true;
+    return list.back().get();
+}
+
+static void Visit(GameObject& o, const std::function<void(GameObject&)>& f) {
+    f(o);
+    for (size_t i = 0; i < o.children.size(); i++) Visit(*o.children[i], f);
+}
+void Scene::ForEach(const std::function<void(GameObject&)>& f) const {
+    for (size_t i = 0; i < roots.size(); i++) Visit(*roots[i], f);  // by index: f may add objects
+}
+GameObject* Scene::Find(uint64_t id) const {
+    if (indexStale) { index.clear(); ForEach([&](GameObject& o) { index[o.id] = &o; }); indexStale = false; }
+    auto it = index.find(id);
+    return it == index.end() ? nullptr : it->second;
+}
+GameObject* Scene::Find(const std::string& n) const {
+    GameObject *r = nullptr, *inactive = nullptr;   // an active object wins over one that is switched off
+    ForEach([&](GameObject& o) { if (r || o.destroyed || o.name != n) return; if (o.ActiveInHierarchy()) r = &o; else if (!inactive) inactive = &o; });
+    return r ? r : inactive;
+}
+
+static bool Flush(std::vector<std::unique_ptr<GameObject>>& list) {
+    size_t before = list.size();
+    list.erase(std::remove_if(list.begin(), list.end(), [](auto& o) { return o->destroyed; }), list.end());
+    bool removed = list.size() != before;
+    for (auto& o : list) removed |= Flush(o->children);
+    return removed;
+}
+void Scene::FlushDestroyed() { if (Flush(roots)) indexStale = true; }
+
+bool Scene::Reparent(GameObject& o, GameObject* np) {
+    if (np == &o || np == o.parent || (np && np->IsDescendantOf(&o))) return false;
+    Affine4 world = o.World(); Mat4 rot = o.WorldRotation();
+    auto& from = o.parent ? o.parent->children : roots;
+    auto it = std::find_if(from.begin(), from.end(), [&](auto& p) { return p.get() == &o; });
+    auto owned = std::move(*it);
+    from.erase(it);
+    o.parent = np;
+    (np ? np->children : roots).push_back(std::move(owned));
+    o.SetWorldPosition(world.t);
+    o.SetWorldRotation(rot);
+    return true;
+}
+
+void Scene::Update(float dt) {
+    hold = false;
+    time += dt;
+    hud.clear();
+    std::vector<Component*> live;
+    ForEach([&](GameObject& o) { if (o.ActiveInHierarchy()) for (auto& c : o.components) if (c->enabled) live.push_back(c.get()); });
+    for (auto* c : live) if (!c->started) { c->started = true; c->Start(*this); }
+    for (auto* c : live) if (!c->owner->destroyed) c->Update(*this, dt);
+    FlushDestroyed();
+    PoseModels(*this);
+    PlaySounds(*this);
+}
+
+Json Scene::SaveObject(const GameObject& o) {
+    Json j = Json::MakeObject();
+    j.Set("id", (double)o.id);
+    j.Set("name", o.name);
+    j.Set("active", o.active);
+    j.Set("position", ToJson(o.transform.position));
+    j.Set("rotation", ToJson(ToAngles(o.transform.rotation)));
+    j.Set("scale", ToJson(o.transform.scale));
+    Json comps = Json::MakeArray();
+    for (auto& c : o.components) {
+        Json cj = Json::MakeObject();
+        cj.Set("type", c->TypeName());
+        cj.Set("enabled", c->enabled);
+        SaveVisitor v(cj);
+        c->Reflect(v);
+        comps.arr.push_back(std::move(cj));
+    }
+    j.Set("components", std::move(comps));
+    Json kids = Json::MakeArray();
+    for (auto& k : o.children) if (!k->destroyed) kids.arr.push_back(SaveObject(*k));
+    j.Set("children", std::move(kids));
+    return j;
+}
+
+std::unique_ptr<GameObject> Scene::ReadObject(const Json& j, bool keepIds) {
+    auto o = std::make_unique<GameObject>();
+    if (auto* f = j.Find("id"); keepIds && f && f->num >= 1) { o->id = (uint64_t)f->num; nextId = std::max(nextId, o->id + 1); }
+    else o->id = nextId++;
+    if (auto* f = j.Find("name")) o->name = f->StringOr("GameObject");
+    if (auto* f = j.Find("active")) o->active = f->BoolOr(true);
+    FromJson(j.Find("position"), o->transform.position);
+    FromJson(j.Find("scale"), o->transform.scale);
+    Angles6 e; FromJson(j.Find("rotation"), e);
+    o->transform.rotation = FromAngles(e);
+    if (auto* cs = j.Find("components")) for (auto& cj : cs->arr) {
+        auto* t = cj.Find("type");
+        std::string type = t ? t->str : "";
+        Component* c = o->Add(type);
+        if (!c) { LOG_WARN("Unknown component '%s' on '%s' was skipped", type.c_str(), o->name.c_str()); continue; }
+        if (auto* f = cj.Find("enabled")) c->enabled = f->BoolOr(true);
+        LoadVisitor v(cj);
+        c->Reflect(v);
+    }
+    if (auto* ks = j.Find("children")) for (auto& k : ks->arr) {
+        o->children.push_back(ReadObject(k, keepIds));
+        o->children.back()->parent = o.get();
+    }
+    return o;
+}
+
+GameObject* Scene::Instantiate(const Json& j, GameObject* parent) {
+    auto o = ReadObject(j, false);
+    o->parent = parent;
+    auto& list = parent ? parent->children : roots;
+    list.push_back(std::move(o)); indexStale = true;
+    return list.back().get();
+}
+
+Json Scene::Save() const {
+    Json j = Json::MakeObject();
+    j.Set("format", "4DSpace scene");
+    j.Set("version", 1);
+    j.Set("name", name);
+    Json e = Json::MakeObject();
+    SaveVisitor v(e);
+    const_cast<Environment&>(env).Reflect(v);
+    j.Set("environment", std::move(e));
+    Json objs = Json::MakeArray();
+    for (auto& o : roots) if (!o->destroyed) objs.arr.push_back(SaveObject(*o));
+    j.Set("objects", std::move(objs));
+    return j;
+}
+
+void Scene::Clear() { Audio::StopScene(this, true, 0.05f); roots.clear(); index.clear(); indexStale = true; scripts.reset(); env = {}; name = "Untitled"; nextId = 1; time = 0; score = 0; globals.clear(); nextScene.clear(); hud.clear(); }
+
+void Scene::Load(const Json& j) {
+    Clear();
+    if (auto* f = j.Find("name")) name = f->StringOr("Untitled");
+    if (auto* e = j.Find("environment")) { LoadVisitor v(*e); env.Reflect(v); }
+    if (auto* os = j.Find("objects")) for (auto& o : os->arr) roots.push_back(ReadObject(o, true));
+    indexStale = true;
+}
+
+void Scene::SwitchTo(const Json& j) {
+    int keepScore = score; auto keepGlobals = std::move(globals);
+    Load(j);
+    score = keepScore; globals = std::move(keepGlobals);
+}
+Vec4 ParticleKeys::At(const std::vector<ParticleKey>& k, float t) {
+    if (k.empty()) return { 1, 1, 1, 1 };
+    if (t <= k.front().t) return k.front().v;
+    for (size_t i = 1; i < k.size(); i++) if (t < k[i].t) return k[i - 1].v + (k[i].v - k[i - 1].v) * ((t - k[i - 1].t) / std::max(k[i].t - k[i - 1].t, 1e-6f));
+    return k.back().v;
+}
+std::string ParticleKeys::Text(const std::vector<ParticleKey>& keys, bool color) {
+    std::string r; char b[120];
+    for (auto& k : keys) { if (color) snprintf(b, sizeof b, "%.5g:%.5g,%.5g,%.5g,%.5g", k.t, k.v.x, k.v.y, k.v.z, k.v.w); else snprintf(b, sizeof b, "%.5g:%.5g", k.t, k.v.x); r += (r.empty() ? "" : "; ") + std::string(b); }
+    return r;
+}
+bool ParticleKeys::Parse(const std::string& text, std::vector<ParticleKey>& keys, bool color) {
+    std::vector<ParticleKey> r; const char* c = text.c_str();
+    while (*c) {
+        ParticleKey k; float n[5]; int want = color ? 5 : 2;
+        for (int i = 0; i < want; i++) { char* e; n[i] = strtof(c, &e); if (e == c || !std::isfinite(n[i])) return false; c = e; while (*c == ' ') c++; if (i + 1 < want) { if (*c != (i ? ',' : ':')) return false; c++; } }
+        k.t = std::clamp(n[0], 0.0f, 1.0f); k.v = color ? Vec4(n[1], n[2], n[3], n[4]) : Vec4(n[1], 0, 0, 0); r.push_back(k);
+        while (*c == ' ' || *c == ';') c++;
+    }
+    if (r.empty() || r.size() > 64) return false;
+    std::stable_sort(r.begin(), r.end(), [](auto& a, auto& b) { return a.t < b.t; }); keys = r; return true;
+}
+
+AssetReferences ReferencesOf(const std::function<void(Visitor&)>& reflect) { RefVisitor v; reflect(v); return v.refs; }
+AssetReferences Scene::References() const { return ReferencesOf([&](Visitor& v) { ForEach([&](GameObject& o) { for (auto& c : o.components) c->Reflect(v); }); }); }
+
+Json WriteFields(const std::function<void(Visitor&)>& reflect) { Json j = Json::MakeObject(); SaveVisitor v(j); reflect(v); return j; }
+void ReadFields(const Json& j, const std::function<void(Visitor&)>& reflect) { LoadVisitor v(j); reflect(v); }
+
+bool ReadTextFile(const std::string& path, std::string& out) {
+    std::ifstream f(std::filesystem::u8path(path), std::ios::binary);
+    if (!f) return false;
+    std::stringstream s; s << f.rdbuf(); out = s.str();
+    return true;
+}
+bool WriteTextFile(const std::string& path, const std::string& text) {
+    // Write next to the target, then swap, so a failed save never destroys the old file.
+    std::error_code ec;
+    auto p = std::filesystem::u8path(path), tmp = p; tmp += ".tmp";
+    { std::ofstream f(tmp, std::ios::binary); f << text; f.flush(); if (!f) return false; }
+    std::filesystem::rename(tmp, p, ec);
+    return !ec;
+}

@@ -1,0 +1,32 @@
+# Git holds the editor only. The games made with it are projects of their own.
+
+# A project next to the editor, and what the editor writes there
+/assets/
+/assets.new/
+/Builds/
+/build_settings.json
+/editor_layout.ini
+/recent_projects.json
+
+# Made by build.bat and Visual Studio
+/bin/
+/obj/
+/platforms/windows-vulkan/
+.vs/
+*.user
+*.pdb
+*.tmp
+__pycache__/
+
+# Made by the editor when it is missing
+/platforms/quest/debug.keystore
+
+# Parts of Dear ImGui that are not used
+/third_party/imgui/docs/
+/third_party/imgui/examples/
+/third_party/imgui/misc/
+/third_party/imgui/backends/*
+!/third_party/imgui/backends/imgui_impl_dx11.*
+!/third_party/imgui/backends/imgui_impl_win32.*
+!/third_party/imgui/backends/imgui_impl_opengl3*
+!/third_party/imgui/backends/imgui_impl_vulkan.*

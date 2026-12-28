@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64"><Configuration>Debug</Configuration><Platform>x64</Platform></ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64"><Configuration>Release</Configuration><Platform>x64</Platform></ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{7B0C2F0E-4D4D-4D4D-9A11-4D5FACE00002}</ProjectGuid>
+    <RootNamespace>FourDSpace</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <PlatformToolset>$(DefaultPlatformToolset)</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+    <UseDebugLibraries Condition="'$(Configuration)'=='Debug'">true</UseDebugLibraries>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <PropertyGroup>
+    <OutDir>$(ProjectDir)platforms\windows-vulkan\</OutDir>
+    <IntDir>$(ProjectDir)obj\vulkan\$(Configuration)\</IntDir>
+    <TargetName Condition="'$(Configuration)'=='Release'">player</TargetName>
+    <TargetName Condition="'$(Configuration)'=='Debug'">player-debug</TargetName>
+    <GenerateManifest>true</GenerateManifest>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+      <WarningLevel>Level3</WarningLevel>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+      <AdditionalIncludeDirectories>third_party\imgui;third_party\lua;third_party\openxr\include;third_party\vulkan;src</AdditionalIncludeDirectories>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+      <PreprocessorDefinitions>ENGINE_VULKAN;IMGUI_IMPL_VULKAN_NO_PROTOTYPES;NOMINMAX;_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <!-- Static runtime: built games run on PCs without the Visual C++ redistributable. -->
+      <RuntimeLibrary Condition="'$(Configuration)'=='Release'">MultiThreaded</RuntimeLibrary>
+      <RuntimeLibrary Condition="'$(Configuration)'=='Debug'">MultiThreadedDebug</RuntimeLibrary>
+      <PreprocessorDefinitions Condition="'$(Configuration)'=='Debug'">_DEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions Condition="'$(Configuration)'=='Release'">NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <Optimization Condition="'$(Configuration)'=='Release'">MaxSpeed</Optimization>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <GenerateDebugInformation Condition="'$(Configuration)'=='Release'">false</GenerateDebugInformation>
+      <AdditionalDependencies>advapi32.lib;dwmapi.lib;windowscodecs.lib;ole32.lib;shell32.lib;user32.lib;gdi32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="src\editor\GameView.cpp" />
+    <ClCompile Include="src\engine\Assets.cpp" />
+    <ClCompile Include="src\engine\Image.cpp" />
+    <ClCompile Include="src\engine\Material.cpp" />
+    <ClCompile Include="src\engine\CustomShader.cpp" />
+    <ClCompile Include="src\engine\ShaderGraph.cpp" />
+    <ClCompile Include="src\engine\Particles.cpp" />
+    <ClCompile Include="src\engine\Components.cpp" />
+    <ClCompile Include="src\engine\Convex4D.cpp" />
+    <ClCompile Include="src\engine\Input.cpp" />
+    <ClCompile Include="src\engine\Json.cpp" />
+    <ClCompile Include="src\engine\Log.cpp" />
+    <ClCompile Include="src\engine\Mesh4D.cpp" />
+    <ClCompile Include="src\engine\Physics4D.cpp" />
+    <ClCompile Include="src\engine\Scene.cpp" />
+    <ClCompile Include="src\engine\Script.cpp" />
+    <ClCompile Include="src\game\Behaviours.cpp" />
+    <ClCompile Include="src\engine\VR.cpp" />
+    <ClCompile Include="src\engine\Room.cpp" />
+    <ClCompile Include="src\engine\Model.cpp" />
+    <ClCompile Include="src\engine\Skeleton.cpp" />
+    <ClCompile Include="src\engine\Animation.cpp" />
+    <ClCompile Include="src\engine\Sound.cpp" />
+    <ClCompile Include="src\engine\SoundOutput.cpp" />
+    <ClCompile Include="src\engine\RenderData.cpp" />
+    <ClCompile Include="src\vr\Session.cpp" />
+    <ClCompile Include="src\vr\Simulated.cpp" />
+    <ClCompile Include="third_party\imgui\imgui.cpp"><WarningLevel>Level2</WarningLevel></ClCompile>
+    <ClCompile Include="third_party\imgui\imgui_draw.cpp"><WarningLevel>Level2</WarningLevel></ClCompile>
+    <ClCompile Include="third_party\imgui\imgui_tables.cpp"><WarningLevel>Level2</WarningLevel></ClCompile>
+    <ClCompile Include="third_party\imgui\imgui_widgets.cpp"><WarningLevel>Level2</WarningLevel></ClCompile>
+    <ClCompile Include="third_party\imgui\backends\imgui_impl_win32.cpp"><WarningLevel>Level2</WarningLevel></ClCompile>
+    <ClCompile Include="third_party\lua\lapi.c"><CompileAs>CompileAsCpp</CompileAs><WarningLevel>Level1</WarningLevel></ClCompile>
+    <ClCompile Include="third_party\lua\lauxlib.c"><CompileAs>CompileAsCpp</CompileAs><WarningLevel>Level1</WarningLevel></ClCompile>
+    <ClCompile Include="third_party\lua\lbaselib.c"><CompileAs>CompileAsCpp</CompileAs><WarningLevel>Level1</WarningLevel></ClCompile>
+    <ClCompile Include="third_party\lua\lcode.c"><CompileAs>CompileAsCpp</CompileAs><WarningLevel>Level1</WarningLevel></ClCompile>
+    <ClCompile Include="third_party\lua\lcorolib.c"><CompileAs>CompileAsCpp</CompileAs><WarningLevel>Level1</WarningLevel></ClCompile>
+    <ClCompile Include="third_party\lua\lctype.c"><CompileAs>CompileAsCpp</CompileAs><WarningLevel>Level1</WarningLevel></ClCompile>
+    <ClCompile Include="third_party\lua\ldebug.c"><CompileAs>CompileAsCpp</CompileAs><WarningLevel>Level1</WarningLevel></ClCompile>
+    <ClCompile Include="third_party\lua\ldo.c"><CompileAs>CompileAsCpp</CompileAs><WarningLevel>Level1</WarningLevel></ClCompile>
+    <ClCompile Include="third_party\lua\ldump.c"><CompileAs>CompileAsCpp</CompileAs><WarningLevel>Level1</WarningLevel></ClCompile>
+    <ClCompile Include="third_party\lua\lfunc.c"><CompileAs>CompileAsCpp</CompileAs><WarningLevel>Level1</WarningLevel></ClCompile>
+    <ClCompile Include="third_party\lua\lgc.c"><CompileAs>CompileAsCpp</CompileAs><WarningLevel>Level1</WarningLevel></ClCompile>
+    <ClCompile Include="third_party\lua\llex.c"><CompileAs>CompileAsCpp</CompileAs><WarningLevel>Level1</WarningLevel></ClCompile>
+    <ClCompile Include="third_party\lua\lmathlib.c"><CompileAs>CompileAsCpp</CompileAs><WarningLevel>Level1</WarningLevel></ClCompile>
+    <ClCompile Include="third_party\lua\lmem.c"><CompileAs>CompileAsCpp</CompileAs><WarningLevel>Level1</WarningLevel></ClCompile>
+    <ClCompile Include="third_party\lua\lobject.c"><CompileAs>CompileAsCpp</CompileAs><WarningLevel>Level1</WarningLevel></ClCompile>
+    <ClCompile Include="third_party\lua\lopcodes.c"><CompileAs>CompileAsCpp</CompileAs><WarningLevel>Level1</WarningLevel></ClCompile>
+    <ClCompile Include="third_party\lua\lparser.c"><CompileAs>CompileAsCpp</CompileAs><WarningLevel>Level1</WarningLevel></ClCompile>
+    <ClCompile Include="third_party\lua\lstate.c"><CompileAs>CompileAsCpp</CompileAs><WarningLevel>Level1</WarningLevel></ClCompile>
+    <ClCompile Include="third_party\lua\lstring.c"><CompileAs>CompileAsCpp</CompileAs><WarningLevel>Level1</WarningLevel></ClCompile>
+    <ClCompile Include="third_party\lua\lstrlib.c"><CompileAs>CompileAsCpp</CompileAs><WarningLevel>Level1</WarningLevel></ClCompile>
+    <ClCompile Include="third_party\lua\ltable.c"><CompileAs>CompileAsCpp</CompileAs><WarningLevel>Level1</WarningLevel></ClCompile>
+    <ClCompile Include="third_party\lua\ltablib.c"><CompileAs>CompileAsCpp</CompileAs><WarningLevel>Level1</WarningLevel></ClCompile>
+    <ClCompile Include="third_party\lua\ltm.c"><CompileAs>CompileAsCpp</CompileAs><WarningLevel>Level1</WarningLevel></ClCompile>
+    <ClCompile Include="third_party\lua\lundump.c"><CompileAs>CompileAsCpp</CompileAs><WarningLevel>Level1</WarningLevel></ClCompile>
+    <ClCompile Include="third_party\lua\lutf8lib.c"><CompileAs>CompileAsCpp</CompileAs><WarningLevel>Level1</WarningLevel></ClCompile>
+    <ClCompile Include="third_party\lua\lvm.c"><CompileAs>CompileAsCpp</CompileAs><WarningLevel>Level1</WarningLevel></ClCompile>
+    <ClCompile Include="third_party\lua\lzio.c"><CompileAs>CompileAsCpp</CompileAs><WarningLevel>Level1</WarningLevel></ClCompile>
+    <ClCompile Include="third_party\imgui\backends\imgui_impl_vulkan.cpp"><WarningLevel>Level2</WarningLevel></ClCompile>
+    <ClCompile Include="src\engine\Vulkan.cpp" />
+    <ClCompile Include="src\engine\RendererVK.cpp" />
+    <ClCompile Include="src\player\Player.cpp" />
+    <ClCompile Include="src\player\Desktop.cpp" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

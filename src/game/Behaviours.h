@@ -1,0 +1,110 @@
+// Gameplay scripts. To add your own: derive from Component, declare TypeName/Reflect/Update,
+// and put REGISTER_COMPONENT(YourType, "Scripts") in Behaviours.cpp. It then shows up in Add Component.
+#pragma once
+#include "../engine/Components.h"
+
+struct Rotator4D : Component {
+    Angles6 speed;                              // degrees per second in each of the 6 planes
+    const char* TypeName() const override;
+    void Reflect(Visitor& v) override { v.Planes("Speed", speed); }
+    void Update(Scene&, float dt) override;
+};
+
+struct Oscillator4D : Component {
+    Vec4 offset{ 0, 0, 0, 4 };
+    float period = 6, phase = 0;
+    Vec4 origin;
+    const char* TypeName() const override;
+    void Reflect(Visitor& v) override { v.Vector("Offset", offset); v.Float("Period", period, 0.05f, 0.1f, 600); v.Float("Phase", phase, 0.01f, 0, 1); }
+    void Start(Scene&) override;
+    void Update(Scene&, float dt) override;
+};
+
+// What both player controllers share: walking, jumping, looking around and turning into W.
+struct PlayerController : Component {
+    float speed = 6, sprint = 1.8f, jump = 6.5f, sensitivity = 0.12f, vrTurn = 30; Vec4 wPerMove{ 0.1f, 0.1f, 0.1f, 0 }; bool showHelp = true;
+    void Start(Scene&) override;
+    void Update(Scene&, float dt) override;
+protected:
+    void ReflectShared(Visitor& v);
+    virtual void Turned(float yawDegrees) = 0;                    // the view turned: `heading` and `pitch` are up to date
+    virtual void Place(Scene& s, float dt, const Vec4& wish) = 0; // set the object's and the camera's rotation
+    GameObject* CameraObject() const;
+    Mat4 heading;                              // the view without its pitch: right, up, forward, ana
+    float pitch = 0; Vec4 spawn; Mat4 spawnRotation; bool turned = false;
+    Vec4 last; float drift = 0, owed = 0;      // for wPerMove: the speed in W it causes now, and what is left to make up for
+};
+struct FirstPersonController : PlayerController {
+    const char* TypeName() const override;
+    void Reflect(Visitor& v) override { ReflectShared(v); }
+protected:
+    void Turned(float) override {}
+    void Place(Scene&, float dt, const Vec4& wish) override;
+};
+struct ThirdPersonController : PlayerController {   // the camera follows behind and keeps clear of walls
+    float distance = 5, height = 1, shoulder = 0, turnSpeed = 720; bool faceCamera = false;
+    const char* TypeName() const override;
+    void Reflect(Visitor& v) override;
+    void Start(Scene&) override;
+protected:
+    void Turned(float yaw) override { facing -= yaw; }            // the character keeps its direction while the camera orbits
+    void Place(Scene&, float dt, const Vec4& wish) override;
+    float facing = 0, reach = 0;               // degrees from the view direction; present camera distance
+};
+// Gives a player what its controller needs and it does not have yet: collider, body, camera and, in third person, a visible character.
+void CompletePlayer(Scene& s, GameObject& o);
+
+struct VRHand : Component {                     // follows a controller; the grip button picks up and throws bodies
+    int hand = 1; float reach = 0.16f; bool canGrab = true, fingers = true;    // fingers: a bare hand is shown as it is seen
+    const char* TypeName() const override;
+    void Reflect(Visitor& v) override;
+    void Update(Scene&, float dt) override;
+private:
+    void ShowFingers(Scene& s, bool on);
+    std::vector<uint64_t> bones; uint64_t held = 0; Vec4 offset; Mat4 turn; bool squeezed = false, wasTrigger = false; float wasGravity = 1; Vec4 recent[4]; int next = 0;
+};
+void AddHands(Scene& s, GameObject& camera);   // simple ones, unless the scene brings its own
+// The player's real room as part of the scene: things rest on its floor and tables and bounce off its walls.
+// It is placed around the game camera, which should stay where it is; the headset's scan says where everything stands.
+struct VRRoom : Component {
+    enum { Hidden, HidesOthers, Visible }; int look = HidesOthers; std::string material; float sizeW = 8, moveW = 1.5f; bool testRoom = true, hands = true, solid = true;
+    const char* TypeName() const override;
+    void Reflect(Visitor& v) override;
+    void Update(Scene&, float dt) override;
+private:
+    std::vector<uint64_t> parts; int version = -1; float waited = 0;
+};
+struct BallLauncher : Component {
+    float speed = 16, radius = 0.25f, lifetime = 12;
+    int fired = 0;
+    const char* TypeName() const override;
+    void Reflect(Visitor& v) override { v.Float("Speed", speed, 0.1f, 0, 200); v.Float("Radius", radius, 0.01f, 0.05f, 5); v.Float("Lifetime", lifetime, 0.1f, 0.1f, 600); }
+    void Update(Scene&, float dt) override;
+};
+
+struct Lifetime : Component {
+    float seconds = 10;
+    const char* TypeName() const override;
+    void Reflect(Visitor& v) override { v.Float("Seconds", seconds, 0.1f, 0, 3600); }
+    void Update(Scene& s, float dt) override { if ((seconds -= dt) <= 0) s.Destroy(*owner); }
+};
+
+struct Collectible4D : Component {              // needs a trigger Collider and a kinematic Rigidbody
+    const char* TypeName() const override;
+    void Start(Scene&) override;                // stays collected when the player comes back to this scene
+    void OnCollision(Scene&, GameObject& other) override;
+};
+
+struct ScenePortal : Component {                // loads another scene when the player touches its trigger Collider
+    std::string target;
+    const char* TypeName() const override;
+    void Reflect(Visitor& v) override { v.SceneRef("Target Scene", target); }
+    void OnCollision(Scene&, GameObject& other) override;
+};
+
+void BuildEmptyScene(Scene& s);     // a sun, a camera and a floor: how a new project begins
+void BuildSampleScene(Scene& s);
+void WriteSampleScripts(const std::string& folder);   // only those that are missing
+void BuildMixedRealityScene(Scene& s);
+void BuildShowcaseScene(Scene& s); void WriteShowcaseAssets(const std::string& assets);
+void BuildIslandsScene(Scene& s);   // assets/scenes/Islands.scene4d
