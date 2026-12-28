@@ -69,6 +69,7 @@
     <ClCompile Include="src\engine\Skeleton.cpp" />
     <ClCompile Include="src\engine\Animation.cpp" />
     <ClCompile Include="src\engine\Sound.cpp" />
+    <ClCompile Include="src\engine\Results.cpp" />
     <ClCompile Include="src\engine\SoundOutput.cpp" />
     <ClCompile Include="src\engine\RenderData.cpp" />
     <ClCompile Include="src\vr\Session.cpp" />

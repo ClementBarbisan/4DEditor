@@ -15,9 +15,21 @@ html, body { margin: 0; height: 100%; background: #0d0e12; color: #e8e9ee; font:
 </head>
 <body>
 <canvas id="canvas" tabindex="0"></canvas>
-<div id="panel" role="status"><span id="text">Loading…</span><div id="buttons" hidden><button id="play">Play</button><button id="restart">Start again</button></div></div>
+<div id="panel" role="status"><span id="text">Loading…</span><div id="buttons" hidden><button id="play">Play</button><button id="restart">Start again</button><button id="save" hidden>Save results</button><button id="forget" hidden>Delete results</button></div></div>
 <script>
 var panel = document.getElementById("panel"), text = document.getElementById("text"), buttons = document.getElementById("buttons"), canvas = document.getElementById("canvas"), begun = false;
+// What scripts save with results.add. It stays in this browser until it is deleted.
+window.gameResults = (function () {
+    var key = "4dspace results " + location.pathname, files = {}; try { files = JSON.parse(localStorage.getItem(key)) || {}; } catch (e) {}
+    var names = function () { return Object.keys(files); }, keep = function () { try { localStorage.setItem(key, JSON.stringify(files)); } catch (e) {} };
+    var show = function () { var n = names().length, s = document.getElementById("save"); s.hidden = document.getElementById("forget").hidden = !n; s.textContent = n > 1 ? "Save " + n + " result files" : "Save results"; };
+    document.getElementById("save").onclick = function () {
+        names().forEach(function (n, i) { setTimeout(function () { var a = document.createElement("a"), u = URL.createObjectURL(new Blob([files[n]], { type: "text/plain;charset=utf-8" })); a.href = u; a.download = n; document.body.appendChild(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(u); }, 10000); }, i * 300); });
+    };
+    document.getElementById("forget").onclick = function () { if (confirm("Delete the results that this browser keeps? This cannot be undone.")) { files = {}; keep(); show(); } };
+    show();
+    return { add: function (n, line) { files[n] = (files[n] || "") + line + "\n"; keep(); show(); return true; }, has: function (n) { return n in files; } };
+})();
 window.gameState = function (playing, error) {
     panel.hidden = playing; if (playing) begun = true;
     text.textContent = error || (begun ? "Paused" : "Click to play. Esc releases the mouse."); buttons.hidden = !!error; document.getElementById("restart").hidden = !begun;

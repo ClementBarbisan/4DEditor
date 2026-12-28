@@ -104,6 +104,8 @@ const Ref kReference[] = {
     { "Scene", "scene.spawn_prefab(\"Name\", vec4(0, 1, 0, 0))", "Creates a copy of a prefab from the project." },
     { "Scene", "scene.load(\"Islands\")", "Switches to another scene. Include it in the build." },
     { "Scene", "scene.time()", "Seconds since the scene started." },
+    { "Results", "local file = results.new(\"Scores.csv\")\nresults.add(file, \"name,score\")\n", "Text files for people to read later: .csv, .txt or .json. new adds the date and time to the name, so that nothing is overwritten. add writes one line." },
+    { "Results", "results.folder()", "Where the files are: Results in the project, or next to a built game. A game on the web offers them as a download." },
     { "Input", "input.down(\"Space\")", "True while a key is held: letters, 1 to 5, Space, Shift, Ctrl, Enter, Up, Down, Left, Right, MouseLeft, MouseRight. Letters go by position (W is Z on AZERTY)." },
     { "Input", "input.pressed(\"F\")", "True only in the frame in which the key goes down." },
     { "VR", "vr.active()", "True while the game is shown in a headset." },

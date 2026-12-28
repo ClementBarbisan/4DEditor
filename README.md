@@ -32,7 +32,7 @@ A folder `assets` next to the editor is a project too, but git leaves it out.
 | Script | Write Lua scripts and HLSL shaders, with error checking as you type and a clickable reference. |
 | Shader Graph | Build shaders by connecting nodes. |
 | Animation | A timeline of keys for any object, and a preview of the animations of 3D models. |
-| Particles | Shape the selected particle system: presets, curves and colors over life. |
+| Particles | Also under **Window > Particle Editor**. Shape the selected particle system: presets, curves and colors over life. |
 | Hierarchy | Object tree. Drag to reparent, right-click for more. |
 | Inspector | Edit every component. Rotations have six angles, one per plane. |
 | 4D Preview | The selected object's full 4D shape, turning through W. |
@@ -228,8 +228,26 @@ Tick **Reference** in the Script panel for everything scripts can do, and click 
 - A script with an error stops and reports the file and line. A script stuck in an endless loop is stopped too.
 - `physics.raycast`, `physics.overlap_sphere`, `physics.overlap_box` and `self:touching()` test the world around an object.
 - `event("name")` is an event every script can reach; `object:event("name")` belongs to one object. `:connect(f)` listens, `:fire(...)` calls everyone.
-- Scripts have no access to files or the system.
+- Scripts have no access to files or the system, except for results (below).
 - Scripts are plain files in `assets/scripts`, so another text editor works as well.
+
+### Saving results
+
+A script can write text files for people to read later, such as the scores of an experiment:
+
+```lua
+local file = results.new("Scores.csv")          -- "Scores 2026-12-28 17-45-03.csv", so nothing is overwritten
+results.add(file, "name,score")                 -- adds one line; false and a reason if it could not be written
+```
+
+Names end in `.csv`, `.txt` or `.json` and cannot contain folders. `results.folder()` tells where the files are:
+
+| Where the game runs | Folder |
+|---|---|
+| Editor | `Results` in the project |
+| Windows | `Results` next to the game, or `Name Results` in Documents if that place is protected |
+| Web | Kept in the player's browser. Press Esc: **Save results** downloads the files, **Delete results** removes them. |
+| Quest | `Android/data/<package>/files/Results` on the headset, to copy over USB |
 
 ## Writing components in C++
 

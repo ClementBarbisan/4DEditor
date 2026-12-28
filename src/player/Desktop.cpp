@@ -5,6 +5,7 @@
 #include "../engine/Image.h"
 #include "../engine/Input.h"
 #include "../engine/Log.h"
+#include "../engine/Results.h"
 #include "../engine/Sound.h"
 #include "../engine/VR.h"
 #include "../vr/Session.h"
@@ -86,7 +87,7 @@ static int Run(const std::vector<std::string>& args) {
 
     if ((vr || simulated) && !VRSession::Start(nullptr, simulated, error)) LOG_ERROR("VR could not start, the game runs in its window: %s", error.c_str()); error.clear();
     if (!Vk::Ready() && !Vk::Start(true, nullptr, error)) return Fatal("Vulkan could not start: " + error, automated); Screen screen; if (!screen.Init(hwnd, error)) return Fatal(error, automated);
-    static Player game; if (!game.Init(root, error)) return Fatal(error, automated); ImGui_ImplWin32_Init(hwnd); ImGui::GetStyle().ScaleAllSizes(dpi); ImGui::GetStyle().FontScaleDpi = dpi; if (automated || !keys.empty()) { Input::Simulate(keys); Input::SimulateMouse(mx, my); }
+    Results::SetFolder(root + "/Results", Results::DocumentsFolder(title)); static Player game; if (!game.Init(root, error)) return Fatal(error, automated); ImGui_ImplWin32_Init(hwnd); ImGui::GetStyle().ScaleAllSizes(dpi); ImGui::GetStyle().FontScaleDpi = dpi; if (automated || !keys.empty()) { Input::Simulate(keys); Input::SimulateMouse(mx, my); }
     if (!automated) Audio::Open(); else if (!record.empty()) Audio::Record(&recorded);
     if (!automated) { ShowWindow(hwnd, SW_SHOWNORMAL); UpdateWindow(hwnd); } screen.Fit(!automated && !VR::Active()); RenderTarget window; auto last = std::chrono::steady_clock::now(); int frame = 0, result = 0; bool running = true, quit = false; double spent = 0; int counted = 0;
     while (running && !quit) {

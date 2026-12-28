@@ -3,6 +3,7 @@
 #include "../engine/Input.h"
 #include "../engine/Sound.h"
 #include "../engine/Log.h"
+#include "../engine/Results.h"
 #include "../engine/VR.h"
 #include "../vr/Session.h"
 #ifdef ENGINE_VULKAN
@@ -40,6 +41,7 @@ void android_main(android_app* app) {
     JNIEnv* env = nullptr; app->activity->vm->AttachCurrentThread(&env, nullptr); static bool resumed = false; resumed = false;
     app->onAppCmd = [](android_app*, int32_t c) { if (c == APP_CMD_RESUME) resumed = true; else if (c == APP_CMD_PAUSE) resumed = false; };
     std::string root = std::string(app->activity->internalDataPath) + "/game", error; auto game = std::make_unique<Player>();
+    { const char *own = app->activity->internalDataPath, *shared = app->activity->externalDataPath; Results::SetFolder(std::string(shared ? shared : own) + "/Results", std::string(own) + "/Results"); }      // the first one can be copied to a computer
 #ifdef ENGINE_VULKAN
     bool ok = true, loaded = false;          // the headset's software starts Vulkan, so the game is loaded after connecting to it
 #else

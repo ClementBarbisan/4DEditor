@@ -1,4 +1,5 @@
 #include "Animation.h"
+#include "Results.h"
 #include "Sound.h"
 #include "Model.h"
 #include "Script.h"
@@ -520,6 +521,13 @@ int Print(lua_State* L) {
     LOG_INFO("%s", s.c_str()); return 0;
 }
 int Hud(lua_State* L) { const char* t = luaL_tolstring(L, 1, nullptr); SceneOf(L).hud.push_back(t); return 0; }
+const char* ResultName(lua_State* L) {
+    const char* n = luaL_checkstring(L, 1); if (!Runtime(L).current) luaL_error(L, "results can only be saved while the game runs");
+    if (!Results::GoodName(n)) luaL_error(L, "'%s' cannot be a result file. Use a plain name that ends in .csv, .txt or .json", n); return n;
+}
+int ResultsNew(lua_State* L) { lua_pushstring(L, Results::New(ResultName(L)).c_str()); return 1; }
+int ResultsAdd(lua_State* L) { const char* n = ResultName(L); const char* t = luaL_checkstring(L, 2); std::string e; const bool ok = Results::Add(n, t, e); lua_pushboolean(L, ok); if (ok) return 1; lua_pushstring(L, e.c_str()); return 2; }
+int ResultsFolder(lua_State* L) { lua_pushstring(L, Results::Folder().c_str()); return 1; }
 int After(lua_State* L) {
     float t = (float)luaL_checknumber(L, 1); luaL_checktype(L, 2, LUA_TFUNCTION);
     LuaScript* c = Runtime(L).current; if (!c) return luaL_error(L, "after() can only be used while the game runs");
@@ -607,6 +615,7 @@ ScriptRuntime::ScriptRuntime(Scene* s) : scene(s) {
     static const luaL_Reg sn[] = { { "play", SoundPlay }, { "stop_all", SoundStopAll }, { "volume", SoundVolume }, { "list", SoundList }, { nullptr, nullptr } }, sh[] = { { "__index", SoundIndex }, { "__newindex", SoundNewIndex }, { nullptr, nullptr } };
     luaL_newlib(L, sn); lua_setglobal(L, "sound"); meta("sound", sh); lua_pop(L, 1);
     meta("event", ev); meta("connection", cn); lua_pushvalue(L, -1); lua_setfield(L, -2, "__index"); lua_pop(L, 2);
+    static const luaL_Reg rs[] = { { "new", ResultsNew }, { "add", ResultsAdd }, { "folder", ResultsFolder }, { nullptr, nullptr } }; luaL_newlib(L, rs); lua_setglobal(L, "results");
     luaL_newlib(L, ph); lua_setglobal(L, "physics"); lua_register(L, "event", EventNew);
     meta("vec4", vec); meta("object", obj); lua_pop(L, 2);
     luaL_newlib(L, sc); lua_setglobal(L, "scene"); luaL_newlib(L, in); lua_setglobal(L, "input");

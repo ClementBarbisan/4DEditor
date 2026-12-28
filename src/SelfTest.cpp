@@ -1,5 +1,6 @@
 // Headless checks: 4DSpace.exe --selftest [math|mesh|physics|convex|rest|query|player|shader|graph|graph2|graph3|particles|script|scene]
 // The groups are independent, so they can run side by side; without a name all of them run.
+#include "engine/Results.h"
 #include "engine/Sound.h"
 #include <random>
 #include <thread>
@@ -669,6 +670,19 @@ static void TestAnimations() {
 }
 
 // ---------------------------------------------------------------- sounds
+static void TestResults() {
+    namespace fs = std::filesystem; const fs::path dir = fs::temp_directory_path() / ("4dspace_results_" + std::to_string(GetCurrentProcessId())); std::error_code ec; fs::remove_all(dir, ec); const std::string base = dir.generic_u8string(); fs::create_directories(dir / "scripts", ec);
+    WriteTextFile(base + "/scripts/R.lua", "function start()\n local a = results.new(\"Test.csv\")\n local b = results.new(\"Test.csv\")\n game.differ = a ~= b and 1 or 0\n results.add(a, \"x,y\") results.add(a, \"1,2\") game.ok = results.add(\"\u00e9t\u00e9.txt\", \"hello\") and 1 or 0\n"
+        " local bad = 0\n for _, n in ipairs({ \"../a.csv\", \"b/c.csv\", \"C:\\\\d.csv\", \"e.exe\", \".csv\", \"f\", \"g.csv:h.txt\" }) do if not pcall(results.add, n, \"x\") then bad = bad + 1 end end\n game.bad = bad\nend\n");
+    const std::string before = Assets::Root(); Assets::SetRoot(base); Results::SetFolder(base + "/Results");
+    { Scene s; s.Create("o")->Add<LuaScript>()->script = "R.lua"; s.Update(1 / 60.0f);
+      Check(s.globals["differ"] == 1, "two new result files have different names", s.globals["differ"], 1); Check(s.globals["ok"] == 1, "a result file can have accents", s.globals["ok"], 1); Check(s.globals["bad"] == 7, "result files cannot leave their folder", s.globals["bad"], 7); }
+    int files = 0; std::string text; for (auto& e : fs::directory_iterator(dir / "Results", ec)) { files++; if (e.path().extension() == ".csv") ReadTextFile(e.path().u8string(), text); }
+    Check(files == 2 && text == "x,y\n1,2\n", "the lines are in the file", files, 2);
+    WriteTextFile(base + "/wall", "a file where the folder should be"); std::string e; Results::SetFolder(base + "/wall", base + "/other"); const bool moved = Results::Add("a.txt", "x", e); Check(moved && fs::exists(dir / "other" / "a.txt", ec), "results go to the second folder when the first cannot be used", moved, 1);
+    Results::SetFolder(base + "/wall"); const bool wrote = Results::Add("a.txt", "x", e); Check(!wrote && !e.empty(), "a failure is reported", wrote, 0);
+    Results::SetFolder(""); Assets::SetRoot(before); fs::remove_all(dir, ec);
+}
 static void TestSounds() {
     namespace fs = std::filesystem; const std::string before = Assets::Root(), root = (fs::temp_directory_path() / ("4dspace_sound_test_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()))).generic_u8string(); fs::create_directories(fs::u8path(root + "/sounds/Set")); fs::create_directories(fs::u8path(root + "/scripts"));
     auto tone = [](float hz, float seconds, int rate, int ch, float level = 0.5f) { SoundClip c; c.rate = rate; c.channels = ch; for (int i = 0; i < (int)(seconds * rate); i++) for (int q = 0; q < ch; q++) c.data.push_back((int16_t)std::lround(level * 32767 * std::sin(2 * kPi * hz * (q ? 1.5f : 1) * i / rate))); return c; };
@@ -745,6 +759,7 @@ int RunSelfTest(const std::string& group) {
     for (int i = 0; i < 3; i++) if (want(("models" + std::to_string(i + 1)).c_str())) TestModels(i);
     if (want("anim")) TestAnimations();
     if (want("sound")) TestSounds();
+    if (want("script")) TestResults();
     if (group == "sounddevice") { known = true; TestSoundDevice(); }
     if (want("glsl")) TestGlsl();
     if (want("particles")) TestParticles();

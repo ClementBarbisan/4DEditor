@@ -1,6 +1,7 @@
 // Entry point. Starts the editor, or a built game when game.json sits next to the executable.
 #include <windows.h>
 #include "editor/Editor.h"
+#include "engine/Results.h"
 #include "editor/Platform.h"
 #include "engine/Sound.h"
 #include "engine/Input.h"
@@ -213,7 +214,7 @@ static int Run(const std::vector<std::string>& args) {
     if (sim || automated) { Input::Simulate(keys); Input::SimulateMouse(mx, my); }
     Editor editor; Game game; ProjectWindow choose; choose.home = home; bool ready = isGame;
     auto begin = [&](const std::string& folder) { ready = true; if (!automated) Projects::Remember(home, folder); editor.Init(&renderer, folder, home, st); };
-    if (isGame) { game.folder = (exeDir / "scenes").u8string(); game.start = startScene; Assets::SetRoot(exeDir.u8string());
+    if (isGame) { game.folder = (exeDir / "scenes").u8string(); game.start = startScene; Assets::SetRoot(exeDir.u8string()); Results::SetFolder(exeDir.generic_u8string() + "/Results", Results::DocumentsFolder(title));
         if (std::string e; (st.vr || st.vrSimulated) && !VRSession::Start(g_dev.Get(), g_ctx.Get(), st.vrSimulated, e)) LOG_ERROR("VR could not start, the game runs in its window: %s", e.c_str());
         if (!game.Load(startScene)) return Fatal("The first scene is missing or damaged."); }
     else { if (!project.empty()) begin(project); DragAcceptFiles(hwnd, TRUE); }

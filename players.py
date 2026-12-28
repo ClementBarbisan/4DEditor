@@ -13,7 +13,7 @@ def find(variable, pattern):
     if not path or not os.path.isdir(path): sys.exit(f'{variable} is not set and nothing was found in Unity.')
     return path.replace('\\', '/')
 
-ENGINE = 'Assets Components Convex4D CustomShader Json Log Material Mesh4D Particles Physics4D RenderData RendererGL Scene Script ShaderGraph VR Room Model Skeleton Animation Sound SoundOutput'.split()
+ENGINE = 'Assets Components Convex4D CustomShader Json Log Material Mesh4D Particles Physics4D RenderData RendererGL Scene Script ShaderGraph VR Room Model Skeleton Animation Sound SoundOutput Results'.split()
 SOURCES = [f'src/engine/{n}.cpp' for n in ENGINE] + ['src/game/Behaviours.cpp', 'src/editor/GameView.cpp', 'src/player/Player.cpp', 'src/player/ImagePng.cpp', 'src/player/InputPortable.cpp']
 SOURCES += ['third_party/imgui/' + n for n in ('imgui.cpp', 'imgui_draw.cpp', 'imgui_tables.cpp', 'imgui_widgets.cpp', 'backends/imgui_impl_opengl3.cpp')]
 SOURCES += [p.replace('\\', '/') for p in sorted(glob.glob('third_party/lua/*.c*')) if os.path.basename(p).split('.')[0] not in ('lua', 'luac', 'onelua')]

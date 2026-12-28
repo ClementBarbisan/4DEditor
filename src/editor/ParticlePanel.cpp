@@ -70,7 +70,17 @@ void Editor::ParticlePanel() {
     if (!ImGui::Begin("Particles", nullptr, ImGuiWindowFlags_HorizontalScrollbar)) { ImGui::End(); return; }
     GameObject* o = Primary(); ParticleSystem* p = o ? o->Get<ParticleSystem>() : nullptr;
     if (!p) {
-        ImGui::TextWrapped("Select an object with a ParticleSystem, or create one:");
+        std::vector<GameObject*> there; scene.ForEach([&](GameObject& g) { if (g.Get<ParticleSystem>()) there.push_back(&g); });
+        if (!there.empty()) {
+            ImGui::TextUnformatted("Edit the particles of an object in this scene:"); const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+            for (size_t i = 0; i < there.size(); i++) {
+                const std::string text = std::string(ICON_PARTICLES "  ") + there[i]->name; const float w = ImGui::CalcTextSize(text.c_str()).x + ImGui::GetStyle().FramePadding.x * 2;
+                if (i && ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + w < right) ImGui::SameLine();
+                ImGui::PushID((int)i); if (ImGui::Button(text.c_str())) Select(there[i]->id); ImGui::PopID();
+            }
+            ImGui::Spacing();
+        }
+        ImGui::TextWrapped("Create new particles:");
         for (int i = 0; i < ParticlePresets::count; i++) { if (i && i % 8) ImGui::SameLine(); if (ImGui::Button(ParticlePresets::names[i])) SpawnParticles(i, nullptr); }
         ImGui::End(); return;
     }
@@ -104,5 +114,5 @@ void Editor::ParticlePanel() {
 }
 
 void Editor::SpawnParticles(int preset, GameObject* parent) {
-    auto* o = Spawn(ParticlePresets::names[preset], parent); auto* p = o->Add<ParticleSystem>(); ParticlePresets::Apply(*p, preset); if (std::string(ParticlePresets::names[preset]) == "Snow") o->transform.position.y += 6; Changed(); Select(o->id);
+    auto* o = Spawn(ParticlePresets::names[preset], parent); auto* p = o->Add<ParticleSystem>(); ParticlePresets::Apply(*p, preset); if (std::string(ParticlePresets::names[preset]) == "Snow") o->transform.position.y += 6; Changed(); Select(o->id); focusTab = "Particles"; focusDelay = 2;
 }

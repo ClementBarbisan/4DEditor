@@ -6,6 +6,7 @@
 #include "../engine/Convex4D.h"
 #include "../engine/CustomShader.h"
 #include "../engine/Particles.h"
+#include "../engine/Results.h"
 #include "../engine/Input.h"
 #include "../engine/VR.h"
 #include "../vr/Session.h"
@@ -31,7 +32,7 @@ void Editor::Init(Renderer* r, const std::string& projectRoot, const std::string
     std::error_code ec;
     fs::create_directories(P(assetDir + "/scenes"), ec); fs::create_directories(P(assetDir + "/prefabs"), ec); fs::create_directories(P(assetDir + "/scripts"), ec);
     fs::create_directories(P(assetDir + "/materials"), ec); fs::create_directories(P(assetDir + "/textures"), ec); fs::create_directories(P(assetDir + "/models"), ec); fs::create_directories(P(assetDir + "/animations"), ec); fs::create_directories(P(assetDir + "/sounds"), ec); fs::create_directories(P(assetDir + "/shaders"), ec); projectDir = assetDir;
-    Assets::SetRoot(assetDir);
+    Assets::SetRoot(assetDir); Results::SetFolder(root + "/Results");
     std::string first = st.scene.empty() ? assetDir + "/scenes/Sample.scene4d" : U8(fs::absolute(P(st.scene), ec).lexically_normal());
     if (st.scene.empty() && !fs::exists(P(first), ec)) { first = assetDir + "/scenes/Main.scene4d"; if (!fs::exists(P(first), ec)) { auto all = SceneFiles(); first = all.empty() ? "" : all[0]; } }
     if (first.empty() || !OpenScene(first)) NewScene();
@@ -239,7 +240,11 @@ void Editor::MenuBar() {
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Create")) { CreateMenu(nullptr); ImGui::EndMenu(); }
-    if (ImGui::BeginMenu("Window")) { if (ImGui::MenuItem("Reset Layout")) resetLayout = true; ImGui::EndMenu(); }
+    if (ImGui::BeginMenu("Window")) {
+        static const char* const panels[][2] = { { "Scene", "Scene" }, { "Game", "Game" }, { "Script", "Script Editor" }, { "Shader Graph", "Shader Graph" }, { "Particles", "Particle Editor" }, { "Animation", "Animation" }, { nullptr, nullptr },
+            { "Hierarchy", "Hierarchy" }, { "Inspector", "Inspector" }, { "4D Preview", "4D Preview" }, { "Project", "Project" }, { "Console", "Console" }, { nullptr, nullptr } };
+        for (auto& p : panels) if (!p[0]) ImGui::Separator(); else if (ImGui::MenuItem(p[1])) { focusTab = p[0]; focusDelay = 2; }
+        if (ImGui::MenuItem("Reset Layout")) resetLayout = true; ImGui::EndMenu(); }
     if (ImGui::BeginMenu("Help")) { if (ImGui::MenuItem("About")) openAbout = true; ImGui::EndMenu(); }
     ImGui::EndMainMenuBar();
 }
