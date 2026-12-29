@@ -65,7 +65,7 @@ void android_main(android_app* app) {
         VRSession::BeginFrame(); now = std::chrono::steady_clock::now(); float dt = std::chrono::duration<float>(now - last).count(); last = now; auto& v = VR::Get(); if (!VR::Active()) continue; if (!VRSession::InFrame()) { usleep(10000); continue; }
         VR::ApplyControls(); Input::NewFrame(nullptr); if (v.menu && !game->menuHeld) game->menu = !game->menu; game->menuHeld = v.menu; if (game->menu && v.hands[1].primary) game->menu = false; if (game->menu && v.hands[0].primary) game->Restart();
         ImGuiIO& io = ImGui::GetIO(); io.DisplaySize = ImVec2((float)VRSession::kHudWidth, (float)VRSession::kHudHeight); io.DeltaTime = std::max(dt, 0.0001f); NewGuiFrame(); ImGui::NewFrame();
-        if (v.focused) game->Update(dt, true); else Audio::SetPaused(true); RenderVR(game->renderer, game->scene, game->menu ? VR::PauseText() : ""); ImGui::Render();
+        if (v.focused || game->Online()) game->Update(dt, v.focused); else Audio::SetPaused(true); RenderVR(game->renderer, game->scene, game->menu ? VR::PauseText() : ""); ImGui::Render();
         if (auto* d = ImGui::GetDrawData(); d->Textures) for (auto* t : *d->Textures) if (t->Status != ImTextureStatus_OK) UpdateGuiTexture(t);
         FinishVR(game->renderer);
 #ifdef ENGINE_VULKAN

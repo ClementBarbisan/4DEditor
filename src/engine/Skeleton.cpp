@@ -1,4 +1,5 @@
 #include "Skeleton.h"
+#include "Humanoid.h"
 #include <algorithm>
 
 namespace {
@@ -7,12 +8,14 @@ Vec4 Slerp(const Vec4& a, Vec4 b, float t) {
     if (d > 0.9995f) return Normalize(Lerp(a, b, t));
     const float angle = std::acos(d); return Normalize(a * std::sin((1 - t) * angle) + b * std::sin(t * angle));
 }
-Affine4 Local(const Skeleton::Place& p) {
+}
+Affine4 Skeleton::Local(const Place& p) {
     const float x = p.turn.x, y = p.turn.y, z = p.turn.z, w = p.turn.w; Affine4 r;
     const float m[3][3] = { { 1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w) }, { 2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w) }, { 2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y) } };
     for (int i = 0; i < 3; i++) for (int k = 0; k < 3; k++) r.m[i][k] = m[i][k] * p.size[k];
     r.t = p.move; r.t.w = 0; return r;
 }
+namespace {
 Vec4 Between(int kind, const Vec4& a, const Vec4& b, float t) { return kind == Skeleton::Turn ? Slerp(a, b, t) : Lerp(a, b, t); }
 double Round(double v) { if (v == 0 || !std::isfinite(v)) return 0; const double s = std::pow(10, 5 - std::floor(std::log10(std::fabs(v)))); return std::round(v * s) / s; }    // six digits
 Json Numbers(const float* v, size_t n) { Json j = Json::MakeArray(); for (size_t i = 0; i < n; i++) j.arr.push_back(Json(Round(v[i]))); return j; }
@@ -34,6 +37,7 @@ void Skeleton::Sample(const Clip& c, float time, Pose& pose) const {
 void Skeleton::Blend(Pose& a, const Pose& b, float f) {
     for (size_t i = 0; i < a.size() && i < b.size(); i++) { a[i].move = Lerp(a[i].move, b[i].move, f); a[i].turn = Slerp(a[i].turn, b[i].turn, f); a[i].size = Lerp(a[i].size, b[i].size, f); }
 }
+std::vector<Affine4> Skeleton::Places(const Pose& pose) const { std::vector<Affine4> r(bones.size()); for (size_t i = 0; i < r.size(); i++) { r[i] = Local(pose[i]); if (bones[i].parent >= 0) r[i] = r[bones[i].parent] * r[i]; } return r; }
 std::vector<Affine4> Skeleton::Matrices(const Pose& pose) const {
     std::vector<Affine4> world(bones.size()), r; r.reserve(joints.size());
     for (size_t i = 0; i < bones.size(); i++) world[i] = (bones[i].parent < 0 ? place : world[bones[i].parent]) * Local(pose[i]);
@@ -73,6 +77,7 @@ Json Skeleton::Save() const {
         for (auto& t : x.tracks) { Json q = Json::MakeObject(); const int n = t.kind == Turn ? 4 : 3; std::vector<float> v; for (auto& a : t.values) for (int i = 0; i < n; i++) v.push_back(a[i]); q.Set("bone", (double)t.bone); q.Set("what", kKinds[t.kind]); if (t.step) q.Set("step", true); q.Set("times", Numbers(t.times.data(), t.times.size())); q.Set("values", Numbers(v.data(), v.size())); list.arr.push_back(q); }
         o.Set("tracks", list); c.arr.push_back(o);
     }
+    Json h = Json::MakeObject(); for (int i = 0; i < kHuman; i++) if (human[i] >= 0) h.Set(Human::NameOf(i), (double)human[i]); j.Set("human", h);
     j.Set("bones", b); j.Set("joints", k); j.Set("clips", c); return j;
 }
 bool Skeleton::Load(const Json& j, std::string& error) {
@@ -90,5 +95,7 @@ bool Skeleton::Load(const Json& j, std::string& error) {
         }
         clips.push_back(std::move(c));
     }
+    if (auto* h = j.Find("human")) { for (auto& x : h->obj) if (const int b = Human::Find(x.first); b >= 0 && x.second.type == Json::Number && x.second.num >= 0 && x.second.num < (double)bones.size()) human[b] = (int)x.second.num; if (!Human::Problem(*this).empty()) human.fill(-1); }
+    else human = Human::Detect(*this);          // files from before there were humanoids
     return true;
 }

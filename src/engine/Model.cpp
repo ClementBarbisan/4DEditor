@@ -3,6 +3,7 @@
 #include "Assets.h"
 #include "Convex4D.h"
 #include "Hull.h"
+#include "Humanoid.h"
 #include "Log.h"
 #include "Components.h"
 #include "Scene.h"
@@ -204,7 +205,7 @@ const Mesh4D* Models::Mesh(const std::string& name) {
     auto rig = m->Moves() ? std::make_unique<ModelRig>() : nullptr; auto made = std::make_unique<Mesh4D>(m->Build(part, rig.get())); if (made->tets.empty()) return nullptr; if (rig) rigs[name] = std::move(rig); built.push_back(std::move(made)); built.back()->name = name; return r = built.back().get();
 }
 const ModelRig* Models::Rig(const std::string& name) { if (!Mesh(name)) return nullptr; auto i = rigs.find(name); return i == rigs.end() ? nullptr : i->second.get(); }
-void Models::Forget() { for (auto& m : meshes) ForgetConvex(m.first); models.clear(); meshes.clear(); rigs.clear(); }
+void Models::Forget() { for (auto& m : meshes) ForgetConvex(m.first); Human::Forget(); models.clear(); meshes.clear(); rigs.clear(); }
 bool Models::Write(const std::string& name, const Model& m, std::string& error) { if (!Assets::SafeName(name) || name.find('#') != std::string::npos) { error = "'" + name + "' cannot be used as a name"; return false; } if (!WriteTextFile(PathOf(name), m.Save().Dump())) { error = "could not write " + PathOf(name); return false; } Forget(); return true; }
 void Models::Dress(Surface& s, const Model::Look& l) { s.color = l.color; s.texture = l.texture; s.textureSize = 1; s.roughness = l.roughness; s.emissive = l.emissive; s.emission = l.emissive.x + l.emissive.y + l.emissive.z > 0 ? 1.0f : 0.0f; s.blend = l.blend; s.opacity = l.blend ? l.color.w : 1; }
 GameObject* Models::Place(Scene& scene, const std::string& name, GameObject* parent, bool solid) {
@@ -213,6 +214,6 @@ GameObject* Models::Place(Scene& scene, const std::string& name, GameObject* par
         if (std::find(m->looks.begin(), m->looks.end(), i) == m->looks.end()) continue; GameObject* g = scene.Create(o ? m->materials[i].name : plain.substr(plain.rfind('/') + 1), o ? o : parent); auto* r = g->Add<MeshRenderer>(); r->mesh = m->materials.size() > 1 ? plain + "#" + std::to_string(i + 1) : plain; Dress(*r, m->materials[i]);
         if (!o) { o = g; if (solid) o->Add<Collider>()->shape = Collider::For(r->mesh); }      // every part knows the collision shape of the whole model
     }
-    if (o && m->Moves()) { auto* a = o->Add<Animator>(); a->modelClip = m->skeleton.clips[0].name; }
+    if (o && m->Moves()) { auto* a = o->Add<Animator>(); a->modelClip = !m->skeleton.clips.empty() ? m->skeleton.clips[0].name : ""; if (a->modelClip.empty() && Human::Is(m->skeleton)) o->Add<Humanoid>(); }
     return o;
 }

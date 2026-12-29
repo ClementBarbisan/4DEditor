@@ -42,6 +42,6 @@ void Editor::ModelDialog() {
         modelProblem.clear(); if (!change) close = ImportModelFile(file, modelPlace, modelFalls);
         else if (auto* m = Models::Find(name)) { Model copy = *m; copy.shape = modelShape; copy.thickness = modelThickness; copy.twist = modelTwist; close = Models::Write(name, copy, modelProblem); } else modelProblem = "The model could not be read.";
     }
-    ImGui::EndDisabled(); ImGui::SameLine(); if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape)) close = true;
+    ImGui::EndDisabled(); if (change) { ImGui::SameLine(); if (ImGui::Button("Humanoid...")) { OpenRig(name); close = true; } ImGui::SetItemTooltip("Give the figure bones, choose what they are, and try out movements"); } ImGui::SameLine(); if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape)) close = true;
     if (close) { modelFiles.erase(modelFiles.begin()); ImGui::CloseCurrentPopup(); } ImGui::EndPopup();
 }

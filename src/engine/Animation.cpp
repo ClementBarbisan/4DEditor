@@ -1,4 +1,5 @@
 #include "Animation.h"
+#include "Humanoid.h"
 #include "Assets.h"
 #include "Components.h"
 #include "CustomShader.h"
@@ -127,19 +128,21 @@ REGISTER_COMPONENT(Animator, "Animation");
 void Animator::Reflect(Visitor& v) {
     static const char* const loops[] = { "Once", "Loop", "Ping-Pong" };
     v.ClipRef("Model Clip", modelClip, true); v.ClipRef("Object Clip", objectClip, false); v.Enum("Repeat", loop, loops, 3); v.Float("Speed", speed, 0.02f); v.Float("Fade", fade, 0.01f, 0, 10);
-    v.Float("W Delay", delayW, 0.01f, -10, 10); v.Bool("Relative Position", relative); v.Bool("Play On Start", playOnStart);
+    v.Float("W Delay", delayW, 0.01f, -10, 10); v.Bool("Relative Position", relative); v.Bool("Walk In Place", inPlace); v.Bool("Play On Start", playOnStart);
 }
 static void ForModels(const GameObject& o, const std::function<void(const Model&)>& f) {
     if (auto* r = o.Get<MeshRenderer>()) if (r->mesh.find('#') != std::string::npos || std::find(MeshNames().begin(), MeshNames().end(), r->mesh) == MeshNames().end()) if (auto* m = Models::Find(r->mesh); m && m->Moves()) f(*m);
     for (auto& c : o.children) if (!c->destroyed && !c->Get<Animator>()) ForModels(*c, f);
 }
-std::vector<std::string> Animator::ModelClips() const { std::vector<std::string> r; if (owner) ForModels(*owner, [&](const Model& m) { for (auto& c : m.skeleton.clips) if (std::find(r.begin(), r.end(), c.name) == r.end()) r.push_back(c.name); }); return r; }
+std::vector<std::string> Animator::ModelClips() const { std::vector<std::string> r; if (owner) ForModels(*owner, [&](const Model& m) { for (auto& c : m.skeleton.clips) if (std::find(r.begin(), r.end(), c.name) == r.end()) r.push_back(c.name); });
+    if (owner) ForModels(*owner, [&](const Model& m) { for (auto& n : Motion::Shared(m)) if (std::find(r.begin(), r.end(), n) == r.end()) r.push_back(n); }); return r;
+}
 float Animator::ClipTime(const Layer& l, float length) {
     if (!(length > 0)) return 0; if (l.loop == Once) return std::clamp(l.time, 0.0f, length);
     const float span = l.loop == PingPong ? length * 2 : length; float t = std::fmod(l.time, span); if (t < 0) t += span; return t > length ? span - t : t;
 }
 bool Animator::Play(const std::string& clip, const Options& o, std::string& error) {
-    float length = -1; if (owner) ForModels(*owner, [&](const Model& m) { if (auto* c = m.skeleton.Find(clip)) length = std::max(length, c->length); }); const bool model = length >= 0; if (!model) { auto* c = Animations::Find(clip); if (!c) { error = "there is no animation named '" + clip + "'"; return false; } length = c->length; }
+    float length = -1; if (owner) ForModels(*owner, [&](const Model& m) { if (auto c = Motion::Find(m, clip)) length = std::max(length, c.length); }); const bool model = length >= 0; if (!model) { auto* c = Animations::Find(clip); if (!c) { error = "there is no animation named '" + clip + "'"; return false; } length = c->length; }
     auto& ch = model ? body : object; const int repeat = o.loop < 0 ? loop : o.loop;
     if (!ch.layers.empty() && ch.layers.back().clip == clip && ch.layers.back().playing && !o.restart) { ch.layers.back().speed = o.speed; ch.layers.back().loop = repeat; return true; }
     Layer l; l.clip = clip; l.length = length; l.speed = o.speed; l.loop = repeat; l.fade = o.fade < 0 ? fade : o.fade; if (o.speed * speed < 0) l.time = length; if (owner) l.start = owner->transform.position;
@@ -148,7 +151,7 @@ bool Animator::Play(const std::string& clip, const Options& o, std::string& erro
 void Animator::Stop(const std::string& clip) { for (auto* c : { &body, &object }) for (auto& l : c->layers) if (clip.empty() || l.clip == clip) l.playing = false; }
 bool Animator::Playing(const std::string& clip) const { for (auto* c : { &body, &object }) if (!c->layers.empty() && c->layers.back().playing && (clip.empty() || c->layers.back().clip == clip)) return true; return false; }
 void Animator::Start(Scene&) {
-    body = object = {}; if (!playOnStart) return; Options o; o.fade = 0;
+    body = object = {}; bones.clear(); if (!playOnStart) return; Options o; o.fade = 0;
     for (auto* n : { &modelClip, &objectClip }) if (std::string e; !n->empty() && !Play(*n, o, e)) LOG_ERROR("Animator on '%s': %s", owner->name.c_str(), e.c_str());
     if (!object.layers.empty()) ApplyObject();
 }
@@ -190,25 +193,30 @@ void Animator::Show(const std::string& clip, bool model, float time) {
 }
 
 void PoseModels(Scene& scene) {
-    struct Player { Animator* a; std::map<const Model*, std::vector<std::vector<Affine4>>> joints; uint64_t key = 0; };
+    std::vector<BoneAttachment*> held;
+    struct Player { Animator* a; Humanoid* h; GameObject* at; std::map<const Model*, std::vector<std::vector<Affine4>>> joints; uint64_t key = 0; };
     std::function<void(GameObject&, Player*)> visit = [&](GameObject& o, Player* p) {
         Player own; for (auto& c : o.components) if (auto* a = dynamic_cast<Animator*>(c.get())) {
-            own = { a->enabled && !a->body.layers.empty() ? a : nullptr }; p = &own; if (!own.a) continue;
+            own = {}; auto* h2 = o.Get<Humanoid>(); if (h2 && (!h2->enabled || !h2->Active())) h2 = nullptr; own.a = a->enabled && (!a->body.layers.empty() || h2) ? a : nullptr; own.h = h2; own.at = &o; p = &own; if (!own.a) { a->bones.clear(); continue; }
             uint64_t h = 1469598103934665603ull; auto mix = [&](const void* d, size_t n) { for (size_t i = 0; i < n; i++) h = (h ^ ((const uint8_t*)d)[i]) * 1099511628211ull; };
-            for (auto& l : a->body.layers) { const float v[] = { Animator::ClipTime(l, l.length), l.fade > 0 ? std::min(l.age / l.fade, 1.0f) : 1, a->delayW, a->delayW != 0 ? l.time : 0 }; mix(l.clip.data(), l.clip.size()); mix(v, sizeof v); } own.key = h; break;
+            for (auto& l : a->body.layers) { const float v[] = { Animator::ClipTime(l, l.length), l.fade > 0 ? std::min(l.age / l.fade, 1.0f) : 1, a->delayW, a->delayW != 0 ? l.time : 0 }; mix(l.clip.data(), l.clip.size()); mix(v, sizeof v); }
+            if (h2) { const Affine4 in = Inverse(o.World()); for (auto* g : { &h2->look, &h2->hands[0], &h2->hands[1] }) { const Vec4 q = in.Point(g->at); mix(&q, sizeof q); mix(&g->part, sizeof g->part); } } mix(&a->inPlace, 1); own.key = h; break;
         }
+        if (auto* b = o.Get<BoneAttachment>(); b && b->enabled && b->ready) held.push_back(b);
         if (auto* r = o.Get<MeshRenderer>()) {
-            const Model* m = p && p->a && r->enabled && o.ActiveInHierarchy() ? Models::Find(r->mesh) : nullptr; const ModelRig* rig = m && m->Moves() ? Models::Rig(r->mesh) : nullptr; bool any = false; if (rig) for (auto& l : p->a->body.layers) any |= m->skeleton.Find(l.clip) != nullptr;
+            const Model* m = p && p->a && r->enabled && o.ActiveInHierarchy() ? Models::Find(r->mesh) : nullptr; const ModelRig* rig = m && m->Moves() ? Models::Rig(r->mesh) : nullptr; bool any = false; if (rig) for (auto& l : p->a->body.layers) any |= bool(Motion::Find(*m, l.clip)); any |= rig && p->h && Human::Is(m->skeleton);
             const Mesh4D* rest = any ? Models::Mesh(r->mesh) : nullptr; if (!any) r->posed.reset();
             else if (!r->posed || r->posedFrom != rest || r->posedKey != p->key) {
                 auto& joints = p->joints[m]; if (joints.empty()) {
                     const float delay = p->a->delayW; const size_t n = delay != 0 ? rig->stations.size() : 1;
                     for (size_t i = 0; i < n; i++) {
                         auto pose = m->skeleton.Rest(); const float late = delay != 0 ? delay * rig->stations[i].w / rig->thickness : 0; bool first = true;
-                        for (auto& l : p->a->body.layers) if (auto* c = m->skeleton.Find(l.clip)) {
-                            Animator::Layer at = l; at.time -= late * (l.speed < 0 ? -1 : 1); const float part = l.fade > 0 ? std::min(l.age / l.fade, 1.0f) : 1, t = Animator::ClipTime(at, c->length);
-                            if (first || part >= 1) { pose = m->skeleton.Rest(); m->skeleton.Sample(*c, t, pose); } else { auto next = m->skeleton.Rest(); m->skeleton.Sample(*c, t, next); Skeleton::Blend(pose, next, part); } first = false;
+                        for (auto& l : p->a->body.layers) if (const auto c = Motion::Find(*m, l.clip)) {
+                            Animator::Layer at = l; at.time -= late * (l.speed < 0 ? -1 : 1); const float part = l.fade > 0 ? std::min(l.age / l.fade, 1.0f) : 1, t = Animator::ClipTime(at, c.length);
+                            if (first || part >= 1) c.Pose(m->skeleton, t, p->a->inPlace, pose); else { Skeleton::Pose next; c.Pose(m->skeleton, t, p->a->inPlace, next); Skeleton::Blend(pose, next, part); } first = false;
                         }
+                        if (p->h) p->h->Adjust(m->skeleton, p->at->World(), pose);
+                        if (&o == p->at && (n == 1 || std::fabs(rig->stations[i].w) < 1e-3f)) { p->a->bones = m->skeleton.Places(pose); for (auto& b : p->a->bones) b = m->skeleton.place * b; }
                         joints.push_back(m->skeleton.Matrices(pose));
                     }
                 }
@@ -219,4 +227,8 @@ void PoseModels(Scene& scene) {
         for (auto& c : o.children) visit(*c, p);
     };
     for (auto& o : scene.roots) visit(*o, nullptr);
+    for (auto* b : held) for (GameObject* f = b->owner->parent; f; f = f->parent) if (auto* a = f->Get<Animator>(); a && !a->bones.empty()) {
+        const Model* m = Models::Find(f->Get<MeshRenderer>()->mesh); const int i = b->Find(m->skeleton); if (i < 0) break;
+        const Affine4 now = f->World() * (a->bones[i] * Inverse(m->skeleton.place * m->skeleton.Places(m->skeleton.Rest())[i])) * b->home; b->owner->SetWorldPosition(now.t); b->owner->SetWorldRotation(Orthonormalize(now.m)); break;
+    }
 }

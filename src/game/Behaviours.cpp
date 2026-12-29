@@ -1,7 +1,9 @@
 #include "Behaviours.h"
-#include "../engine/Input.h"
+#include "../engine/Actions.h"
 #include "../engine/Log.h"
+#include "../engine/Net.h"
 #include "../engine/Physics4D.h"
+#include "../engine/Script.h"
 #include "../engine/VR.h"
 #include <cstdio>
 
@@ -10,6 +12,17 @@ REGISTER_COMPONENT(Oscillator4D, "Scripts");
 REGISTER_COMPONENT(FirstPersonController, "Scripts");
 REGISTER_COMPONENT(ThirdPersonController, "Scripts");
 REGISTER_COMPONENT(BallLauncher, "Scripts");
+REGISTER_COMPONENT(InputEvents, "Scripts");
+
+void InputEvents::Reflect(Visitor& v) {
+    static const char* const kinds[] = { "Event for Everyone", "Event of This Object", "Function in Its Scripts" };
+    v.ActionRef("Action", action); v.Enum("Calls", call, kinds, 3); v.Text("On Start", start); v.Text("On Progress", progress); v.Text("On Complete", complete); v.Text("On Cancel", cancel);
+}
+void InputEvents::Start(Scene&) { if (!Actions::Exists(action)) LOG_WARN("InputEvents on '%s': there is no action '%s' in Window > Input", owner->name.c_str(), action.c_str()); }
+void InputEvents::OnInput(Scene& s, const InputEvent& e) {
+    if (e.action != action) return; const std::string& n = e.phase == InputEvent::Start ? start : e.phase == InputEvent::Progress ? progress : e.phase == InputEvent::Complete ? complete : cancel; if (n.empty()) return;
+    Json a = Json::MakeArray(); a.arr.push_back(e.Table()); if (call == 2) Scripts::Send(*owner, n, a); else Scripts::Fire(s, (call ? std::to_string(owner->id) : "scene") + "/" + n, a);
+}
 REGISTER_COMPONENT(VRHand, "Scripts");
 REGISTER_COMPONENT(VRRoom, "Scripts");
 REGISTER_COMPONENT(Lifetime, "Scripts");
@@ -39,21 +52,25 @@ void CompletePlayer(Scene& s, GameObject& o) {
     s.ForEach([&](GameObject& c) { if (!c.IsDescendantOf(&o)) return; camera |= c.Get<Camera>() != nullptr; visible |= c.Get<MeshRenderer>() != nullptr; });
     if (!camera) { auto* c = s.Create("Player Camera", &o); c->transform.position = { 0, 0.9f, 0, 0 }; c->Add<Camera>(); }
     if (visible || !o.Get<ThirdPersonController>()) return;
-    auto* body = s.Create("Character", &o);
-    auto part = [&](const char* name, const char* mesh, Vec4 pos, Vec4 scale, Vec4 color) { auto* p = s.Create(name, body); p->transform.position = pos; p->transform.scale = scale; auto* m = p->Add<MeshRenderer>(); m->mesh = mesh; m->color = color; };
-    part("Body", "Hypersphere", { 0, 0, 0, 0 }, { 0.8f, 1, 0.8f, 0.8f }, { 0.25f, 0.55f, 0.95f, 1 });
-    part("Head", "Hypersphere", { 0, 0.62f, 0, 0 }, Vec4(1, 1, 1, 1) * 0.56f, { 0.98f, 0.82f, 0.65f, 1 });
-    part("Left Eye", "Hypersphere", { -0.11f, 0.68f, 0.23f, 0 }, Vec4(1, 1, 1, 1) * 0.11f, { 0.08f, 0.08f, 0.12f, 1 });
-    part("Right Eye", "Hypersphere", { 0.11f, 0.68f, 0.23f, 0 }, Vec4(1, 1, 1, 1) * 0.11f, { 0.08f, 0.08f, 0.12f, 1 });
-    part("Backpack", "Tesseract", { 0, 0.08f, -0.4f, 0 }, { 0.46f, 0.5f, 0.24f, 0.46f }, { 0.95f, 0.55f, 0.25f, 1 });
+    AddCharacter(s, o, { 0.25f, 0.55f, 0.95f, 1 }, false);
+}
+void AddCharacter(Scene& s, GameObject& o, const Vec4& color, bool looks) {
+    auto* body = s.Create("Character", &o); GameObject* head = body; float up = 0;
+    if (looks) { head = s.Create("Look", &o); head->transform.position = { 0, 0.9f, 0, 0 }; up = -0.62f; }        // it is where the player's eyes are, and turns with them
+    auto part = [&](const char* name, const char* mesh, Vec4 pos, Vec4 scale, Vec4 c, GameObject* parent) { auto* p = s.Create(name, parent); p->transform.position = pos; p->transform.scale = scale; auto* m = p->Add<MeshRenderer>(); m->mesh = mesh; m->color = c; };
+    part("Body", "Hypersphere", { 0, looks ? 0.1f : 0, 0, 0 }, { 0.8f, looks ? 1.2f : 1, 0.8f, 0.8f }, color, body);
+    part("Head", "Hypersphere", { 0, 0.62f + up, 0, 0 }, Vec4(1, 1, 1, 1) * 0.56f, { 0.98f, 0.82f, 0.65f, 1 }, head);
+    part("Left Eye", "Hypersphere", { -0.11f, 0.68f + up, 0.23f, 0 }, Vec4(1, 1, 1, 1) * 0.11f, { 0.08f, 0.08f, 0.12f, 1 }, head);
+    part("Right Eye", "Hypersphere", { 0.11f, 0.68f + up, 0.23f, 0 }, Vec4(1, 1, 1, 1) * 0.11f, { 0.08f, 0.08f, 0.12f, 1 }, head);
+    part("Backpack", "Tesseract", { 0, 0.08f, -0.4f, 0 }, { 0.46f, 0.5f, 0.24f, 0.46f }, { 0.95f, 0.55f, 0.25f, 1 }, body);
 }
 
 void PlayerController::ReflectShared(Visitor& v) {
     v.Float("Speed", speed, 0.05f, 0, 100); v.Float("Sprint", sprint, 0.01f, 1, 10); v.Float("Jump", jump, 0.05f, 0, 100);
-    v.Float("Mouse Sensitivity", sensitivity, 0.005f, 0.01f, 2); v.Float("W Per X", wPerMove.x, 0.005f, -10, 10); v.Float("W Per Y", wPerMove.y, 0.005f, -10, 10); v.Float("W Per Z", wPerMove.z, 0.005f, -10, 10); v.Float("VR Turn Step", vrTurn, 1, 0, 90); v.Bool("Show Help", showHelp);
+    v.Float("Mouse Sensitivity", sensitivity, 0.005f, 0.01f, 2); v.Float("W Per X", wPerMove.x, 0.005f, -10, 10); v.Float("W Per Y", wPerMove.y, 0.005f, -10, 10); v.Float("W Per Z", wPerMove.z, 0.005f, -10, 10); v.Float("VR Turn Step", vrTurn, 1, 0, 90); v.Bool("Move Along W", alongW); v.Bool("Show Help", showHelp);
 }
 GameObject* PlayerController::CameraObject() const { for (auto& c : owner->children) if (c->Get<Camera>() && !c->destroyed) return c.get(); return nullptr; }
-void PlayerController::Start(Scene& s) { CompletePlayer(s, *owner); if (auto* c = CameraObject(); c && VR::Active() && !owner->Get<ThirdPersonController>()) AddHands(s, *c); last = owner->World().t; drift = owed = 0; spawn = owner->World().t; heading = spawnRotation = owner->WorldRotation(); }
+void PlayerController::Start(Scene& s) { CompletePlayer(s, *owner); if (auto* c = CameraObject(); c && VR::Active() && !owner->Get<ThirdPersonController>()) AddHands(s, *c); last = owner->World().t; drift = owed = 0; own = walked = {}; slide = slid = {}; spawn = owner->World().t; heading = spawnRotation = owner->WorldRotation(); }
 void AddHands(Scene& s, GameObject& camera) {
     bool has = false; s.ForEach([&](GameObject& c) { has |= c.Get<VRHand>() != nullptr; }); if (has) return;
     for (int h = 0; h < 2; h++) {
@@ -68,28 +85,25 @@ void PlayerController::Update(Scene& s, float dt) {
     Vec4 pos = owner->World().t, wish;
     if (pos.y < -25) {
         owner->SetWorldPosition(spawn); owner->SetWorldRotation(spawnRotation); heading = spawnRotation;
-        rb->velocity = {}; pitch = 0; last = spawn; drift = owed = 0;
+        rb->velocity = {}; pitch = 0; last = spawn; drift = owed = 0; own = walked = {}; slide = slid = {};
         LOG_INFO("Player fell out of the world and was respawned");
         return;
     }
     const bool vr = VR::Active();
     if (s.gameInput && vr) {                    // the head looks around by itself; the stick turns the body, in steps by default because that is easier on the stomach
-        auto& k = Input::GetSticks(); float step = 0; pitch = 0;
-        if (vrTurn <= 0) step = k.turn * 120 * dt; else if (std::fabs(k.turn) < 0.3f) turned = false; else if (!turned && std::fabs(k.turn) > 0.6f) { turned = true; step = k.turn > 0 ? vrTurn : -vrTurn; }
-        heading = Orthonormalize(heading * RotatePlane(XZ, -step * kDeg) * RotatePlane(ZW, -k.turnW * 60 * dt * kDeg)); Turned(step);
+        const float turn = Actions::Value(Actions::kLookRight, Device::VR).held; float step = 0; pitch = 0;
+        if (vrTurn <= 0) step = turn * 120 * dt; else if (std::fabs(turn) < 0.3f) turned = false; else if (!turned && std::fabs(turn) > 0.6f) { turned = true; step = turn > 0 ? vrTurn : -vrTurn; }
+        heading = heading * RotatePlane(XZ, -step * kDeg); Turned(step);
     }
     if (s.gameInput) {
-        float dx, dy; Input::MouseDelta(dx, dy);
-        if (Input::Down(Key::MouseRight)) heading = heading * RotatePlane(ZW, -dx * sensitivity * kDeg);   // turn the view itself into the fourth dimension
-        else {
-            heading = heading * RotatePlane(XZ, -dx * sensitivity * kDeg);   // local z towards local x: look right
-            pitch = std::clamp(pitch - dy * sensitivity, -88.0f, 88.0f); Turned(dx * sensitivity);
-        }
-        heading = Orthonormalize(heading);
-        auto axis = [](Key plus, Key minus) { return (float)Input::Down(plus) - (float)Input::Down(minus); };
-        wish = { axis(Key::D, Key::A), 0, axis(Key::W, Key::S), axis(Key::E, Key::Q) };
-        if (vr) { auto& k = Input::GetSticks(); wish += Vec4(k.right, 0, k.forward, k.ana); wish = RotatePlane(XZ, -VR::HeadYaw() * kDeg) * wish; }   // forward is where the head looks
-        if (Input::Down(Key::R)) {              // ease back to a view without any W in it
+        // Movements of the mouse count in units of 100 pixels; sticks turn as long as they are held.
+        const Actions::Amount intoW = alongW ? Actions::Value(Actions::kTurnW) : Actions::Amount(); const float per = 100 * sensitivity, stick = 150 * dt;
+        heading = heading * RotatePlane(ZW, -(intoW.moved * per + intoW.held * 60 * dt) * kDeg);   // turn the view itself into the fourth dimension
+        float right = 0, up = 0; for (Device d : { Device::Desk, Device::Pad }) { const auto r = Actions::Value(Actions::kLookRight, d), u = Actions::Value(Actions::kLookUp, d); right += r.moved * per + r.held * stick; up += (intoW.moved ? 0 : u.moved) * per + u.held * stick; }      // looking up and down rests while the mouse turns into W
+        heading = Orthonormalize(heading * RotatePlane(XZ, -right * kDeg)); pitch = std::clamp(pitch + up, -88.0f, 88.0f); Turned(right);   // local z towards local x: look right
+        wish = { Actions::Value(Actions::kMoveRight).held, 0, Actions::Value(Actions::kMoveForward).held, 0 }; if (vr) wish = RotatePlane(XZ, -VR::HeadYaw() * kDeg) * wish;   // forward is where the head looks
+        if (alongW) { float steps; wMove.Read(wish.w, steps); slide += heading.Col(3) * (steps * Actions::Current().w.step); if (const float l = Length(slide); l > 50) slide = slide * (50 / l); }
+        if (Actions::Down(Actions::kStraighten)) {              // ease back to a view without any W in it
             const Mat4& r = heading;
             Vec4 f = r.Col(2), ana = Lerp(r.Col(3), Axis(3), std::min(1.0f, dt * 6));
             f.w *= 1 - std::min(1.0f, dt * 6); f.y = 0; f = Normalize(f);
@@ -101,15 +115,19 @@ void PlayerController::Update(Scene& s, float dt) {
             }
         }
     }
-    if (Dot(wish, wish) > 1) wish = Normalize(wish);
-    Vec4 v = heading * wish * (speed * (s.gameInput && Input::Down(Key::Shift) ? sprint : 1.0f));
+    const auto& style = Actions::Current().w; const float faster = std::max(style.speed, 1e-3f); wish.w /= faster; if (Dot(wish, wish) > 1) wish = Normalize(wish); wish.w *= faster;
+    Vec4 v = heading * wish * (speed * (s.gameInput && Actions::Down(Actions::kRun) ? sprint : 1.0f)); const Vec4 perMove = style.drift ? wPerMove : Vec4();
     // Every metre along X, Y or Z also moves the player along W, so that walking back leads back in W as well.
-    Vec4 moved = pos - last; moved.w = 0; last = pos; rb->velocity.w -= drift;
-    if (Length(moved) > 3) owed = 0; else owed += Dot(moved, wPerMove) - drift * dt;      // (a jump that long was a teleport)
+    Vec4 moved = pos - last; moved.w = 0; last = pos; rb->keepsW = true;
+    for (int i : { 0, 2 }) {                    // no further than walking leads: a collision may push the player back
+        walked[i] += own[i] * dt; const float went = std::clamp(moved[i], std::min(walked[i], 0.0f), std::max(walked[i], 0.0f)), room = std::fabs(own[i]) * 0.05f; moved[i] = went; walked[i] = std::clamp(walked[i] - went, -room, room);
+    }
+    rb->velocity.w -= drift; rb->velocity -= slid; slide -= slid * dt; if (Length(slide) < 1e-4f) slide = {};
+    if (Length(moved) > 3) owed = 0; else owed += Dot(moved, perMove) - drift * dt;      // (a jump that long was a teleport)
     float grip = 1 - std::exp(-dt * (rb->grounded ? 14.0f : 4.0f));
-    for (int i : { 0, 2, 3 }) rb->velocity[i] += (v[i] - rb->velocity[i]) * grip;
-    if (s.gameInput && rb->grounded && Input::Pressed(Key::Space)) { rb->velocity.y = jump; rb->grounded = false; }
-    { Vec4 u = rb->velocity; u.w = 0; drift = Dot(u, wPerMove) + owed * 10; rb->velocity.w += drift; }
+    for (int i : { 0, 2, 3 }) { rb->velocity[i] += (v[i] - rb->velocity[i]) * grip; own[i] += (v[i] - own[i]) * grip; }
+    if (s.gameInput && rb->grounded && Actions::Pressed(Actions::kJump)) { rb->velocity.y = jump; rb->grounded = false; }
+    { Vec4 u = rb->velocity; u.w = 0; for (int i : { 0, 2 }) u[i] = std::clamp(u[i], std::min(own[i], 0.0f), std::max(own[i], 0.0f)); drift = Dot(u, perMove) + owed * 10; rb->velocity.w += drift; slid = slide * 10; if (const float l = Length(slid); l > 25) slid = slid * (25 / l); rb->velocity += slid; }
     Place(s, dt, wish);
 
     if (!showHelp) return;
@@ -117,11 +135,17 @@ void PlayerController::Update(Scene& s, float dt) {
     char line[160];
     snprintf(line, sizeof line, "W %+.2f     Gems %d", pos.w, s.score);
     s.hud.push_back(line);
+    auto help = [&](Device d) {                 // names the buttons that are set now
+        std::string t; auto add = [&](const std::string& keys, const char* what) { if (!keys.empty()) t += (t.empty() ? "" : "   ") + keys + " " + what; }; auto hint = [&](const char* a) { return Actions::Hint(a, d); };
+        std::string f = hint(Actions::kMoveForward), r = hint(Actions::kMoveRight); if (f.size() == 3 && r.size() == 3 && f[1] == '/' && r[1] == '/') add({ f[2], r[0], f[0], r[2] }, "move"); else add(f + (f.empty() || r.empty() ? "" : ", ") + r, "move");
+        if (alongW && style.mode != Actions::WStyle::Off) add(hint(Actions::kMoveW), style.mode == Actions::WStyle::Steps ? "one step kata/ana (W axis)" : "kata/ana (W axis)"); add(hint(Actions::kJump), "jump"); if (throws) add(hint(Actions::kThrow), "throw");
+        if (alongW) { add(hint(Actions::kTurnW), "turn into W"); add(hint(Actions::kStraighten), "straighten"); } return t;
+    };
+    bool usual = alongW && style.mode == Actions::WStyle::Glide; for (auto& a : Actions::Defaults().actions) if (auto* c = Actions::Current().Find(a.name)) { std::string was, is; for (auto& b : a.bindings) if (b.On() == Device::VR) was += Text(b) + " "; for (auto& b : c->bindings) if (b.On() == Device::VR) is += Text(b) + " "; usual &= was == is; }
+    if (vr && !usual) { s.hud.push_back(help(Device::VR)); return; }
     if (vr && (VR::Get().hands[0].bare || VR::Get().hands[1].bare)) { s.hud.push_back("Pinch with the left index finger and move the hand: walk   Right middle finger: turn, up and down: kata/ana (W axis)   Right ring finger: jump   Fist or pinch: pick up" + std::string(throws ? "   Right index finger: throw" : "")); return; }
     if (vr) { s.hud.push_back("Left stick: move (press: run)   Right stick: turn, up and down: kata/ana (W axis)   A: jump   B: straighten   Hold X and turn: into W   Grip: pick up" + std::string(throws ? "   Right trigger: throw" : "")); return; }
-    s.hud.push_back(Input::Label(Key::W) + Input::Label(Key::A) + Input::Label(Key::S) + Input::Label(Key::D) + " move   " +
-                    Input::Label(Key::Q) + "/" + Input::Label(Key::E) + " kata/ana (W axis)   Space jump   " + (throws ? "Left mouse throw   " : "") + "Hold right mouse to turn into W   " +
-                    Input::Label(Key::R) + " straighten");
+    s.hud.push_back(help(Input::LastUsed() == Device::Pad ? Device::Pad : Device::Desk));
 }
 void FirstPersonController::Place(Scene&, float, const Vec4&) {
     owner->SetWorldRotation(heading);
@@ -177,7 +201,7 @@ void VRHand::Update(Scene& s, float dt) {
         for (auto* x : OverlapSphere(s, at, bare ? reach * 0.4f : reach, f)) if (auto* rb = x->Get<Rigidbody>(); rb && !rb->kinematic) if (float d = Length(x->World().t - at); d < best) { best = d; o = x; }
         own.inReach = o != nullptr;
         if (o && pressed) {
-            held = o->id; b = o->Get<Rigidbody>(); c = o->Get<Collider>(); wasTrigger = c->isTrigger; wasGravity = b->gravityScale; c->isTrigger = true; b->gravityScale = 0;   // in the hand it does not push the player away
+            if (s.net) s.net->Take(s, *o); held = o->id; b = o->Get<Rigidbody>(); c = o->Get<Collider>(); wasTrigger = c->isTrigger; wasGravity = b->gravityScale; c->isTrigger = true; b->gravityScale = 0;   // in the hand it does not push the player away
             Mat4 back = Transpose(p.rot); offset = back * (o->World().t - p.pos); turn = back * o->WorldRotation(); for (auto& r : recent) r = b->velocity; VR::Vibrate(hand, 0.4f, 0.05f);
         }
     }
@@ -199,7 +223,7 @@ void VRRoom::Update(Scene& s, float dt) {
             if (vr.roomState == VR::RoomEmpty && s.gameInput && Input::Pressed(Key::R)) vr.scanRoom = true;
         }
     }
-    if (!player && s.gameInput && moveW > 0) { float w = (Input::Down(Key::E) ? 1.0f : 0.0f) - (Input::Down(Key::Q) ? 1.0f : 0.0f) + Input::GetSticks().ana; if (w) root->SetWorldPosition(root->World().t + rig.basis.Col(3) * (std::clamp(w, -1.0f, 1.0f) * moveW * dt)); }
+    if (!player && s.gameInput && moveW > 0) { float glide, steps; wMove.Read(glide, steps); if (glide || steps) root->SetWorldPosition(root->World().t + rig.basis.Col(3) * (glide * moveW * dt + steps * Actions::Current().w.step)); }
     const bool scan = vr.active && !vr.room.empty(); static const std::vector<VR::RoomPart> none, floor = [] { VR::RoomPart p = VR::TestRoom()[0]; p.pose.pos.x = p.pose.pos.z = 0; p.size.x = p.size.y = 40; return std::vector<VR::RoomPart>{ p }; }();
     auto& list = scan ? vr.room : vr.active ? floor : testRoom ? VR::TestRoom() : none;     // in a headset without a scan: at least a floor
     if (vr.active && !scan && (vr.roomState < VR::RoomReady || vr.roomState == VR::RoomDenied) && (waited += dt) < 20) s.hold = true;      // nothing falls before the tables are there
@@ -222,7 +246,7 @@ void VRRoom::Update(Scene& s, float dt) {
     }
 }
 void BallLauncher::Update(Scene& s, float) {
-    if (!s.gameInput || !Input::Pressed(Key::MouseLeft)) return;
+    if (!s.gameInput || !Actions::Pressed(Actions::kThrow)) return;
     Affine4 w = owner->World(); Mat4 r = owner->WorldRotation();
     static const Vec4 palette[] = { { 1, 0.45f, 0.2f, 1 }, { 0.2f, 0.75f, 1, 1 }, { 1, 0.85f, 0.25f, 1 }, { 0.55f, 0.95f, 0.45f, 1 } };
     auto* o = s.Create("Hyperball");
@@ -237,7 +261,7 @@ void BallLauncher::Update(Scene& s, float) {
     auto* m = o->Add<MeshRenderer>(); m->mesh = "Hypersphere"; m->color = palette[fired++ % 4]; m->roughness = 0.25f;
     auto* c = o->Add<Collider>(); c->shape = Collider::Hypersphere; c->bounciness = 0.5f;
     auto* rb = o->Add<Rigidbody>(); rb->mass = 0.6f; rb->startVelocity = dir * speed;
-    o->Add<Lifetime>()->seconds = lifetime;
+    o->Add<Lifetime>()->seconds = lifetime; rb->velocity = rb->startVelocity; if (s.net) { o->Add<NetworkObject>(); Net::Share(s, *o); }     // the others see it too
 }
 
 static std::string CollectedKey(const Scene& s, const GameObject& o) { return "collected/" + s.name + "/" + o.name; }

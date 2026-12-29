@@ -3,6 +3,7 @@
 #include <windows.h>
 #include "Player.h"
 #include "../engine/Image.h"
+#include "../engine/Actions.h"
 #include "../engine/Input.h"
 #include "../engine/Log.h"
 #include "../engine/Results.h"
@@ -23,7 +24,7 @@ namespace fs = std::filesystem;
 static int g_w = 0, g_h = 0; static bool g_close = false;
 static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (ImGui::GetCurrentContext() && ImGui_ImplWin32_WndProcHandler(h, m, w, l)) return 1;
-    switch (m) { case WM_SIZE: g_w = LOWORD(l); g_h = HIWORD(l); return 0; case WM_SYSCOMMAND: if ((w & 0xfff0) == SC_KEYMENU) return 0; break; case WM_CLOSE: g_close = true; return 0; }
+    switch (m) { case WM_SIZE: g_w = LOWORD(l); g_h = HIWORD(l); return 0; case WM_SYSCOMMAND: if ((w & 0xfff0) == SC_KEYMENU) return 0; break; case WM_MOUSEWHEEL: Input::AddWheel(GET_WHEEL_DELTA_WPARAM(w) / (float)WHEEL_DELTA); return 0; case WM_CLOSE: g_close = true; return 0; }
     return DefWindowProcW(h, m, w, l);
 }
 static int Fatal(const std::string& text, bool quiet) { LOG_ERROR("%s", text.c_str()); if (!quiet) MessageBoxW(nullptr, fs::u8path(text).c_str(), L"4DSpace", MB_ICONERROR); return 1; }
@@ -73,41 +74,43 @@ static void Mirror(RenderTarget& t) {       // what the headset shows, cut to th
 }
 
 static int Run(const std::vector<std::string>& args) {
-    std::string shot, keys, error, root, record; std::vector<float> recorded; int frames = 0; float mx = 0, my = 0; bool vr = false, simulated = false;
+    std::string shot, keys, error, root, record, join, name; bool hosts = false; std::vector<float> recorded; int frames = 0; float mx = 0, my = 0; bool vr = false, simulated = false;
     for (size_t i = 1; i < args.size(); i++) {
         auto next = [&] { return i + 1 < args.size() ? args[++i] : std::string(); }; const std::string& a = args[i];
+        if (a == "--host") hosts = true; else if (a == "--join") join = next(); else if (a == "--name") name = next(); else
         if (a == "--shot") shot = next(); else if (a == "--frames") frames = atoi(next().c_str()); else if (a == "--hold") keys = next(); else if (a == "--sound") record = next(); else if (a == "--mouse") { mx = (float)atof(next().c_str()); my = (float)atof(next().c_str()); } else if (a == "--vr") vr = true; else if (a == "--vrsim") { simulated = true; VRSession::SimulateScript(next()); } else { LOG_ERROR("Unknown option %s", a.c_str()); return 2; }
     }
     const bool automated = !shot.empty() || frames > 0; if (automated && frames <= 0) frames = 30; wchar_t path[2048] = L""; GetModuleFileNameW(nullptr, path, 2048); root = fs::path(path).parent_path().generic_u8string();
     std::string text, e; Json j; bool fullscreen = false; std::string title = "Game"; if (!ReadTextFile(root + "/game.json", text) || !Json::Parse(text, j, e)) return Fatal("The game's files are missing or damaged.", automated); if (auto* f = j.Find("title")) title = f->StringOr("Game"); if (auto* f = j.Find("fullscreen")) fullscreen = f->BoolOr(false); if (auto* f = j.Find("vr"); f && !simulated) vr |= f->BoolOr(false);
     ImGui_ImplWin32_EnableDpiAwareness(); const float dpi = automated ? 1.0f : ImGui_ImplWin32_GetDpiScaleForMonitor(MonitorFromPoint({ 0, 0 }, MONITOR_DEFAULTTOPRIMARY));
-    WNDCLASSEXW wc{ sizeof wc }; wc.style = CS_CLASSDC; wc.lpfnWndProc = WndProc; wc.hInstance = GetModuleHandleW(nullptr); wc.lpszClassName = L"4DSpaceGame"; wc.hCursor = LoadCursorW(nullptr, (LPCWSTR)IDC_ARROW); RegisterClassExW(&wc);
+    WNDCLASSEXW wc{ sizeof wc }; wc.style = CS_CLASSDC; wc.lpfnWndProc = WndProc; wc.hInstance = GetModuleHandleW(nullptr); wc.lpszClassName = L"4DSpaceGame"; wc.hCursor = LoadCursorW(nullptr, (LPCWSTR)IDC_ARROW); wc.hIcon = LoadIconW(wc.hInstance, MAKEINTRESOURCEW(1)); wc.hIconSm = (HICON)LoadImageW(wc.hInstance, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0); RegisterClassExW(&wc);
     const bool popup = fullscreen && !automated; const DWORD style = popup ? WS_POPUP : WS_OVERLAPPEDWINDOW; RECT r{ 0, 0, (LONG)(1280 * dpi), (LONG)(720 * dpi) }; if (popup) r = { 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN) }; else AdjustWindowRect(&r, style, FALSE);
     HWND hwnd = CreateWindowW(wc.lpszClassName, fs::u8path(title).c_str(), style, popup ? 0 : CW_USEDEFAULT, popup ? 0 : CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, nullptr, nullptr, wc.hInstance, nullptr); { RECT c; GetClientRect(hwnd, &c); g_w = c.right; g_h = c.bottom; }
 
     if ((vr || simulated) && !VRSession::Start(nullptr, simulated, error)) LOG_ERROR("VR could not start, the game runs in its window: %s", error.c_str()); error.clear();
     if (!Vk::Ready() && !Vk::Start(true, nullptr, error)) return Fatal("Vulkan could not start: " + error, automated); Screen screen; if (!screen.Init(hwnd, error)) return Fatal(error, automated);
-    Results::SetFolder(root + "/Results", Results::DocumentsFolder(title)); static Player game; if (!game.Init(root, error)) return Fatal(error, automated); ImGui_ImplWin32_Init(hwnd); ImGui::GetStyle().ScaleAllSizes(dpi); ImGui::GetStyle().FontScaleDpi = dpi; if (automated || !keys.empty()) { Input::Simulate(keys); Input::SimulateMouse(mx, my); }
+    Results::SetFolder(root + "/Results", Results::DocumentsFolder(title)); static Player game; game.hosts = hosts; game.join = join; game.name = name; if (!game.Init(root, error)) return Fatal(error, automated); ImGui_ImplWin32_Init(hwnd); ImGui::GetStyle().ScaleAllSizes(dpi); ImGui::GetStyle().FontScaleDpi = dpi; if (automated || !keys.empty()) { Input::Simulate(keys); Input::SimulateMouse(mx, my); }
     if (!automated) Audio::Open(); else if (!record.empty()) Audio::Record(&recorded);
     if (!automated) { ShowWindow(hwnd, SW_SHOWNORMAL); UpdateWindow(hwnd); } screen.Fit(!automated && !VR::Active()); RenderTarget window; auto last = std::chrono::steady_clock::now(); int frame = 0, result = 0; bool running = true, quit = false; double spent = 0; int counted = 0;
+    bool controls = false; if (!automated) Actions::SetUserFile(Actions::UserFile(title));
     while (running && !quit) {
         MSG msg; while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&msg); DispatchMessageW(&msg); } if (g_close) break;
         const bool visible = g_w > 0 && g_h > 0; if (!visible && !VR::Active()) { Sleep(30); continue; } if (visible && (g_w != screen.w || g_h != screen.h || !screen.chain)) screen.Fit(!automated && !VR::Active());
-        auto now = std::chrono::steady_clock::now(); float dt = std::chrono::duration<float>(now - last).count(); last = now; if (automated) dt = 1 / 60.0f; VRSession::SimulateFrame(frame); VRSession::BeginFrame(); VR::ApplyControls(); Input::NewFrame(hwnd); ImGui_ImplVulkan_NewFrame(); ImGui_ImplWin32_NewFrame(); ImGui::NewFrame();
+        auto now = std::chrono::steady_clock::now(); float dt = std::chrono::duration<float>(now - last).count(); last = now; if (automated && !game.Online()) dt = 1 / 60.0f; else if (automated) Sleep(15); VRSession::SimulateFrame(frame); VRSession::BeginFrame(); VR::ApplyControls(); Input::NewFrame(hwnd); ImGui_ImplVulkan_NewFrame(); ImGui_ImplWin32_NewFrame(); ImGui::NewFrame();
         const bool inVr = VR::Active(); auto& headset = VR::Get(); auto* vp = ImGui::GetMainViewport();
         if (inVr) { if (headset.menu && !game.menuHeld) game.menu = !game.menu; game.menuHeld = headset.menu; if (game.menu && headset.hands[1].primary) game.menu = false; if (game.menu && headset.hands[0].primary) game.Restart(); }
-        else if (!automated) { if (!game.menu && !Input::MouseCaptured() && GetForegroundWindow() == hwnd) Input::CaptureMouse(true); if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) { game.menu = !game.menu; Input::CaptureMouse(!game.menu); } }
+        else if (!automated) { if (!game.menu && !Input::MouseCaptured() && GetForegroundWindow() == hwnd) Input::CaptureMouse(true); if (!controls && (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || Input::Pressed(Key::PadStart))) { game.menu = !game.menu; Input::CaptureMouse(!game.menu); } }
         if (!game.menu) ImGui::SetMouseCursor(ImGuiMouseCursor_None); game.Update(dt, inVr ? headset.focused : automated || Input::MouseCaptured()); RenderTarget* out = &game.target;
         if (inVr) RenderVR(game.renderer, game.scene, game.menu ? VR::PauseText() : ""); if (inVr || !visible || !RenderGame(game.renderer, game.target, game.scene, screen.w, screen.h)) { if (!window.srv || window.width != std::max(screen.w, 8) || window.height != std::max(screen.h, 8)) { Renderer::Free(window); Renderer::MakeFlat(window, std::max(screen.w, 8), std::max(screen.h, 8)); } Mirror(window); out = &window; }
         if (!inVr) DrawHud(ImGui::GetBackgroundDrawList(), vp->Pos, vp->Size, game.scene, !game.menu);
-        if (game.menu) {
+        if (!game.menu) controls = false; if (game.menu && !ControlsPage(controls)) {
             ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f)); ImGui::Begin("Paused", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings); const ImVec2 b(ImGui::GetFontSize() * 12, ImGui::GetFontSize() * 2.2f);
-            if (ImGui::Button("Resume", b)) game.menu = false; if (ImGui::Button("Restart", b)) game.Restart(); if (ImGui::Button("Quit", b)) quit = true; ImGui::End();
+            if (ImGui::Button("Resume", b)) game.menu = false; ImGui::BeginDisabled(game.Online() && !game.scene.net->IsHost()); if (ImGui::Button("Restart", b)) game.Restart(); ImGui::EndDisabled(); if (ImGui::Button("Controls", b)) controls = true; if (NetMenu(game.scene, b)) game.menu = false; if (ImGui::Button("Quit", b)) quit = true; ImGui::End();
         }
         ImGui::Render(); Renderer::BeginFlat(*out, nullptr); ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), Vk::Commands()); Renderer::EndFlat(); FinishVR(game.renderer);
         if (automated && ++frame >= frames) {
             if (!shot.empty()) { Image im; im.width = out->width; im.height = out->height; if (!Vk::Read(out->resolved.image, im.width, im.height, im.rgba) || !SavePngFile(shot, im)) { LOG_ERROR("Could not write %s", shot.c_str()); result = 1; } }
-            printf("state: scene %s, score %d, drawn %d, %.2f ms per frame, %s\n", game.scene.name.c_str(), game.scene.score, game.renderer.stats.drawn, counted ? spent / counted : 0, Vk::Problem().empty() ? "no problem" : Vk::Problem().c_str()); if (!Vk::Problem().empty()) result = 1;
+            printf("state: scene %s, score %d, players %d, drawn %d, %.2f ms per frame, %s\n", game.scene.name.c_str(), game.scene.score, game.Online() ? (int)game.scene.net->players.size() : 1, game.renderer.stats.drawn, counted ? spent / counted : 0, Vk::Problem().empty() ? "no problem" : Vk::Problem().c_str()); if (!Vk::Problem().empty()) result = 1;
             if (simulated) { auto& v = SimulatedResult(); printf("vr: %d frames, %d with images, %d with text, %d with the real room, %s\n", v.frames, v.layers, v.quads, v.rooms, v.problem.empty() ? "no problem" : v.problem.c_str()); if (!v.problem.empty() || !v.layers) result = 1; } running = false;
         }
         if (screen.chain && visible) { if (!screen.Show(*out)) screen.Fit(!automated && !VR::Active()); } else Vk::Submit();

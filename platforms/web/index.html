@@ -10,12 +10,14 @@ html, body { margin: 0; height: 100%; background: #0d0e12; color: #e8e9ee; font:
 #panel { position: fixed; left: 50%; bottom: 12%; transform: translateX(-50%); padding: 16px 24px; background: rgba(13, 14, 18, .82); border-radius: 10px; text-align: center; max-width: 80vw }
 #panel button { font: inherit; color: inherit; background: #6a4db8; border: 0; border-radius: 6px; padding: 8px 18px; margin: 10px 4px 0; cursor: pointer }
 #panel button:focus-visible { outline: 2px solid #c9b6ff; outline-offset: 2px }
-#panel[hidden] { display: none }
+#panel[hidden], #net[hidden], #net [hidden] { display: none }
+#net { margin-top: 12px; border-top: 1px solid #333642; padding-top: 10px }
+#net input { font: inherit; color: inherit; background: #1b1d25; border: 1px solid #454959; border-radius: 6px; padding: 6px 10px; margin: 4px; width: 12em }
 </style>
 </head>
 <body>
 <canvas id="canvas" tabindex="0"></canvas>
-<div id="panel" role="status"><span id="text">Loading…</span><div id="buttons" hidden><button id="play">Play</button><button id="restart">Start again</button><button id="save" hidden>Save results</button><button id="forget" hidden>Delete results</button></div></div>
+<div id="panel" role="status"><span id="text">Loading…</span><div id="buttons" hidden><button id="play">Play</button><button id="restart">Start again</button><button id="controls">Controls</button><button id="save" hidden>Save results</button><button id="forget" hidden>Delete results</button></div><div id="net" hidden><div id="netText"></div><span id="netFields"><input id="netName" maxlength="32" placeholder="Your name" aria-label="Your name"><input id="netAddress" placeholder="Address of the host" aria-label="Address of the host"><button id="netJoin">Join</button></span><button id="netLeave" hidden>Leave</button></div></div>
 <script>
 var panel = document.getElementById("panel"), text = document.getElementById("text"), buttons = document.getElementById("buttons"), canvas = document.getElementById("canvas"), begun = false;
 // What scripts save with results.add. It stays in this browser until it is deleted.
@@ -34,10 +36,18 @@ window.gameState = function (playing, error) {
     panel.hidden = playing; if (playing) begun = true;
     text.textContent = error || (begun ? "Paused" : "Click to play. Esc releases the mouse."); buttons.hidden = !!error; document.getElementById("restart").hidden = !begun;
 };
+// Games for several players: this page can join one that runs on a computer or a headset.
+setInterval(function () {
+    if (panel.hidden || !window.Module || !Module.calledRun) return; var s = Module.ccall("NetStatus", "string", [], []), kind = s.split(":")[0]; document.getElementById("net").hidden = !s;
+    document.getElementById("netFields").hidden = kind != "alone"; document.getElementById("netLeave").hidden = kind == "alone"; document.getElementById("netText").textContent = kind == "joining" ? "Joining…" : kind == "joined" ? "Together with: " + s.slice(7) : s.slice(6) ? "Not connected: " + s.slice(6) : "Play with others";
+}, 300);
+document.getElementById("netJoin").onclick = function () { var e = Module.ccall("JoinGame", "string", ["string", "string"], [document.getElementById("netAddress").value, document.getElementById("netName").value]); if (e) alert(e); };
+document.getElementById("netLeave").onclick = function () { Module.ccall("LeaveGame", null, [], []); };
 // Some browsers and embedded pages refuse to hold the mouse. The game then follows the free pointer, and Esc pauses.
 function start() { canvas.focus(); var free = function () { if (!document.pointerLockElement) Module._PlayUnlocked(1); }; try { var p = canvas.requestPointerLock(); if (p && p.catch) p.catch(free); } catch (e) { free(); } }
 document.addEventListener("pointerlockerror", function () { Module._PlayUnlocked(1); });
 document.getElementById("play").onclick = start; canvas.addEventListener("mousedown", function () { if (!panel.hidden) start(); });
+document.getElementById("controls").onclick = function () { Module._OpenControls(); panel.hidden = true; };
 document.getElementById("restart").onclick = function () { Module._RestartGame(); start(); };
 document.addEventListener("contextmenu", function (e) { e.preventDefault(); });
 var Module = {

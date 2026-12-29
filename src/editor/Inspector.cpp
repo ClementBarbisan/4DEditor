@@ -49,6 +49,11 @@ struct InspectorVisitor : Visitor {
         }
         End(c);
     }
+    void ActionRef(const char* n, std::string& v) override {
+        Label(n); bool c = false; const bool there = Actions::Exists(v); if (!there) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 0.5f, 0.4f, 1)); const bool open = ImGui::BeginCombo("##v", v.empty() ? "(none)" : v.c_str(), ImGuiComboFlags_HeightLarge); if (!there) ImGui::PopStyleColor();
+        if (open) { for (auto& a : Actions::Project().actions) if (ImGui::Selectable(a.name.c_str(), a.name == v)) { v = a.name; c = true; } ImGui::EndCombo(); }
+        ImGui::SetItemTooltip(there ? "Actions and their keys are in Window > Input." : "There is no such action in Window > Input."); End(c);
+    }
     bool Interactive() const override { return true; }
     void Keys(const char* n, std::vector<ParticleKey>& v, bool color) override { Label(n); float w = ImGui::GetContentRegionAvail().x; End(color ? GradientEdit("##k", v, w) : CurveEdit("##k", v, ImVec2(w, ImGui::GetFontSize() * 4))); }
     void Int(const char* n, int& v, int min, int max) override { Label(n); End(ImGui::DragInt("##v", &v, 0.1f, min, max, "%d", ImGuiSliderFlags_AlwaysClamp)); }
@@ -224,6 +229,19 @@ void Editor::InspectorPanel() {
         if (r.changed) { o->transform.rotation = FromAngles(cached); v.changed = true; }
         v.Vector("Scale", o->transform.scale, 0.02f);
         ImGui::EndTable();
+        // The range is kept relative to the object, so it moves along; people think in the W of the scene, so that is what they edit.
+        if (ImGui::Checkbox("Seen Whole", &o->whole)) { if (o->whole && o->wholeFrom == 0 && o->wholeTo == 0) { o->wholeFrom = -2; o->wholeTo = 2; } v.changed = true; }
+        ImGui::SetItemTooltip("Between two W values this object and everything below it shows its full size.\nFurther away it shrinks as usual. Collisions follow what you see.");
+        auto* above = o->parent ? o->parent->WholeSource() : nullptr;
+        if (o->whole) {
+            const float at = o->World().t.w, here = camPos.w, gap = ImGui::GetStyle().ItemInnerSpacing.x, w = (ImGui::GetContentRegionAvail().x - gap * 3 - ImGui::CalcTextSize("Here").x - ImGui::GetStyle().FramePadding.x * 2) / 2;
+            float from = at + o->wholeFrom, to = at + o->wholeTo; bool edited = false;
+            ImGui::SetNextItemWidth(w); edited |= ImGui::DragFloat("##from", &from, 0.05f, -1000, to, "from W %.2f", ImGuiSliderFlags_AlwaysClamp); ImGui::SameLine(0, gap);
+            ImGui::SetNextItemWidth(w); edited |= ImGui::DragFloat("##to", &to, 0.05f, from, 1000, "to W %.2f", ImGuiSliderFlags_AlwaysClamp); ImGui::SameLine(0, gap);
+            if (ImGui::Button("Here")) { const float half = (to - from) / 2; from = here - half; to = here + half; edited = true; } ImGui::SetItemTooltip("Centers the range on the W you are looking at now (%.2f)", here);
+            if (edited) { o->wholeFrom = from - at; o->wholeTo = std::max(from, to) - at; v.changed = true; }
+        }
+        else if (above) ImGui::TextDisabled("Seen whole with %s, W %.2f to %.2f", above->name.c_str(), above->World().t.w + above->wholeFrom, above->World().t.w + above->wholeTo);
     }
     int remove = -1;
     for (int i = 0; i < (int)o->components.size(); i++) {
@@ -232,6 +250,9 @@ void Editor::InspectorPanel() {
         bool keep = true;
         bool open = ImGui::CollapsingHeader(c.TypeName(), &keep, ImGuiTreeNodeFlags_DefaultOpen);
         if (!keep) remove = i;
+        if (!dynamic_cast<LuaScript*>(&c) && ImGui::BeginPopupContextItem("code")) {
+            const bool source = Code::HasSource(home); if (ImGui::MenuItem("Edit C++ Code", nullptr, false, source)) EditCode(c.TypeName(), false); if (ImGui::MenuItem("Show C++ Declaration", nullptr, false, source)) EditCode(c.TypeName(), true); if (!source) ImGui::TextDisabled("This editor runs without its source code"); ImGui::EndPopup();
+        }
         auto* lua = dynamic_cast<LuaScript*>(&c); bool before = v.changed; v.changed = false;
         if (lua && !lua->script.empty()) lua->SyncProperties();
         std::string script = lua ? lua->script : ""; auto* animator = dynamic_cast<Animator*>(&c); if (animator) v.modelClips = animator->ModelClips();
@@ -249,6 +270,7 @@ void Editor::InspectorPanel() {
                 if (!look->material.empty()) EditMaterial(look->material);
             }
         }
+        if (dynamic_cast<Humanoid*>(&c) && open) if (auto* r = o->Get<MeshRenderer>(); r && Models::Find(r->mesh)) if (ImGui::Button("Humanoid Setup...", ImVec2(-FLT_MIN, 0))) OpenRig(r->mesh.substr(0, r->mesh.find('#')));
         if (animator && open) { if (ImGui::Button(ICON_ANIMATION "  Open Animation Panel", ImVec2(-FLT_MIN, 0))) { focusTab = "Animation"; focusDelay = 1; } if (o->Get<Rigidbody>() && !animator->objectClip.empty()) ImGui::TextWrapped("The Rigidbody moves this object as well. If the animation changes its place, put them on different objects."); }
         v.changed |= before;
         if (lua && open && !lua->script.empty()) if (auto& i2 = Scripts::Inspect(lua->script); !i2.ok) { ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 0.45f, 0.4f, 1)); ImGui::TextWrapped("%s", i2.error.c_str()); ImGui::PopStyleColor(); }

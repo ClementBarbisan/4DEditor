@@ -40,6 +40,7 @@ float Position(uint64_t id);                                            // secon
 void Stop(uint64_t id, float fade = 0); void StopObject(const Scene* scene, uint64_t object, float fade = 0);
 void StopScene(const Scene* scene, bool loopsOnly, float fade = 0); void StopAll();
 struct Voice { uint64_t id, object; bool loop; }; std::vector<Voice> Voices(const Scene* scene);
+const Scene* Audience(); void SetAudience(const Scene* s);                                       // with several scenes at once: the only one that is heard. nullptr: all
 void SetListener(const Listener& l); void SetPaused(bool paused);
 void SetVolume(float v); float Volume();                                // of everything
 

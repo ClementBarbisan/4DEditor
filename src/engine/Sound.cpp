@@ -98,7 +98,7 @@ struct Channel {
 };
 constexpr int kBlock = 256; constexpr size_t kAudible = 48, kMost = 256;
 struct Mixer {
-    std::mutex lock; std::vector<Channel> all; uint64_t next = 1; Audio::Listener listener; float volume = 1, limiter = 0, peak = 0, running = 1; bool paused = false;
+    std::mutex lock; std::vector<Channel> all; uint64_t next = 1; Audio::Listener listener; const Scene* audience = nullptr; float volume = 1, limiter = 0, peak = 0, running = 1; bool paused = false;
     Channel* Find(uint64_t id) { for (auto& c : all) if (c.id == id) return &c; return nullptr; }
     void Stop(Channel& c, float fade) { if (c.fresh) { c.stopping = true; c.fade = 0; c.fadeStep = -1; return; } const float step = -1 / (std::max(fade, 0.01f) * Sounds::kRate); c.fadeStep = c.stopping ? std::min(c.fadeStep, step) : step; c.stopping = true; }      // never at once, which would click
 };
@@ -151,12 +151,14 @@ static bool Render(Channel& c, float* out, const float* running, int frames, boo
     if (c.fade >= 1 && c.fadeStep > 0) { c.fade = 1; c.fadeStep = 0; } if (c.fade <= 0 && c.stopping) return false;
     if (c.pos >= (double)n) { if (!c.p.loop) return false; c.pos = std::fmod(c.pos, (double)n); } return true;
 }
+const Scene* Audio::Audience() { return M().audience; }
+void Audio::SetAudience(const Scene* s) { auto& m = M(); Hold hold(m.lock); m.audience = s; }
 void Audio::Mix(float* out, int frames) {
     auto& m = M(); Hold hold(m.lock); std::fill(out, out + frames * 2, 0.0f); std::vector<float> loud; loud.reserve(m.all.size());
     for (; frames > 0; out += kBlock * 2, frames -= kBlock) {
         const int n = std::min(frames, kBlock); float running[kBlock]; const float rate = 1 / (0.01f * Sounds::kRate); const bool silent = m.paused && m.running <= 0;
         for (int i = 0; i < n; i++) running[i] = m.running = std::clamp(m.running + (m.paused ? -rate : rate), 0.0f, 1.0f);
-        loud.clear(); for (auto& c : m.all) { c.heard = Hear(m.listener, c.p); c.loud = std::max({ c.heard.left * c.p.volume, c.heard.right * c.p.volume, c.left, c.right }) * std::max(c.fade, 0.01f); loud.push_back(c.loud); }
+        loud.clear(); for (auto& c : m.all) { c.heard = Hear(m.listener, c.p); if (c.scene && m.audience && c.scene != m.audience) c.heard = { 0, 0, 0 }; c.loud = std::max({ c.heard.left * c.p.volume, c.heard.right * c.p.volume, c.left, c.right }) * std::max(c.fade, 0.01f); loud.push_back(c.loud); }
         float least = 0; if (loud.size() > kAudible) { std::nth_element(loud.begin(), loud.begin() + kAudible, loud.end(), std::greater<float>()); least = loud[kAudible]; }     // only the loudest are worth the work
         for (size_t i = 0; i < m.all.size();) { auto& c = m.all[i]; if ((c.scene && silent) || Render(c, out, running, n, c.loud >= least && c.loud > 0.0001f)) i++; else m.all.erase(m.all.begin() + i); }
         for (int i = 0; i < n; i++) {          // many sounds together are turned down instead of cut off
@@ -184,7 +186,7 @@ void AudioSource::Update(Scene& s, float) { if (!voice || !Audio::Playing(voice)
 void AudioSource::OnCollision(Scene& s, GameObject&) { if (!playOnCollision || (lastHit >= 0 && s.time - lastHit < 0.08f)) return; lastHit = s.time; Play(s); }
 
 void PlaySounds(Scene& s) {
-    if (auto* c = FindGameCamera(s)) {
+    if (auto* a = Audio::Audience(); !a || a == &s) if (auto* c = FindGameCamera(s)) {
         Audio::Listener l{ c->owner->World().t, c->owner->WorldRotation() };
         if (VR::Active()) if (auto h = VR::HeadInScene(s); h.tracked) l = { h.pos, h.rot };
         Audio::SetListener(l);

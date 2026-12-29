@@ -1,6 +1,8 @@
 #include "ModelImport.h"
+#include "FbxFile.h"
 #include "../engine/Assets.h"
 #include "../engine/Hull.h"
+#include "../engine/Humanoid.h"
 #include "../engine/Log.h"
 #include "../engine/Scene.h"
 #include "../engine/Components.h"
@@ -20,6 +22,7 @@ struct Raw {                                   // as it comes from the file, one
     std::vector<Vec4> points, uvs; std::vector<int> looks; std::vector<Model::Look> materials; std::vector<std::pair<std::string, std::string>> pictures; std::vector<int> picture; std::string notes;     // pictures: name and content; picture: per material, or -1
     struct Bind { int bone; double m[4][4]; };
     std::vector<Skeleton::Weight> weights; Skeleton skeleton; std::vector<Bind> binds;      // weights: per corner; binds: the exact matrices of its joints
+    bool movementsOnly = false;                // wanted are the animations, with or without a body
     int Material(const std::string& n) { Model::Look l; l.name = n; materials.push_back(l); picture.push_back(-1); return (int)materials.size() - 1; }
 };
 std::string Lower(std::string s) { for (char& c : s) c = (char)tolower((unsigned char)c); return s; }
@@ -32,7 +35,7 @@ std::string Unbase64(const std::string& s) {
     std::string r; unsigned bits = 0; int n = 0; for (char c : s) { int v = c >= 'A' && c <= 'Z' ? c - 'A' : c >= 'a' && c <= 'z' ? c - 'a' + 26 : c >= '0' && c <= '9' ? c - '0' + 52 : c == '+' ? 62 : c == '/' ? 63 : -1; if (v < 0) continue; bits = bits << 6 | (unsigned)v; if ((n += 6) >= 8) { n -= 8; r += (char)(bits >> n & 255); } } return r;
 }
 
-// ---------------------------------------------------------------- file formats; all three are right-handed, so z turns around
+// ---------------------------------------------------------------- file formats; all are right-handed, so z turns around
 bool ReadObj(const std::string& path, const std::string& text, Raw& r, std::string& error) {
     std::vector<Vec4> v, vt; std::map<std::string, int> names; int look = -1; std::istringstream in(text); std::string line;
     auto library = [&](const std::string& file) {
@@ -114,6 +117,8 @@ bool ReadGltf(const std::string& path, const std::string& data, Raw& r, std::str
     for (size_t i = 0; i < nodes; i++) { size_t steps = 0; for (int n = (int)i; n >= 0; n = parent[n]) if (++steps > nodes) return fail("its parts contain each other"); }
     for (auto& a : get(j, "animations").arr) for (auto& c : get(a, "channels").arr) { auto& t = get(c, "target"); const double n = num(t, "node", -1); const std::string what = get(t, "path").StringOr(""); if (what == "weights") shapes = true; else if (n >= 0 && n < (double)nodes) { moving[(size_t)n] = 1; channels++; } }
     for (size_t i = 0; i < nodes; i++) { M4 m; bool any = false; for (int n = (int)i; n >= 0; n = parent[n]) { m = own(get(j, "nodes").arr[n]) * m; any |= moving[n] == 1; } world[i] = m; if (any && !moving[i]) moving[i] = 2; }
+    // The bones of a skin are kept even if nothing moves them yet: humanoids can use the movements of others.
+    bool keep = channels > 0; for (auto& k : get(j, "skins").arr) for (auto& x : get(k, "joints").arr) if (x.type == Json::Number && x.num >= 0 && x.num < (double)nodes) { keep = true; if (!moving[(size_t)x.num]) moving[(size_t)x.num] = 1; }
     std::function<int(int)> bone = [&](int n) { if (n < 0) return -1; if (boneOf[n] >= 0) return boneOf[n]; const int p = bone(parent[n]); Skeleton::Bone b; b.name = get(get(j, "nodes").arr[n], "name").StringOr(""); b.parent = p; b.rest = Take(own(get(j, "nodes").arr[n])); r.skeleton.bones.push_back(b); return boneOf[n] = (int)r.skeleton.bones.size() - 1; };
     auto joint = [&](int node, const M4& bind) { Raw::Bind b; b.bone = bone(node); memcpy(b.m, bind.m, sizeof b.m); r.binds.push_back(b); return (int)r.binds.size() - 1; };
     std::function<void(int, M4)> visit = [&](int index, M4 at) {
@@ -122,7 +127,7 @@ bool ReadGltf(const std::string& path, const std::string& data, Raw& r, std::str
         std::vector<int> joints; int rigid = -1; if (auto& skin = item("skins", num(n, "skin", -1)); skin.type == Json::Object && !get(mesh, "primitives").arr.empty()) {
             auto& list = get(skin, "joints").arr; std::vector<M4> inverse(list.size()); if (auto* f = skin.Find("inverseBindMatrices")) if (std::vector<double> v; read(f->type == Json::Number ? f->num : -1, 16, v) && v.size() >= list.size() * 16) for (size_t i = 0; i < list.size(); i++) for (int k = 0; k < 16; k++) inverse[i].m[k % 4][k / 4] = v[i * 16 + k];
             for (auto& x : list) if (!(x.type == Json::Number && x.num >= 0 && x.num < (double)nodes)) { bad = "its skin uses a bone that does not exist"; return; }
-            if (!list.empty()) { at = world[(size_t)list[0].num] * inverse[0]; if (channels) { const M4 back = Inverse(at); for (size_t i = 0; i < list.size(); i++) joints.push_back(joint((int)list[i].num, inverse[i] * back)); } }
+            if (!list.empty()) { at = world[(size_t)list[0].num] * inverse[0]; if (keep) { const M4 back = Inverse(at); for (size_t i = 0; i < list.size(); i++) joints.push_back(joint((int)list[i].num, inverse[i] * back)); } }
         } else if (moving[index] && !get(mesh, "primitives").arr.empty()) rigid = joint(index, Inverse(at));
         for (auto& p : get(mesh, "primitives").arr) {
             const int mode = (int)num(p, "mode", 4); if (mode < 4) continue; auto& a = get(p, "attributes"); std::vector<double> pos, uv, idx; if (!read(num(a, "POSITION", -1), 3, pos)) { bad = "the positions of a part are damaged"; continue; } auto& m = get(p, "material"); const int set = (int)num(get(get(item("materials", m.type == Json::Number ? m.num : -1), "pbrMetallicRoughness"), "baseColorTexture"), "texCoord", 0);
@@ -133,13 +138,14 @@ bool ReadGltf(const std::string& path, const std::string& data, Raw& r, std::str
             auto weight = [&](size_t q) { Skeleton::Weight w; if (!skinned) { if (rigid >= 0) { w.joint[0] = rigid; w.part[0] = 1; } return w; } float sum = 0; for (int k = 0; k < 4; k++) { const double b = bones[q * 4 + k], x = parts[q * 4 + k]; if (x > 1e-4 && b >= 0 && b < (double)joints.size()) { w.joint[k] = joints[(size_t)b]; w.part[k] = (float)x; sum += (float)x; } } if (sum > 0) for (float& x : w.part) x /= sum; return Skeleton::Merge(w, w, 0); };
             for (size_t i = 0; i + 2 < idx.size(); i += mode == 4 ? 3 : 1) {
                 size_t c[3] = { (size_t)(mode == 6 ? idx[0] : idx[i]), (size_t)idx[i + 1], (size_t)idx[i + 2] }; if (mode == 5 && i & 1) std::swap(c[1], c[2]); if (turn < 0) std::swap(c[1], c[2]); if (std::max({ c[0], c[1], c[2] }) >= pos.size() / 3) { bad = "a triangle uses a point that does not exist"; break; }
-                for (size_t q : { c[0], c[2], c[1] }) { Vec4 v; for (int k = 0; k < 3; k++) v[k] = (float)(at.m[k][0] * pos[q * 3] + at.m[k][1] * pos[q * 3 + 1] + at.m[k][2] * pos[q * 3 + 2] + at.m[k][3]); v.z = -v.z; r.points.push_back(v); r.uvs.push_back(mapped ? Vec4((float)uv[q * 2], (float)uv[q * 2 + 1], 0, 0) : Vec4()); if (channels) r.weights.push_back(weight(q)); } r.looks.push_back(look);
+                for (size_t q : { c[0], c[2], c[1] }) { Vec4 v; for (int k = 0; k < 3; k++) v[k] = (float)(at.m[k][0] * pos[q * 3] + at.m[k][1] * pos[q * 3 + 1] + at.m[k][2] * pos[q * 3 + 2] + at.m[k][3]); v.z = -v.z; r.points.push_back(v); r.uvs.push_back(mapped ? Vec4((float)uv[q * 2], (float)uv[q * 2 + 1], 0, 0) : Vec4()); if (keep) r.weights.push_back(weight(q)); } r.looks.push_back(look);
             }
         }
         for (auto& c : get(n, "children").arr) visit((int)c.num, below);
     };
     auto& scene = item("scenes", num(j, "scene", 0)); if (auto* list = scene.Find("nodes")) for (auto& n : list->arr) visit((int)n.num, {}); else for (size_t i = 0; i < get(j, "nodes").arr.size(); i++) visit((int)i, {});
-    if (!bad.empty()) return fail(bad);     std::string names; int unnamed = 0; if (!r.binds.empty()) for (auto& a : get(j, "animations").arr) {
+    if (r.movementsOnly) for (size_t i = 0; i < nodes; i++) if (moving[i]) bone((int)i);
+    if (!bad.empty()) return fail(bad);     std::string names; int unnamed = 0; if (!r.skeleton.bones.empty()) for (auto& a : get(j, "animations").arr) {
         Skeleton::Clip c; c.name = get(a, "name").StringOr(""); if (const size_t bar = c.name.rfind('|'); bar != std::string::npos) c.name = c.name.substr(bar + 1); if (c.name.empty()) c.name = "Animation " + std::to_string(++unnamed); const std::string wanted = c.name; for (int i = 2; r.skeleton.Find(c.name); i++) c.name = wanted + " " + std::to_string(i);
         double begin = 1e30, end = 0; for (auto& ch : get(a, "channels").arr) {
             auto& target = get(ch, "target"); const double node = num(target, "node", -1); const std::string what = get(target, "path").StringOr(""); if (node < 0 || node >= (double)nodes || boneOf[(size_t)node] < 0 || what == "weights") continue;
@@ -156,6 +162,135 @@ bool ReadGltf(const std::string& path, const std::string& data, Raw& r, std::str
     }
     if (!names.empty()) r.notes += "Animations: " + names + ". "; if (shapes) r.notes += "Its shape keys (morph targets) are not taken over. "; return true;
 }
+
+// ---------------------------------------------------------------- FBX: objects with numbers, and a list of what belongs to what
+// Cuts a face with any number of corners into triangles; also when it has dents.
+void Cut(const std::vector<Vec4>& p, std::vector<std::array<int, 3>>& out) {
+    const int n = (int)p.size(); std::vector<int> left(n); for (int i = 0; i < n; i++) left[i] = i; auto cross = [](const Vec4& a, const Vec4& b) { return Vec4(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x, 0); };
+    if (n > 3 && n < 200) {
+        Vec4 up; for (int i = 1; i + 1 < n; i++) up += cross(p[i] - p[0], p[i + 1] - p[0]); auto side = [&](int a, int b, int c) { return Dot(cross(p[b] - p[a], p[c] - p[a]), up); };
+        while (left.size() > 3) {
+            const int m = (int)left.size(); int best = -1; float most = 0; for (int i = 0; i < m; i++) {
+                const int a = left[(i + m - 1) % m], b = left[i], c = left[(i + 1) % m]; const float s = side(a, b, c); if (s <= 0) continue; bool free = true; for (int q : left) if (q != a && q != b && q != c && side(a, b, q) >= 0 && side(b, c, q) >= 0 && side(c, a, q) >= 0) { free = false; break; }
+                const Vec4 x = p[a] - p[c]; const float good = s / std::max(Dot(x, x), 1e-30f); if (free && good > most) { most = good; best = i; }
+            }
+            if (best < 0) break; out.push_back({ left[(best + m - 1) % m], left[best], left[(best + 1) % m] }); left.erase(left.begin() + best);
+        }
+    }
+    for (int i = 1; i + 1 < (int)left.size(); i++) out.push_back({ left[0], left[i], left[i + 1] });
+}
+bool ReadFbx(const std::string& path, const std::string& data, Raw& r, std::string& error) {
+    FbxNode file; int version = 0; if (!ReadFbxFile(data, file, version, error)) return false; static const FbxNode nothing; auto part = [&](const char* n) -> const FbxNode& { auto* f = file.Find(n); return f ? *f : nothing; }; const FbxNode& objects = part("Objects");
+    struct Link { const FbxNode* node; std::string what; }; std::map<int64_t, const FbxNode*> byId; std::map<const FbxNode*, std::vector<Link>> below, above; std::map<std::string, const FbxNode*> standard;
+    for (auto& o : objects.kids) byId[o.Whole(0)] = &o; for (auto& t : part("Definitions").kids) if (t.name == "ObjectType") if (auto* p = t.Find("PropertyTemplate")) standard[t.Text(0)] = p;
+    for (auto& c : part("Connections").kids) { auto a = byId.find(c.Whole(1)), b = byId.find(c.Whole(2)); if (a == byId.end() || b == byId.end() || a == b || c.values.size() < 3) continue; below[b->second].push_back({ a->second, c.Text(3) }); above[a->second].push_back({ b->second, c.Text(3) }); }
+    auto property = [&](const FbxNode& o, const std::string& n, bool own = false) -> const FbxNode* { auto in = [&](const FbxNode* x) -> const FbxNode* { if (auto* l = x ? x->Find("Properties70") : nullptr) for (auto& p : l->kids) if (p.Text(0) == n && p.values.size() > 4) return &p; return nullptr; }; if (auto* p = in(&o)) return p; auto s = standard.find(o.name); return own || s == standard.end() ? nullptr : in(s->second); };
+    auto number = [&](const FbxNode& o, const char* n, double d) { auto* p = property(o, n); return p && std::isfinite(p->values[4].num) ? p->values[4].num : d; }; using D3 = std::array<double, 3>; auto three = [&](const FbxNode& o, const char* n, D3 d) { auto* p = property(o, n); if (p && p->values.size() > 6) for (int i = 0; i < 3; i++) d[i] = std::isfinite(p->values[4 + i].num) ? p->values[4 + i].num : 0; return d; };
+    auto linked = [&](const FbxNode* o, const char* kind, const char* type = nullptr) { std::vector<const FbxNode*> v; auto f = below.find(o); if (f != below.end()) for (auto& l : f->second) if (l.node->name == kind && (!type || l.node->Text(2) == type)) v.push_back(l.node); return v; };
+
+    // ---- matrices
+    auto shift = [](D3 v, double k = 1) { M4 m; for (int i = 0; i < 3; i++) m.m[i][3] = v[i] * k; return m; }; auto stretch = [](D3 v) { M4 m; for (int i = 0; i < 3; i++) m.m[i][i] = v[i]; return m; };
+    auto turn = [](D3 v, int order = 0) { static const int first[6][3] = { { 0, 1, 2 }, { 0, 2, 1 }, { 1, 2, 0 }, { 1, 0, 2 }, { 2, 0, 1 }, { 2, 1, 0 } }; M4 r; for (int a : first[order >= 0 && order < 6 ? order : 0]) { M4 q; const double c = std::cos(v[a] * 3.14159265358979323846 / 180), s = std::sin(v[a] * 3.14159265358979323846 / 180); const int i = (a + 1) % 3, k = (a + 2) % 3; q.m[i][i] = q.m[k][k] = c; q.m[i][k] = -s; q.m[k][i] = s; r = q * r; } return r; };
+    auto place = [&](const FbxNode& o, D3 t, D3 rot, D3 s) {
+        const D3 zero{}; auto at = [&](const char* n) { return three(o, n, zero); }; const D3 rp = at("RotationPivot"), sp = at("ScalingPivot"), post = at("PostRotation");
+        return shift(t) * shift(at("RotationOffset")) * shift(rp) * turn(at("PreRotation")) * turn(rot, (int)number(o, "RotationOrder", 0)) * Inverse(turn(post)) * shift(rp, -1) * shift(at("ScalingOffset")) * shift(sp) * stretch(s) * shift(sp, -1);
+    };
+    auto own = [&](const FbxNode& o) { return place(o, three(o, "Lcl Translation", {}), three(o, "Lcl Rotation", {}), three(o, "Lcl Scaling", { 1, 1, 1 })); };
+    auto matrix = [](const std::vector<double>& v, M4& m) { if (v.size() != 16) return false; for (int i = 0; i < 16; i++) { if (!std::isfinite(v[i])) return false; m.m[i % 4][i / 4] = v[i]; } return true; };
+    M4 axes; { FbxNode g; g = part("GlobalSettings"); const int up = (int)number(g, "UpAxis", 1), front = (int)number(g, "FrontAxis", 2), side = (int)number(g, "CoordAxis", 0); if (up >= 0 && up < 3 && front >= 0 && front < 3 && side >= 0 && side < 3 && up != front && up != side && front != side) { M4 a; for (auto& l : a.m) for (double& x : l) x = 0; a.m[3][3] = 1; a.m[0][side] = number(g, "CoordAxisSign", 1) < 0 ? -1 : 1; a.m[1][up] = number(g, "UpAxisSign", 1) < 0 ? -1 : 1; a.m[2][front] = number(g, "FrontAxisSign", 1) < 0 ? -1 : 1; axes = a; } }
+    const bool turned = axes.m[0][0] != 1 || axes.m[1][1] != 1 || axes.m[2][2] != 1;
+
+    // ---- the tree of things, parents first
+    std::vector<const FbxNode*> things; std::map<const FbxNode*, int> index; std::vector<int> parent; { std::map<const FbxNode*, const FbxNode*> up; for (auto& o : objects.kids) if (o.name == "Model") { up[&o] = nullptr; for (auto& l : above[&o]) if (l.node->name == "Model" && l.what.empty()) { up[&o] = l.node; break; } }
+        for (auto& u : up) { size_t steps = 0; for (auto* n = u.first; n; n = up[n]) if (++steps > up.size()) { error = "its parts contain each other"; return false; } }
+        std::function<void(const FbxNode*)> add = [&](const FbxNode* n) { if (index.count(n)) return; const FbxNode* p = up[n]; if (p) add(p); index[n] = (int)things.size(); things.push_back(n); parent.push_back(p ? index[p] : -1); }; for (auto& o : objects.kids) if (o.name == "Model") add(&o); }
+    const size_t count = things.size(); std::vector<M4> local(count), world(count), bound(count); std::vector<char> known(count), moving(count); std::vector<int> boneOf(count, -1); bool shapes = false; size_t channels = 0;
+
+    // ---- pictures and materials
+    auto screen = [](double x) { return (float)std::pow(std::clamp(x, 0.0, 1.0), 1 / 2.2); }; std::map<const FbxNode*, int> materials, pictures; int fallback = -1;
+    auto picture = [&](const FbxNode* t) {
+        if (pictures.count(t)) return pictures[t]; std::string d, n; auto names = [&](const FbxNode* o) { for (const char* k : { "RelativeFilename", "FileName", "Filename" }) if (auto* f = o->Find(k)) if (!f->Text(0).empty()) { std::string s = f->Text(0); std::replace(s.begin(), s.end(), '\\', '/'); if (n.empty()) n = s; if (d.empty() && !Beside(path, s, d)) { const std::string only = P(s).filename().u8string(); if (!Beside(path, only, d)) Beside(path, P(path).stem().u8string() + ".fbm/" + only, d); } } };
+        auto videos = linked(t, "Video"); for (auto* v : videos) if (auto* c = v->Find("Content")) for (auto& x : c->values) d += data.compare(0, 7, "Kaydara") ? Unbase64(x.text) : x.text; names(t); for (auto* v : videos) names(v); n = P(n).filename().u8string(); if (n.empty()) n = "picture";
+        if (d.empty()) { r.notes += "The picture " + n + " was not found. "; return pictures[t] = -1; } if (const char* ext = d.size() > 8 && !d.compare(1, 3, "PNG") ? ".png" : d.size() > 3 && (uint8_t)d[0] == 0xFF && (uint8_t)d[1] == 0xD8 ? ".jpg" : nullptr) if (Extension(n) != ext && !(Extension(n) == ".jpeg" && ext[1] == 'j')) n += ext; r.pictures.push_back({ n, d }); return pictures[t] = (int)r.pictures.size() - 1;
+    };
+    auto material = [&](const FbxNode* m) {
+        if (!m) return fallback >= 0 ? fallback : fallback = r.Material("Default"); auto f = materials.find(m); if (f != materials.end()) return f->second; const std::string label = m->Label(); const int id = materials[m] = r.Material(label.empty() ? "Material" : label); auto& o = r.materials[id];
+        const D3 c = three(*m, "DiffuseColor", three(*m, "Diffuse", { 0.8, 0.8, 0.8 })), e = three(*m, "EmissiveColor", three(*m, "Emissive", {})); const double k = number(*m, "DiffuseFactor", 1), g = number(*m, "EmissiveFactor", 1); for (int i = 0; i < 3; i++) { o.color[i] = screen(c[i] * k); o.emissive[i] = screen(e[i] * g); }
+        // Transparency is written in several ways; a material that nobody could see is one of those that mean the opposite.
+        double seen = 1 - number(*m, "TransparencyFactor", 0); if (seen <= 0.01) seen = property(*m, "Opacity", true) ? number(*m, "Opacity", 1) : 1 - three(*m, "TransparentColor", {})[0]; if (seen <= 0.01) seen = 1; if (seen < 0.99) { o.color.w = (float)seen; o.blend = Surface::Transparent; }
+        o.roughness = std::clamp(1 - (float)std::sqrt(std::max(number(*m, "ShininessExponent", number(*m, "Shininess", 20)), 0.0) / 100), 0.05f, 1.0f);
+        for (auto& l : below[m]) { const std::string what = Lower(l.what); if (what != "diffusecolor" && what != "diffuse" && what.find("base_color") == std::string::npos && what.find("basecolor") == std::string::npos) continue; const FbxNode* t = l.node; if (t->name == "LayeredTexture") { auto in = linked(t, "Texture"); if (in.empty()) continue; t = in[0]; } if (t->name != "Texture") continue; if (const int p = picture(t); p >= 0) { r.picture[id] = p; o.color = { 1, 1, 1, o.color.w }; } break; }
+        return id;
+    };
+
+    // ---- what moves: things with curves, and the bones of skins. The resting pose is the one that the skin was made for.
+    struct Curve { std::vector<double> at, v; std::vector<int> flags; std::vector<std::array<double, 2>> slopes; };
+    auto curve = [&](const FbxNode& o) {
+        Curve c; c.at = o.List("KeyTime"); c.v = o.List("KeyValueFloat"); if (c.at.size() != c.v.size() || !std::is_sorted(c.at.begin(), c.at.end())) return Curve(); for (double& t : c.at) t /= 46186158000.0; for (double& x : c.v) if (!std::isfinite(x)) x = 0;
+        auto &flags = o.List("KeyAttrFlags"), &values = o.List("KeyAttrDataFloat"), &uses = o.List("KeyAttrRefCount"); for (size_t i = 0; i < flags.size() && i < uses.size() && c.flags.size() < c.at.size(); i++) for (double k = 0; k < uses[i] && c.flags.size() < c.at.size(); k++) { c.flags.push_back((int)flags[i]); c.slopes.push_back(i * 4 + 1 < values.size() ? std::array<double, 2>{ values[i * 4], values[i * 4 + 1] } : std::array<double, 2>{}); } c.flags.resize(c.at.size(), 4); c.slopes.resize(c.at.size()); return c;
+    };
+    auto value = [](const Curve& c, double t) {
+        const size_t n = c.at.size(), i = std::upper_bound(c.at.begin(), c.at.end(), t) - c.at.begin(); if (!i) return c.v[0]; if (i == n) return c.v[n - 1]; const size_t a = i - 1; const double d = c.at[i] - c.at[a], f = d > 0 ? (t - c.at[a]) / d : 0; if (c.flags[a] & 2) return c.flags[a] & 0x100 ? c.v[i] : c.v[a]; if (!(c.flags[a] & 8)) return c.v[a] + (c.v[i] - c.v[a]) * f;
+        auto middle = [&](size_t k) { return k > 0 && k + 1 < n && c.at[k + 1] > c.at[k - 1] ? (c.v[k + 1] - c.v[k - 1]) / (c.at[k + 1] - c.at[k - 1]) : 0; }; const bool given = (c.flags[a] & 0x400) != 0; const double p = (given ? c.slopes[a][0] : middle(a)) * d, q = (given ? c.slopes[a][1] : middle(i)) * d, f2 = f * f, f3 = f2 * f; return c.v[a] * (2 * f3 - 3 * f2 + 1) + p * (f3 - 2 * f2 + f) + c.v[i] * (3 * f2 - 2 * f3) + q * (f3 - f2);
+    };
+    struct Channel { int thing, kind; const FbxNode* node; Curve part[3]; }; struct Take2 { std::string name; std::vector<Channel> channels; }; std::vector<Take2> takes;
+    for (auto& o : objects.kids) if (o.name == "AnimationStack") {
+        Take2 t; t.name = o.Label(); for (auto* layer : linked(&o, "AnimationLayer")) for (auto* n : linked(layer, "AnimationCurveNode")) for (auto& l : above[n]) {
+            if (l.node->name != "Model") { shapes |= l.node->name == "Deformer"; continue; } const int kind = l.what == "Lcl Translation" ? 0 : l.what == "Lcl Rotation" ? 1 : l.what == "Lcl Scaling" ? 2 : -1; if (kind < 0) continue; const int thing = index[l.node]; bool twice = false; for (auto& c : t.channels) twice |= c.thing == thing && c.kind == kind; if (twice) continue;      // only the lowest layer
+            Channel c{ thing, kind, n, {} }; bool any = false; for (auto& p : below[n]) if (p.node->name == "AnimationCurve") { const int k = p.what == "d|X" ? 0 : p.what == "d|Y" ? 1 : p.what == "d|Z" ? 2 : -1; if (k >= 0) { c.part[k] = curve(*p.node); any |= !c.part[k].at.empty(); } } if (any) t.channels.push_back(std::move(c));
+        }
+        double begin = 1e30, end = -1e30; for (auto& c : t.channels) for (auto& p : c.part) if (!p.at.empty()) { begin = std::min(begin, p.at.front()); end = std::max(end, p.at.back()); } if (end - begin < 1e-3) continue; for (auto& c : t.channels) { moving[c.thing] = 1; channels++; } takes.push_back(std::move(t));
+    }
+    for (auto& o : objects.kids) if (o.name == "Pose" && o.Text(2) == "BindPose") for (auto& p : o.kids) if (p.name == "PoseNode") if (auto* n = p.Find("Node")) { auto f = byId.find(n->Whole(0)); if (f != byId.end() && index.count(f->second) && f->second->Text(2) != "Mesh") known[index[f->second]] = matrix(p.List("Matrix"), bound[index[f->second]]); }
+    bool keep = channels > 0; for (auto& o : objects.kids) if (o.name == "Deformer" && o.Text(2) == "Cluster") for (auto* b : linked(&o, "Model")) { const int i = index[b]; keep = true; if (moving[i] != 3) { M4 m; if (matrix(o.List("TransformLink"), m)) { bound[i] = m; known[i] = 1; } } moving[i] = 3; }
+    if (r.movementsOnly) for (size_t i = 0; i < count; i++) if (!moving[i] && things[i]->Text(2) == "LimbNode") moving[i] = 1;
+    for (size_t i = 0; i < count; i++) { local[i] = own(*things[i]); const int p = parent[i]; if (!moving[i] && p >= 0 && moving[p]) moving[i] = 2; world[i] = moving[i] && moving[i] != 2 && known[i] ? axes * bound[i] : (p >= 0 ? world[p] : axes) * local[i]; }
+    auto inside = [&](size_t i) { return Inverse(parent[i] >= 0 ? world[parent[i]] : axes) * world[i]; };       // the resting pose, relative to the parent
+    int root = -1; std::function<int(int)> bone = [&](int n) { if (n < 0) { if (turned && root < 0) { Skeleton::Bone b; b.name = "Axes"; b.rest = Take(axes); r.skeleton.bones.push_back(b); root = (int)r.skeleton.bones.size() - 1; } return root; } if (boneOf[n] >= 0) return boneOf[n]; const int p = bone(parent[n]); Skeleton::Bone b; b.name = things[n]->Label(); b.parent = p; b.rest = Take(inside(n)); r.skeleton.bones.push_back(b); return boneOf[n] = (int)r.skeleton.bones.size() - 1; };
+    auto joint = [&](int thing, const M4& bind) { Raw::Bind b; b.bone = bone(thing); memcpy(b.m, bind.m, sizeof b.m); r.binds.push_back(b); return (int)r.binds.size() - 1; };
+
+    // ---- bodies
+    std::vector<char> hidden(count); for (size_t i = 0; i < count; i++) if (const int p = parent[i]; p >= 0) { hidden[i] = hidden[p]; bool levels = things[p]->Text(2) == "LodGroup"; for (auto* a : linked(things[p], "NodeAttribute")) levels |= a->Text(2) == "LodGroup"; if (levels) for (size_t k = 0; k < i; k++) if (parent[k] == p) hidden[i] = 1; }      // of several levels of detail, the first
+    for (size_t i = 0; i < count; i++) if (!hidden[i]) for (auto* g : linked(things[i], "Geometry")) {
+        auto &points = g->List("Vertices"), &corners = g->List("PolygonVertexIndex"); if (points.size() < 9 || corners.empty()) continue; const size_t n = points.size() / 3; const FbxNode& o = *things[i];
+        const M4 offset = shift(three(o, "GeometricTranslation", {})) * turn(three(o, "GeometricRotation", {})) * stretch(three(o, "GeometricScaling", { 1, 1, 1 })); M4 at = world[i] * offset; std::vector<std::vector<std::pair<int, double>>> pull; int rigid = -1;
+        struct Pull { int thing; M4 bind; const FbxNode* cluster; }; std::vector<Pull> pulls; for (auto* d : linked(g, "Deformer")) { if (d->Text(2) == "BlendShape") shapes = true; if (d->Text(2) == "Skin") for (auto* c : linked(d, "Deformer", "Cluster")) { auto b = linked(c, "Model"); M4 m; if (b.empty() || c->List("Indexes").empty()) continue; if (!matrix(c->List("Transform"), m)) { error = "its skin is damaged"; return false; } pulls.push_back({ index[b[0]], m * offset, c }); } }
+        if (!pulls.empty()) {                  // every bone would bring the points to about the same place, so the first one stands for all
+            at = world[pulls[0].thing] * pulls[0].bind; const M4 back = Inverse(at); pull.resize(n); for (auto& p : pulls) { const int j = joint(p.thing, p.bind * back); auto &which = p.cluster->List("Indexes"), &much = p.cluster->List("Weights"); for (size_t k = 0; k < which.size() && k < much.size(); k++) { if (!(which[k] >= 0 && which[k] < (double)n)) { error = "its skin uses a point that does not exist"; return false; } if (much[k] > 1e-4) pull[(size_t)which[k]].push_back({ j, much[k] }); } }
+            for (auto& p : pull) std::sort(p.begin(), p.end(), [](auto& a, auto& b) { return a.second > b.second; });
+        } else if (moving[i]) rigid = joint((int)i, Inverse(at));
+        auto weight = [&](size_t q) { Skeleton::Weight w; if (pull.empty()) { if (rigid >= 0) { w.joint[0] = rigid; w.part[0] = 1; } return w; } double sum = 0; for (size_t k = 0; k < 4 && k < pull[q].size(); k++) sum += pull[q][k].second; for (size_t k = 0; k < 4 && k < pull[q].size(); k++) { w.joint[k] = pull[q][k].first; w.part[k] = float(pull[q][k].second / sum); } return w; };
+        // Layers say in which way their entries belong to corners, points or faces, directly or through a list of numbers.
+        struct Layer { const std::vector<double>*list = nullptr, *through = nullptr; int per = 0; }; auto layer = [&](const char* name, const char* list, const char* through) { Layer l; auto* e = g->Find(name); if (!e) return l; auto word = [&](const char* k) { auto* f = e->Find(k); return f ? f->Text(0) : std::string(); }; const std::string by = word("MappingInformationType"); l.per = by == "ByPolygonVertex" ? 1 : by == "ByVertice" || by == "ByVertex" ? 2 : by == "ByPolygon" ? 3 : by == "AllSame" ? 4 : 0; if (l.per) l.list = &e->List(list); if (word("ReferenceInformationType") != "Direct" && through) l.through = &e->List(through); return l; };
+        const Layer uv = layer("LayerElementUV", "UV", "UVIndex"), look = layer("LayerElementMaterial", "Materials", nullptr); const auto wears = linked(&o, "Material"); auto entry = [](const Layer& l, size_t corner, size_t point, size_t face) -> double { if (!l.list) return -1; const size_t k = l.per == 1 ? corner : l.per == 2 ? point : l.per == 3 ? face : 0; return !l.through || l.through->empty() ? (double)k : k < l.through->size() ? (*l.through)[k] : -1; };
+        const double mirrored = at.m[0][0] * (at.m[1][1] * at.m[2][2] - at.m[1][2] * at.m[2][1]) - at.m[0][1] * (at.m[1][0] * at.m[2][2] - at.m[1][2] * at.m[2][0]) + at.m[0][2] * (at.m[1][0] * at.m[2][1] - at.m[1][1] * at.m[2][0]);
+        std::vector<Vec4> spots(n); for (size_t k = 0; k < n; k++) { for (int a = 0; a < 3; a++) spots[k][a] = (float)(at.m[a][0] * points[k * 3] + at.m[a][1] * points[k * 3 + 1] + at.m[a][2] * points[k * 3 + 2] + at.m[a][3]); spots[k].z = -spots[k].z; }
+        std::vector<size_t> face; std::vector<Vec4> outline; std::vector<std::array<int, 3>> cut; size_t start = 0, number2 = 0; for (size_t k = 0; k < corners.size(); k++) {
+            const double raw = corners[k], q = raw < 0 ? -raw - 1 : raw; if (!(q < (double)n)) { error = "a face uses a point that does not exist"; return false; } face.push_back((size_t)q); if (raw >= 0) continue;
+            const double m = look.list ? entry(look, start, face[0], number2) : 0; const double chosen = look.list && m >= 0 && m < (double)look.list->size() ? (*look.list)[(size_t)m] : 0; const int id = material(chosen >= 0 && chosen < (double)wears.size() ? wears[(size_t)chosen] : nullptr);
+            outline.clear(); cut.clear(); for (size_t f : face) outline.push_back(spots[f]); if (face.size() > 2) Cut(outline, cut);
+            for (auto& t : cut) { for (int c : mirrored < 0 ? std::array<int, 3>{ t[0], t[1], t[2] } : std::array<int, 3>{ t[0], t[2], t[1] }) { const double u = entry(uv, start + c, face[c], number2); r.points.push_back(outline[c]); r.uvs.push_back(u >= 0 && u * 2 + 1 < (uv.list ? (double)uv.list->size() : 0) ? Vec4((float)(*uv.list)[(size_t)u * 2], 1 - (float)(*uv.list)[(size_t)u * 2 + 1], 0, 0) : Vec4()); if (keep) r.weights.push_back(weight(face[c])); } r.looks.push_back(id); }
+            start = k + 1; number2++; face.clear();
+        }
+    }
+    if (r.movementsOnly) for (size_t i = 0; i < count; i++) if (moving[i]) bone((int)i);
+
+    // ---- movements. Angles and pivots become plain turns, 30 per second; what lies on the way between others is dropped again.
+    std::string names; if (!r.skeleton.bones.empty()) for (auto& t : takes) {
+        Skeleton::Clip c; c.name = t.name; if (const size_t bar = c.name.rfind('|'); bar != std::string::npos) c.name = c.name.substr(bar + 1); if (c.name.empty() || (takes.size() == 1 && (c.name.find("mixamo") != std::string::npos || !c.name.compare(0, 5, "Take ")))) c.name = P(path).stem().u8string(); const std::string wanted = c.name; for (int i = 2; r.skeleton.Find(c.name); i++) c.name = wanted + " " + std::to_string(i);
+        double begin = 1e30, end = -1e30; for (auto& h : t.channels) for (auto& p : h.part) if (!p.at.empty()) { begin = std::min(begin, p.at.front()); end = std::max(end, p.at.back()); } const int steps = std::clamp((int)std::ceil((end - begin) * 30 - 1e-3), 1, 18000); c.length = float(end - begin);
+        for (size_t i = 0; i < count; i++) {
+            if (boneOf[i] < 0) continue; const FbxNode& o = *things[i]; const Channel* has[3] = {}; for (auto& h : t.channels) if (h.thing == (int)i) has[h.kind] = &h; const bool still = !has[0] && !has[1] && !has[2]; D3 base[3] = { three(o, "Lcl Translation", {}), three(o, "Lcl Rotation", {}), three(o, "Lcl Scaling", { 1, 1, 1 }) };
+            for (int k = 0; k < 3; k++) if (has[k]) for (int a = 0; a < 3; a++) base[k][a] = number(*has[k]->node, a == 0 ? "d|X" : a == 1 ? "d|Y" : "d|Z", base[k][a]);
+            Skeleton::Track tracks[3]; for (int k = 0; k < 3; k++) { tracks[k].bone = boneOf[i]; tracks[k].kind = k; } const Skeleton::Place rest = r.skeleton.bones[boneOf[i]].rest;
+            for (int s = 0; s <= (still ? 0 : steps); s++) { const double at = begin + (end - begin) * s / steps; D3 v[3] = { base[0], base[1], base[2] }; for (int k = 0; k < 3; k++) if (has[k]) for (int a = 0; a < 3; a++) if (!has[k]->part[a].at.empty()) v[k][a] = value(has[k]->part[a], at); Skeleton::Place p = Take(place(o, v[0], v[1], v[2])); if (!tracks[1].values.empty() && Dot(tracks[1].values.back(), p.turn) < 0) p.turn = -p.turn; const Vec4 all[3] = { p.move, p.turn, p.size }; for (int k = 0; k < 3; k++) { tracks[k].times.push_back(float(at - begin)); tracks[k].values.push_back(all[k]); } }
+            const Vec4 calm[3] = { rest.move, rest.turn, rest.size }; for (int k = 0; k < 3; k++) { float reach = Length(calm[k]); for (auto& x : tracks[k].values) reach = std::max(reach, Length(x)); const float fine = k == 1 ? 2e-4f : std::max(reach, 1e-6f) * 2e-4f; Skeleton::Thin(tracks[k], fine); bool idle = true; for (auto& x : tracks[k].values) idle &= std::min(Length(x - calm[k]), k == 1 ? Length(x + calm[k]) : 1e30f) < fine; if (!idle) c.tracks.push_back(std::move(tracks[k])); }      // what stays as it rests needs no track
+        }
+        if (c.tracks.empty()) continue; names += (names.empty() ? "" : ", ") + c.name; r.skeleton.clips.push_back(std::move(c));
+    }
+    if (!names.empty()) r.notes += "Animations: " + names + ". "; if (shapes) r.notes += "Its shape keys (morph targets) are not taken over. "; return true;
+}
+bool Read(const std::string& path, const std::string& data, Raw& r, std::string& error) { const std::string ext = Extension(path); return ext == ".obj" ? ReadObj(path, data, r, error) : ext == ".stl" ? ReadStl(data, r, error) : ext == ".fbx" ? ReadFbx(path, data, r, error) : ReadGltf(path, data, r, error); }
 
 // ---------------------------------------------------------------- fewer triangles
 struct Quadric { double a[10] = {}; void Plane(double x, double y, double z, double d, double w) { const double v[4] = { x, y, z, d }; int k = 0; for (int i = 0; i < 4; i++) for (int j = i; j < 4; j++) a[k++] += v[i] * v[j] * w; } void Add(const Quadric& q) { for (int i = 0; i < 10; i++) a[i] += q.a[i]; } double At(const Vec4& p) const { const double v[4] = { p.x, p.y, p.z, 1 }; double r = 0; int k = 0; for (int i = 0; i < 4; i++) for (int j = i; j < 4; j++) r += a[k++] * v[i] * v[j] * (i == j ? 1 : 2); return r; } };
@@ -260,19 +395,24 @@ void MakeHulls(Model& m, int most) {
 }
 }
 
-bool IsModelFile(const std::string& p) { const std::string e = Extension(p); return e == ".obj" || e == ".glb" || e == ".gltf" || e == ".stl"; }
+bool IsModelFile(const std::string& p) { const std::string e = Extension(p); return e == ".obj" || e == ".glb" || e == ".gltf" || e == ".stl" || e == ".fbx"; }
 static float Differ(const Skeleton::Weight& a, const Skeleton::Weight& b) { float d = 0; for (int i = 0; i < 4; i++) { float x = a.part[i]; if (x > 0) { for (int k = 0; k < 4; k++) if (b.part[k] > 0 && b.joint[k] == a.joint[i]) x -= b.part[k]; d += std::fabs(x); } bool only = b.part[i] > 0; for (int k = 0; k < 4 && only; k++) only = !(a.part[k] > 0 && a.joint[k] == b.joint[i]); if (only) d += b.part[i]; } return d; }
+static bool Finish(const std::string& path, Raw& r, const ModelOptions& o, std::string& name, std::string& notes, std::string& error);
 bool ImportModel(const std::string& path, const ModelOptions& o, std::string& name, std::string& notes, std::string& error) {
-    std::string data; const std::string ext = Extension(path); Raw r; notes.clear(); if (!IsModelFile(path)) { error = "only .glb, .gltf, .obj and .stl files can be read. Other programs, such as Blender, can save a model as .glb."; return false; } if (!ReadTextFile(path, data)) { error = "the file could not be opened"; return false; }
-    if (!(ext == ".obj" ? ReadObj(path, data, r, error) : ext == ".stl" ? ReadStl(data, r, error) : ReadGltf(path, data, r, error))) return false; if (r.points.empty()) { error = "it contains no triangles"; return false; }
+    std::string data; const std::string ext = Extension(path); Raw r; notes.clear(); if (!IsModelFile(path)) { error = "only .glb, .gltf, .fbx, .obj and .stl files can be read. Other programs, such as Blender, can save a model as .glb."; return false; } if (!ReadTextFile(path, data)) { error = "the file could not be opened"; return false; }
+    if (!Read(path, data, r, error)) return false; if (r.points.empty()) { Raw q; q.movementsOnly = true; std::string ignored; error = ext == ".obj" || ext == ".stl" || !Read(path, data, q, ignored) || q.skeleton.clips.empty() ? "it contains no triangles" : "it contains movements, but no body. Open the humanoid that should learn them, and use Add Movements there"; return false; }
+    return Finish(path, r, o, name, notes, error);
+}
+static bool Finish(const std::string& path, Raw& r, const ModelOptions& o, std::string& name, std::string& notes, std::string& error) {
     Vec4 lo = r.points[0], hi = lo; for (auto& p : r.points) for (int i = 0; i < 3; i++) { if (!std::isfinite(p[i])) { error = "it contains places that are no numbers"; return false; } lo[i] = std::min(lo[i], p[i]); hi[i] = std::max(hi[i], p[i]); } const Vec4 middle = (lo + hi) * 0.5f; const float size = std::max({ hi.x - lo.x, hi.y - lo.y, hi.z - lo.z }); if (!(size > 0)) { error = "it has no size"; return false; }
     // The longest side becomes 1. Corners at the same place become one point.
     Model m; m.source = P(path).filename().u8string(); m.shape = o.shape; m.thickness = o.thickness; m.twist = o.twist; std::map<std::array<int, 3>, std::vector<uint32_t>> known; std::vector<int> used(r.materials.size(), -1); bool mapped = false; for (int p : r.picture) mapped |= p >= 0; const size_t all = r.points.size() / 3;
-    const bool moves = !r.skeleton.clips.empty() && r.weights.size() == r.points.size();
+    const bool moves = !r.binds.empty() && r.weights.size() == r.points.size();
     if (moves) {        // from the file into the model: moved to the middle, made smaller, z turned around
         M4 in, out; for (int i = 0; i < 3; i++) { const double side = i == 2 ? -1 : 1; in.m[i][i] = side / size; in.m[i][3] = -middle[i] / size; out.m[i][i] = side * size; out.m[i][3] = side * middle[i]; }
         auto affine = [](const M4& a) { Affine4 q; for (int i = 0; i < 3; i++) { for (int k = 0; k < 3; k++) q.m[i][k] = (float)a.m[i][k]; q.t[i] = (float)a.m[i][3]; } return q; };
         m.skeleton = r.skeleton; m.skeleton.place = affine(in); for (auto& b : r.binds) { M4 q; memcpy(q.m, b.m, sizeof b.m); m.skeleton.joints.push_back({ b.bone, affine(q * out) }); }
+        m.skeleton.human = Human::Detect(m.skeleton); if (Human::Is(m.skeleton)) notes += "It is a humanoid and can use the movements of others. ";
     }
     for (size_t t = 0; t < all; t++) {
         uint32_t c[3]; for (int k = 0; k < 3; k++) { Vec4 p = (r.points[t * 3 + k] - middle) * (1 / size); p.w = 0; const std::array<int, 3> key{ (int)std::lround(p.x * 1e5f), (int)std::lround(p.y * 1e5f), (int)std::lround(p.z * 1e5f) }; auto& here = known[key]; c[k] = ~0u; const Skeleton::Weight* w = moves ? &r.weights[t * 3 + k] : nullptr;       // parts that only touch each other, and move differently, stay apart
@@ -289,4 +429,32 @@ bool ImportModel(const std::string& path, const ModelOptions& o, std::string& na
         auto& w = written[r.picture[l]]; if (w.empty()) { auto& pic = r.pictures[r.picture[l]]; const std::string file = Clean(P(pic.first).stem().u8string()) + "_" + std::to_string(r.picture[l] + 1) + Extension(pic.first); if (!Assets::IsImage(file)) { notes += "The picture " + pic.first + " has a format that cannot be used. "; w = "-"; } else { fs::create_directories(P(Assets::Root() + "/textures/" + name), ec); w = name + "/" + file; if (!WriteTextFile(Assets::Root() + "/textures/" + w, pic.second)) { error = "could not write the picture " + w; return false; } } } if (w != "-") m.materials[used[l]].texture = w;
     }
     notes += r.notes; return Models::Write(name, m, error);
+}
+
+bool AddMovements(const std::string& path, const std::string& model, std::string& notes, std::string& error) {
+    std::string data; const std::string ext = Extension(path); notes.clear(); if (ext != ".glb" && ext != ".gltf" && ext != ".fbx") { error = "movements come from .fbx, .glb and .gltf files."; return false; } if (!ReadTextFile(path, data)) { error = "the file could not be opened"; return false; }
+    const Model* old = Models::Find(model); if (!old || !Human::Is(old->skeleton)) { error = "'" + model + "' is no humanoid"; return false; }
+    Raw r; r.movementsOnly = true; if (!Read(path, data, r, error)) return false; if (r.skeleton.clips.empty()) { error = "it contains no movements"; return false; }
+    M4 mirror; mirror.m[2][2] = -1; for (int i = 0; i < 3; i++) r.skeleton.place.m[i][i] = (float)mirror.m[i][i]; r.skeleton.human = Human::Detect(r.skeleton); if (!Human::Is(r.skeleton)) { error = "its bones were not recognized as those of a human body"; return false; }
+    Model m = *old; const Human::Rig from(r.skeleton), to(m.skeleton); auto rest = m.skeleton.Rest(); const float size = std::max(to.leg, 1e-5f);
+    for (auto& c : r.skeleton.clips) {
+        std::string clip = c.name; if (r.skeleton.clips.size() == 1 && (clip == "Animation 1" || clip.find("mixamo") != std::string::npos)) clip = P(path).stem().u8string();        // files with one movement are named after it
+        const std::string wanted = clip; for (int i = 2; m.skeleton.Find(clip); i++) clip = wanted + " " + std::to_string(i);
+        Skeleton::Clip made; made.name = clip; made.length = c.length; const int steps = std::clamp((int)std::ceil(c.length * 30), 1, 18000); std::vector<Skeleton::Track> turns(m.skeleton.bones.size()); Skeleton::Track hips; hips.bone = m.skeleton.human[Human::Hips];
+        for (int i = 0; i <= steps; i++) {
+            const float t = c.length * i / steps; auto theirs = r.skeleton.Rest(), ours = rest; r.skeleton.Sample(c, t, theirs); to.Write(from.Read(theirs), ours); hips.times.push_back(t); hips.values.push_back(ours[hips.bone].move);
+            for (size_t b = 0; b < ours.size(); b++) if (to.part[b] >= 0) { turns[b].bone = (int)b; turns[b].kind = Skeleton::Turn; turns[b].times.push_back(t); turns[b].values.push_back(ours[b].turn); }
+        }
+        Skeleton::Thin(hips, size * 5e-4f); made.tracks.push_back(hips); for (auto& t : turns) if (!t.times.empty()) { Skeleton::Thin(t, 5e-4f); made.tracks.push_back(t); } m.skeleton.clips.push_back(made); notes += (notes.empty() ? "Added " : ", ") + clip;
+    }
+    notes += "."; return Models::Write(model, m, error);
+}
+
+bool MakeMannequin(std::string& name, std::string& error) {
+    if (Models::Find("Mannequin")) { name = "Mannequin"; return true; }
+    Raw r; r.Material("Body"); r.Material("Visor"); r.materials[0].color = { 0.93f, 0.72f, 0.42f, 1 }; r.materials[0].roughness = 0.55f; r.materials[1].color = { 0.12f, 0.16f, 0.24f, 1 }; r.materials[1].roughness = 0.2f;
+    Joints j; MannequinShape(r.points, r.looks, j); r.uvs.assign(r.points.size(), {}); Vec4 lo = r.points[0], hi = lo; for (auto& p : r.points) for (int i = 0; i < 3; i++) { lo[i] = std::min(lo[i], p[i]); hi[i] = std::max(hi[i], p[i]); }
+    const Vec4 middle = (lo + hi) * 0.5f; const float size = std::max({ hi.x - lo.x, hi.y - lo.y, hi.z - lo.z }); for (auto& p : j) { p = (p - middle) * (1 / size); p.w = 0; }
+    ModelOptions o; o.maxTriangles = 1500; o.thickness = 0.5f; std::string notes; name = "Mannequin"; if (!Finish("Mannequin", r, o, name, notes, error)) return false;
+    Model m = *Models::Find(name); m.source = "made by the editor"; if (!MakeRig(m, j, error)) return false; return Models::Write(name, m, error);
 }

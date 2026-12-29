@@ -312,7 +312,7 @@ void Renderer::SetObject(const DrawItem& it, const Camera4& cam, const float wir
 
 void Renderer::Render(RenderTarget& t, const Camera4& cam, const Scene& scene, const RenderOptions& opt) {
     RenderOptions o = opt; if (opt.applyEffects) o.effects = RenderData::Effects(scene);
-    Render(t, cam, RenderData::Collect(scene), RenderData::Lights(scene), scene.env, o);
+    Render(t, cam, RenderData::Collect(scene, &cam), RenderData::Lights(scene), scene.env, o);
 }
 void Renderer::Render(RenderTarget& t, const Camera4& cam, const std::vector<DrawItem>& items, const std::vector<const Light*>& lights,
                       const Environment& env, const RenderOptions& opt) {

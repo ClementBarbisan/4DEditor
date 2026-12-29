@@ -7,9 +7,11 @@
 
 std::vector<LogEntry>& LogEntries() { static std::vector<LogEntry> e; return e; }
 
+std::string LogPrefix;
+
 void Log(LogLevel level, const char* fmt, ...) {
-    char buf[2048];
-    va_list a; va_start(a, fmt); vsnprintf(buf, sizeof buf, fmt, a); va_end(a);
+    char buf[2048]; const size_t n = (size_t)snprintf(buf, sizeof buf, "%.60s", LogPrefix.c_str());
+    va_list a; va_start(a, fmt); vsnprintf(buf + n, sizeof buf - n, fmt, a); va_end(a);
     printf("%s%s\n", level == LogLevel::Error ? "[error] " : level == LogLevel::Warning ? "[warn] " : "", buf);
 #ifdef __ANDROID__
     __android_log_print(level == LogLevel::Error ? ANDROID_LOG_ERROR : level == LogLevel::Warning ? ANDROID_LOG_WARN : ANDROID_LOG_INFO, "4DSpace", "%s", buf);

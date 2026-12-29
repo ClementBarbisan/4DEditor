@@ -47,6 +47,7 @@ struct Visitor {
     virtual void MaterialRef(const char* name, std::string& v) { Text(name, v); }
     virtual void TextureRef(const char* name, std::string& v) { Text(name, v); }
     virtual void SoundRef(const char* name, std::string& v) { Text(name, v); }
+    virtual void ActionRef(const char* name, std::string& v) { Text(name, v); }     // an action of Window > Input
     virtual void ClipRef(const char* name, std::string& v, bool /*of a model*/) { Text(name, v); }      // an animation, or one that came with the model
     virtual void ShaderRef(const char* name, std::string& v, bool /*fullscreen*/) { Text(name, v); }   // its properties follow with Properties()
     virtual void Int(const char* name, int& v, int min, int max) { float f = (float)v; Float(name, f, 0.1f, (float)min, (float)max); v = (int)std::lround(f); }
@@ -54,6 +55,7 @@ struct Visitor {
     virtual bool Interactive() const { return false; }              // the inspector: fields without effect may be left out
 };
 
+struct InputEvent; struct InputTracker;
 struct Component {
     GameObject* owner = nullptr;
     bool enabled = true;
@@ -66,6 +68,7 @@ struct Component {
     virtual void OnCollision(Scene&, GameObject& /*other*/) {}      // first contact
     virtual void OnCollisionExit(Scene&, GameObject& /*other*/) {}  // contact ended
     virtual void OnAnimationEnd(Scene&, const std::string& /*clip*/) {}
+    virtual void OnInput(Scene&, const InputEvent&) {}              // an action starts, goes on, completes or is cancelled; see Actions.h
 };
 
 struct ComponentType { std::string name, category; std::function<std::unique_ptr<Component>()> create; };
@@ -90,6 +93,11 @@ struct GameObject {
     bool active = true;
     bool destroyed = false;    // removed at the end of the frame
     Transform4 transform;
+    // Seen whole: while the viewer's W is between position W + wholeFrom and + wholeTo, the object and everything below it is cut through its middle, so it
+    // shows its full size. Further away it shrinks as usual. Collisions follow the same rule, so that what is seen can be touched.
+    bool whole = false; float wholeFrom = 0, wholeTo = 0;
+    const GameObject* WholeSource() const;     // this object or the closest one above it with that setting, or null
+    float WholeShift(float w) const;           // how far along W it is moved for a viewer at w
     GameObject* parent = nullptr;
     std::vector<std::unique_ptr<GameObject>> children;
     std::vector<std::unique_ptr<Component>> components;
@@ -135,7 +143,13 @@ public:
     bool hold = false;                         // physics waits during this frame, for example until the real room is known
     std::string nextScene;                     // see LoadScene
     bool gameInput = false;                    // true when the game view has the mouse and keyboard
+    std::shared_ptr<InputTracker> inputs;      // which actions are going on
     std::vector<std::string> hud;              // text lines, rebuilt by components every frame
+    struct Label { Vec4 at; std::string text; Vec4 color; }; std::vector<Label> labels;     // text at a place in the scene, rebuilt every frame too
+    std::shared_ptr<class NetSession> net;     // the game with other machines, if any; kept when switching scenes
+    std::string file;                          // the name that LoadScene knows this scene by, set by whoever loads it
+    int loads = 0;                             // how many times Load ran
+    bool FromFile(uint64_t id) const { return id < firstMade; }      // or made later
 
     GameObject* Create(const std::string& name, GameObject* parent = nullptr);
     GameObject* Find(uint64_t id) const;
@@ -146,7 +160,7 @@ public:
     bool Reparent(GameObject& o, GameObject* newParent);              // keeps the world position and rotation
 
     // Switches to another scene, by file name without extension, once the current frame is finished.
-    void LoadScene(const std::string& sceneName) { nextScene = sceneName; }
+    void LoadScene(const std::string& sceneName);
     void SwitchTo(const Json& j);              // loads j but keeps score and globals; called by the editor and the game
     struct AssetReferences References() const; // files that objects refer to
 
@@ -159,7 +173,7 @@ public:
     void Clear();
 
 private:
-    uint64_t nextId = 1;
+    uint64_t nextId = 1, firstMade = 1;
     mutable std::unordered_map<uint64_t, GameObject*> index; mutable bool indexStale = true;   // for Find(id)
     std::unique_ptr<GameObject> ReadObject(const Json& j, bool keepIds);
 };

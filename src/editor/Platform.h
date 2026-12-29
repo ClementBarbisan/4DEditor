@@ -14,7 +14,7 @@ std::string PickFolder(const std::string& start);
 void Reveal(const std::string& folder);
 void Launch(const std::string& exe);
 std::string Documents();
-bool StartEditor(const std::string& project);                             // another copy of this program
+bool StartEditor(const std::string& project, const std::string& scene = "");                             // another copy of this program
 int RunTool(const std::string& commandLine, std::string& output);     // waits for it, without a window; -1 if it did not start
 bool SavePng(ID3D11Device* dev, ID3D11DeviceContext* ctx, ID3D11Texture2D* tex, const std::string& path);
 }

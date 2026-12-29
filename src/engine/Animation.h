@@ -39,7 +39,7 @@ GameObject* ChildByPath(GameObject& o, const std::string& path);  // "" is the o
 
 struct Animator : Component {
     enum { Once, Loop, PingPong };
-    std::string modelClip, objectClip; float speed = 1, fade = 0.25f, delayW = 0; int loop = Loop; bool playOnStart = true, relative = false;
+    std::string modelClip, objectClip; float speed = 1, fade = 0.25f, delayW = 0; int loop = Loop; bool playOnStart = true, relative = false, inPlace = false;
     const char* TypeName() const override;
     void Reflect(Visitor& v) override;
     void Start(Scene&) override;
@@ -48,11 +48,12 @@ struct Animator : Component {
     struct Layer { std::string clip; float time = 0, speed = 1, fade = 0, age = 0, length = 0; int loop = Loop; bool playing = true; Vec4 start; };
     struct Channel { std::vector<Layer> layers; std::map<std::string, AnimatedField> base; };        // layers: the newest fades in over the others
     Channel body, object;                                         // clips of the model, and clips of the project
+    std::vector<Affine4> bones;                                   // of the model on this object, in the space of that model; empty while it rests
     struct Options { float fade = -1, speed = 1; int loop = -1; bool restart = false; };              // -1: as set in the component
     bool Play(const std::string& clip, const Options& o, std::string& error);
     void Stop(const std::string& clip = "");                      // everything stays as it is at that moment
     bool Playing(const std::string& clip = "") const;
-    std::vector<std::string> ModelClips() const;                  // of the models on this object and its children
+    std::vector<std::string> ModelClips() const;                  // of the models on this object and its children; humanoids can use those of others too
     static float ClipTime(const Layer& l, float length);          // where in the clip a layer is
     void ApplyObject(); void Show(const std::string& clip, bool model, float time);                   // Show: for the editor, one moment of one clip
 };

@@ -46,7 +46,9 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ResourceCompile Include="src\editor\4DSpace.rc" />
     <ClCompile Include="src\editor\GameView.cpp" />
+    <ClCompile Include="src\editor\ControlsView.cpp" />
     <ClCompile Include="src\engine\Assets.cpp" />
     <ClCompile Include="src\engine\Image.cpp" />
     <ClCompile Include="src\engine\Material.cpp" />
@@ -56,6 +58,8 @@
     <ClCompile Include="src\engine\Components.cpp" />
     <ClCompile Include="src\engine\Convex4D.cpp" />
     <ClCompile Include="src\engine\Input.cpp" />
+    <ClCompile Include="src\engine\Actions.cpp" />
+    <ClCompile Include="src\engine\Pads.cpp" />
     <ClCompile Include="src\engine\Json.cpp" />
     <ClCompile Include="src\engine\Log.cpp" />
     <ClCompile Include="src\engine\Mesh4D.cpp" />
@@ -68,8 +72,11 @@
     <ClCompile Include="src\engine\Model.cpp" />
     <ClCompile Include="src\engine\Skeleton.cpp" />
     <ClCompile Include="src\engine\Animation.cpp" />
+    <ClCompile Include="src\engine\Humanoid.cpp" />
     <ClCompile Include="src\engine\Sound.cpp" />
     <ClCompile Include="src\engine\Results.cpp" />
+    <ClCompile Include="src\engine\Net.cpp" />
+    <ClCompile Include="src\engine\NetLink.cpp" />
     <ClCompile Include="src\engine\SoundOutput.cpp" />
     <ClCompile Include="src\engine\RenderData.cpp" />
     <ClCompile Include="src\vr\Session.cpp" />
@@ -113,4 +120,7 @@
     <ClCompile Include="src\player\Desktop.cpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <Target Name="CopyPlayer" AfterTargets="Build">
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(ProjectDir)bin\$(Configuration)\platforms\windows-vulkan" SkipUnchangedFiles="true" />
+  </Target>
 </Project>

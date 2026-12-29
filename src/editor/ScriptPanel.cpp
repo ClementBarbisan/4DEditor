@@ -33,7 +33,7 @@ fs::path PathOf(const std::string& name) { return fs::u8path(FileOf(name)); }
 std::vector<std::string> AllFiles() { auto r = Scripts::List(); for (auto& n : Shaders::List()) r.push_back(Shaders::FileName(n)); return r; }   // graphs included
 
 const char* const kKeywords[] = { "and", "break", "do", "else", "elseif", "end", "false", "for", "function", "goto", "if", "in", "local", "nil", "not", "or", "repeat", "return", "then", "true", "until", "while" };
-const char* const kEngine[] = { "self", "scene", "input", "physics", "event", "sound", "game", "vec4", "hud", "after", "log", "print", "properties", "math", "string", "table", "start", "update", "on_collision", "on_collision_end", "on_animation_end" };
+const char* const kEngine[] = { "self", "scene", "input", "physics", "event", "sound", "game", "vec4", "hud", "after", "log", "print", "properties", "math", "string", "table", "start", "update", "on_collision", "on_collision_end", "on_animation_end", "on_input" };
 const char* const kHlslWords[] = { "bool", "break", "color", "const", "continue", "do", "else", "false", "float", "float2", "float3", "float3x3", "float4", "float4x4", "for", "if", "in", "inout", "int", "int2", "int3", "int4", "out", "property", "range", "return", "static", "struct", "texture", "Texture2D", "true", "uint", "vector", "void", "while" };
 const char* const kHlslEngine[] = { "SurfaceInfo", "ScreenInfo", "surface", "fullscreen", "time", "Noise", "Fbm", "Hash", "SampleSurface", "ScreenColor", "ScreenDepth", "ScreenStencil", "ScreenWorld", "ScreenRay", "ToLinear", "ToScreen", "SkyColor", "gScreen", "gCamPos" };
 template <size_t N> bool In(const char* const (&list)[N], const std::string& w) { for (auto* k : list) if (w == k) return true; return false; }
@@ -80,6 +80,11 @@ const Ref kReference[] = {
     { "This object", "self.grounded", "True while standing on something. Needs a Rigidbody." },
     { "This object", "self.forward", "Direction it faces. Also: right, up, and ana (its +W direction)." },
     { "This object", "self.name", "Also: active, visible, mesh, parent, local_position." },
+    { "This object", "self:see_whole(-2, 2)", "Shows the object at full size between two W values, and lets it be touched there. self:see_whole(nil) turns that off." },
+    { "Humanoids", "self:play(\"Humanoid/Wave\", { loop = false })", "Every humanoid knows Humanoid/Idle, Walk, Run, Jump, Wave, Cheer, Dance, Sit and Arms Out, and the movements of other humanoids: self:play(\"Robot/Kick\")." },
+    { "Humanoids", "self:look(scene.find(\"Player\"))", "Head and neck turn to an object or a place. Call it in update to follow something. self:look(nil) lets go." },
+    { "Humanoids", "self:reach(\"Right Hand\", other)", "The arm bends until the hand is at an object or a place, as far as it can. self:reach(\"Right Hand\", nil) lets go." },
+    { "Humanoids", "self:bone(\"Head\")", "Where a part of the body is now, as a vec4. To make something move along with it, use a BoneAttachment component." },
     { "This object", "self:distance_to(other)", "4D distance between two objects." },
     { "This object", "self:destroy()", "Removes the object at the end of the frame." },
     { "This object", "self:get(\"Light\", \"Intensity\")", "Reads any Inspector field of any component." },
@@ -102,12 +107,33 @@ const Ref kReference[] = {
     { "Scene", "scene.find(\"Player\")", "The first object with that name, or nil. scene.find_all returns a list." },
     { "Scene", "scene.spawn{ mesh = \"24-Cell\", position = vec4(0, 5, 0, 0), physics = true }", "Creates an object. Also: name, scale, color, material, solid, script. mesh can be one of your 3D models." },
     { "Scene", "scene.spawn_prefab(\"Name\", vec4(0, 1, 0, 0))", "Creates a copy of a prefab from the project." },
-    { "Scene", "scene.load(\"Islands\")", "Switches to another scene. Include it in the build." },
+    { "Scene", "scene.load(\"Islands\")", "Switches to another scene. Include it in the build. In a game with others, everyone goes there." },
     { "Scene", "scene.time()", "Seconds since the scene started." },
     { "Results", "local file = results.new(\"Scores.csv\")\nresults.add(file, \"name,score\")\n", "Text files for people to read later: .csv, .txt or .json. new adds the date and time to the name, so that nothing is overwritten. add writes one line." },
     { "Results", "results.folder()", "Where the files are: Results in the project, or next to a built game. A game on the web offers them as a download." },
-    { "Input", "input.down(\"Space\")", "True while a key is held: letters, 1 to 5, Space, Shift, Ctrl, Enter, Up, Down, Left, Right, MouseLeft, MouseRight. Letters go by position (W is Z on AZERTY)." },
-    { "Input", "input.pressed(\"F\")", "True only in the frame in which the key goes down." },
+    { "Input", "input.down(\"Space\")", "True while an action or a key is held. Actions are the names in Window > Input, such as Jump. Keys: letters, 0 to 9, F1 to F12, Space, Shift, Ctrl, Enter, Up, MouseLeft, MouseMiddle, WheelUp, PadA, PadLB, VRX and so on. Letters go by position (W is Z on AZERTY)." },
+    { "Input", "input.pressed(\"Jump\")", "True only in the frame in which the action or key begins." },
+    { "Input", "input.on(\"Jump\", {\n    start = function(e) end,\n    progress = function(e) end,\n    cancel = function(e) end,\n})", "Calls functions when an action starts, in every frame while it lasts, and when it is let go. complete = ... runs when the Hold time of Window > Input is over. e.value, e.time (seconds), e.progress (0 to 1 of the Hold time), e.device (keyboard, mouse, gamepad, vr), e.controller (Xbox, PlayStation, Switch, other)." },
+    { "Input", "local c = input.on(\"Jump\", \"start\", function(e) end)", "One phase only: start, progress, complete or cancel. c:disconnect() ends it." },
+    { "Input", "function on_input(e)\n    if e.action == \"Jump\" and e.phase == \"start\" then end\nend\n", "Called for every action and phase." },
+    { "Input", "local held, moved = input.value(\"Move W\")", "For actions that go two ways. held: -1 to 1 for keys and sticks, multiply it by dt. moved: how far mouse and wheel went in this frame; a notch of the wheel or 100 pixels are 1." },
+    { "Input", "input.label(\"Jump\")", "What to press, for texts on the screen. It fits the device that was used last." },
+    { "Input", "input.bind(\"Move W\", { \"E\", \"-Q\", \"Shift+Wheel\" })", "Changes the bindings. A minus goes the other way, Shift+ means only while Shift is held, *0.5 is half as strong. Built games remember it; the editor forgets it on Stop." },
+    { "Input", "input.bindings(\"Jump\")", "The bindings as a table of texts." },
+    { "Input", "local key = input.any()", "The key or button that was just pressed, or nil. input.any(true) also reports the wheel and sticks. For a menu that changes controls." },
+    { "Input", "input.w_mode(\"steps\", 0.5)", "How the player moves along W: glide, steps or off, and how far a step goes. Without arguments it returns both." },
+    { "Multiplayer", "if self.mine then\nend", "Whether this machine moves the object. Everyone runs every script, but only the owner's changes of place, rotation and size reach the others. Always true when playing alone, and for objects that are not shared." },
+    { "Multiplayer", "if net.is_host() then\nend", "True on one machine only: the one that hosts. Also true when playing alone. Good for spawning enemies or counting down." },
+    { "Multiplayer", "net.send(\"open\", 3)", "Sends a message to everyone, yourself included. Numbers, texts, booleans, vec4, tables and shared objects can go along. net.send_to(player, name, ...) reaches only one player." },
+    { "Multiplayer", "net.on(\"open\", function(from, value)\nend)", "Runs the function when such a message arrives. from is the number of the player who sent it." },
+    { "Multiplayer", "net.set(\"door open\", true)", "A value that everyone shares. Unlike messages, players who join later get it too. nil removes it." },
+    { "Multiplayer", "net.get(\"door open\", false)", "The shared value, or the second one if it was never set." },
+    { "Multiplayer", "net.on_change(\"door open\", function(value)\nend)", "Runs when the shared value changes, on every machine." },
+    { "Multiplayer", "net.share(scene.spawn{ mesh = \"24-Cell\", position = vec4(0, 5, 0, 0), physics = true })", "Gives an object made by a script to everyone. Do it on one machine only, for example inside if net.is_host()." },
+    { "Multiplayer", "net.take(other)", "Makes this machine the owner of a shared object. net.owner(other) is the number of the present one." },
+    { "Multiplayer", "for _, p in ipairs(net.players()) do\n    hud(p.id .. \" \" .. p.name)\nend", "Everyone in the game: id, name, ping in seconds and object. net.me() is your own number, net.player(2) the object of player 2." },
+    { "Multiplayer", "event(\"player_joined\"):connect(function(id)\nend)", "Fires when somebody joins; player_left when somebody leaves." },
+    { "Multiplayer", "local ok, problem = net.host()", "Lets others join over the network. net.join(\"192.168.1.5\") joins such a game, net.leave() ends it, net.state() is alone, hosting, joining, joined or failed. Built games have buttons for this in their menu." },
     { "VR", "vr.active()", "True while the game is shown in a headset." },
     { "VR", "local pos, forward, up = vr.head()", "Where the player's head is and which way it looks. nil when it is not tracked." },
     { "VR", "local pos, forward, up = vr.hand(\"left\")", "The same for a hand. vr.aim(\"right\") gives the pose for pointing at things." },

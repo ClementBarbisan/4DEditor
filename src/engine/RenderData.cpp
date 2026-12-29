@@ -6,25 +6,26 @@ namespace {
 Vec4 Linear(const Vec4& c, float k) { return { std::pow(std::max(c.x, 0.0f), 2.2f) * k, std::pow(std::max(c.y, 0.0f), 2.2f) * k, std::pow(std::max(c.z, 0.0f), 2.2f) * k, 0 }; }
 }
 
-std::vector<DrawItem> RenderData::Collect(const Scene& scene) {
+std::vector<DrawItem> RenderData::Collect(const Scene& scene, const Camera4* viewer) {
     std::vector<DrawItem> items;
     scene.ForEach([&](GameObject& o) {
         auto* r = o.Get<MeshRenderer>();
         if (!o.ActiveInHierarchy()) return;
+        const float shift = viewer ? o.WholeShift(viewer->pos.w) : 0;
         for (auto& c : o.components) if (auto* p = dynamic_cast<ParticleSystem*>(c.get()); p && p->enabled && !p->particles.empty()) {
             const Mesh4D* pm = p->look == ParticleSystem::Mesh ? GetMesh(p->mesh) : nullptr;
-            DrawItem d; d.id = o.id; d.material = p; d.world.t = o.World().t; d.scale = { 1, 1, 1, 1 };
+            DrawItem d; d.id = o.id; d.material = p; d.world.t = o.World().t; d.world.t.w += shift; d.scale = { 1, 1, 1, 1 };
             if (p->look == ParticleSystem::Sprite) { d.particles = p; d.worldRadius = p->Reach(); items.push_back(d); }
             else if (pm) for (auto& q : p->particles) {
                 float size = p->SizeOf(q); if (size < 1e-4f) continue; Vec4 tint = p->ColorOf(q);
                 d.outline = false; d.mesh = pm; d.tint = tint; d.age = q.age / q.life; d.random = q.random; d.scale = Vec4(1, 1, 1, 1) * size; d.rotation = p->RotationOf(q);
-                d.world.m = d.rotation * Diagonal(d.scale); d.world.t = p->PositionOf(q); d.worldRadius = pm->radius * size; items.push_back(d);
+                d.world.m = d.rotation * Diagonal(d.scale); d.world.t = p->PositionOf(q); d.world.t.w += shift; d.worldRadius = pm->radius * size; items.push_back(d);
             }
         }
         if (!r || !r->enabled) return;
         const Mesh4D* m = r->Shape();
         if (!m) return;
-        DrawItem d; d.id = o.id; d.mesh = m; d.world = o.World(); d.rotation = o.WorldRotation(); d.material = r; d.castShadow = r->castShadow; d.outline = r->outline;
+        DrawItem d; d.id = o.id; d.mesh = m; d.world = o.World(); d.world.t.w += shift; d.rotation = o.WorldRotation(); d.material = r; d.castShadow = r->castShadow; d.outline = r->outline;
         for (int i = 0; i < 4; i++) { d.scale[i] = Length(d.world.m.Col(i)); }
         d.worldRadius = m->radius * std::max({ d.scale.x, d.scale.y, d.scale.z, d.scale.w });
         items.push_back(d);
@@ -52,7 +53,7 @@ FrameData RenderData::Frame(const Camera4& cam, int width, int height, const std
     for (auto* l : lights) {
         if (l->type == Light::Directional) { if (!sun) sun = l; }
         else if (count < 8) {
-            f.lightPos[count] = cam.ToView(l->owner->World().t);
+            f.lightPos[count] = cam.ToView(l->owner->World().t + Vec4(0, 0, 0, l->owner->WholeShift(cam.pos.w)));
             Vec4 c = Linear(l->color, l->intensity); c.w = l->range;
             f.lightColor[count++] = c;
         }
@@ -109,10 +110,10 @@ ObjectData RenderData::Object(const DrawItem& it, const Camera4& cam, const Surf
     return o;
 }
 void RenderData::Sprites(const DrawItem& it, const Camera4& cam, const Surface& m, std::vector<SpriteData>& list) {
-    list.clear(); const ParticleSystem& s = *it.particles;
+    list.clear(); const ParticleSystem& s = *it.particles; const float shift = s.owner ? s.owner->WholeShift(cam.pos.w) : 0;
     for (auto& p : s.particles) {
         // A ball in 4D, longer along W by `thickness`: its slice is a ball that shrinks with the distance from the visible space.
-        float r = s.SizeOf(p) * 0.5f; Vec4 v = cam.ToView(s.PositionOf(p)); float away = v.w / std::max(s.thickness * 0.5f, 1e-4f);
+        float r = s.SizeOf(p) * 0.5f; Vec4 v = cam.ToView(s.PositionOf(p) + Vec4(0, 0, 0, shift)); float away = v.w / std::max(s.thickness * 0.5f, 1e-4f);
         if (r < 1e-5f || std::fabs(away) >= 1 || v.z < cam.nearZ) continue;
         float cut = r * std::sqrt(1 - away * away), turn = s.spin != 0 ? p.random * 6.2831853f + p.age * s.spin * kDeg * (p.random > 0.5f ? 1 : -1) : 0;
         Vec4 x, y;

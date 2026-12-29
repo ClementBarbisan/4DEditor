@@ -1,6 +1,7 @@
 // Builds the first two sample scenes that are saved to assets/scenes.
 #include "Behaviours.h"
 #include "../engine/Script.h"
+#include <filesystem>
 #include <string>
 
 namespace {
@@ -112,6 +113,8 @@ void WriteSampleScripts(const std::string& folder) {
     std::string text;
     if (!ReadTextFile(folder + "/Beacon.lua", text)) WriteTextFile(folder + "/Beacon.lua", kBeacon);
     if (!ReadTextFile(folder + "/Fountain.lua", text)) WriteTextFile(folder + "/Fountain.lua", kFountain);
+    std::error_code ec; const std::string assets = std::filesystem::u8path(folder).parent_path().generic_u8string(); for (auto* n : { "/materials", "/shaders" }) std::filesystem::create_directories(std::filesystem::u8path(assets + n), ec);
+    WriteStencilDoorAssets(assets);
 }
 
 void BuildEmptyScene(Scene& s) {
@@ -219,6 +222,7 @@ void BuildSampleScene(Scene& s) {
 
     Portal(s, "Islands", { -4.5f, 1.4f, -6.5f, 0 }, { 0.6f, 0.35f, 1, 1 });
     Portal(s, "Showcase", { -4.5f, 1.4f, -10.5f, 0 }, { 1, 0.55f, 0.25f, 1 });
+    BuildStencilDoors(s);
 }
 
 // Floating platforms that sit at different W: most jumps need a step ana or kata as well.

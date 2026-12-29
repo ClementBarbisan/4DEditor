@@ -1,10 +1,13 @@
 #pragma once
+#include "../engine/Humanoid.h"
 #include "../engine/Animation.h"
 #include "../engine/Components.h"
+#include "../engine/Net.h"
 #include "../engine/Physics4D.h"
 #include "../engine/Script.h"
 #include "../engine/Sound.h"
 #include "GameView.h"
+#include "Code.h"
 #include "Projects.h"
 #include <functional>
 #include <string>
@@ -12,8 +15,9 @@
 
 // Options for automated runs, see README.
 struct EditorStartup {
-    std::string platform, graphics, scene, select, focusTab, mode, tool, buildTo, script, material, import, animation;
-    bool play = false, hasCam = false, vr = false, vrSimulated = false;
+    std::string platform, graphics, join, scene, select, focusTab, mode, tool, buildTo, script, material, import, animation, rig, code;
+    bool rebuild = false, play = false, hasCam = false, vr = false, vrSimulated = false;
+    int players = 1, control = 0; float delay = 0;      // control: which player gets the keyboard, from 1
     Vec4 camPos; float yaw = 0, pitch = 0, turnW = 0;
 };
 
@@ -24,7 +28,8 @@ public:
     void Frame(float dt);
     void RequestExit();
     void ImportFiles(const std::vector<std::string>& paths);   // dropped onto the window
-    bool wantsExit = false; std::string nextProject;       // open this one after the exit
+    bool wantsExit = false; std::string nextProject, nextScene;       // open this one after the exit
+    bool swapProgram = false; const std::string& Home() const { return home; }      // the editor was rebuilt: replace the program before that
     std::string WindowTitle() const;
     std::string Describe() const;              // one-line state summary for automated runs
 
@@ -42,8 +47,8 @@ private:
     void StartPlay(); void StopPlay(); void SetPaused(bool p);
     std::vector<std::string> SceneFiles() const;         // every scene in the project, sorted
     static std::string SceneName(const std::string& path);
-    void SwitchSceneIfRequested();
-    struct BuildSettings { std::vector<std::string> scenes; std::string start, name; bool fullscreen = false, vr = false, vulkan = false; int target = 0; };   // scenes and start are paths
+    void SwitchSceneIfRequested(Scene& s, Physics4D& p);
+    struct BuildSettings { std::vector<std::string> scenes; std::string start, name, join; bool fullscreen = false, vr = false, vulkan = false; int target = 0; };   // scenes and start are paths
     bool BuildGame(const BuildSettings& b, const std::string& folder, bool run, std::string& message);
     BuildSettings LoadBuildSettings() const; void SaveBuildSettings();
     void OpenBuildDialog(const std::string& startScene = "");
@@ -53,6 +58,10 @@ private:
     GameObject* Primary() const { return selection.empty() ? nullptr : scene.Find(selection.back()); }
     bool IsSelected(uint64_t id) const { return std::find(selection.begin(), selection.end(), id) != selection.end(); }
     void Select(uint64_t id, bool toggle = false);
+    void BoneNode(GameObject& o, const struct Model& m, int bone, const std::vector<int>& on); void PutOnBone(GameObject& o, GameObject& model, int bone); void DrawBones(const Camera4& cam, ImVec2 pos, ImVec2 size);
+    int SelectedBone(uint64_t id) const { return boneModel == id && selection.size() == 1 && selection[0] == id ? boneIndex : -1; }
+    void SelectRange(uint64_t id, bool keep);            // from the anchor to id, in the order of the Hierarchy
+    void ClickRow(uint64_t id); void SelectionKeys();
     std::vector<GameObject*> SelectedRoots() const;      // selected objects without a selected ancestor
 
     // SceneView.cpp
@@ -77,6 +86,10 @@ private:
 
     // ModelPanel.cpp
     GameObject* AddModel(const std::string& name, GameObject* parent); void OpenImportModel(const std::string& path); void OpenModel(const std::string& name); void ModelDialog(); bool ImportModelFile(const std::string& path, bool place, bool falls);
+
+    // RigPanel.cpp
+    struct RigView { bool open = false, bones = false, guessed = false, turned = false, mirror = true, dirty = true; std::string name, problem, notes; Model model; std::array<Vec4, Human::Count> joints; float yaw = 0, time = 0; int movement = -1, dragged = -1; } rig;
+    void OpenRig(const std::string& name); bool PrepareRig(); bool ApplyRig(); void RigDialog(float dt); void HumanoidMenu(GameObject* parent);
 
     // ParticlePanel.cpp
     void ParticlePanel(); void PreviewParticles(float dt); void SpawnParticles(int preset, GameObject* parent);
@@ -106,8 +119,13 @@ private:
     Renderer* renderer = nullptr;
     std::string root, home, scenePath; ProjectWindow projects;       // root: the project; home: where the editor is
     Scene scene; Physics4D physics;
+    // Several players in this editor: the scene above is the host, the others are scenes of their own that join it.
+    struct Guest { Scene scene; Physics4D physics; RenderTarget view; }; std::vector<std::unique_ptr<Guest>> guests; std::shared_ptr<NetLinks::Wire> wire;
+    int testPlayers = 1, testFocus = 0; float testDelay = 0; bool testOpen = false, testControl = false; std::string playScene;      // testControl: automated runs do not need the mouse
+    Scene& PlayerScene(int i) { return i ? guests[i - 1]->scene : scene; } void PlayerMenu(); void GameView4(int i, ImVec2 pos, ImVec2 size);
     Play play = Play::Stopped; bool stepOnce = false, playInVR = false, vrSimulated = false; std::string vrProblem; std::string editSnapshot; std::vector<uint64_t> editSelection;
-    std::vector<uint64_t> selection;
+    std::vector<uint64_t> selection, rows;       // rows: what the Hierarchy shows, from top to bottom
+    uint64_t anchor = 0, rangeTo = 0, collapseTo = 0, scrollTo = 0; bool rangeKeep = false;      // anchor: where a range starts, the last object clicked without Shift
     std::vector<Step> undo, redo; std::string current, saved; bool dirty = false;
     std::function<void()> pending; bool openUnsaved = false, exiting = false;
 
@@ -128,7 +146,10 @@ private:
     std::string projectDir;
     std::vector<std::string> modelFiles; std::string modelProblem; int modelShape = 0, modelTriangles = 3000, modelParts = 12; float modelThickness = 0.6f, modelTwist = 0; bool modelPlace = true, modelFalls = false;   // the import window
     std::string assetDir; bool showLog[3] = { true, true, true };
-    bool openBuild = false; BuildSettings build; char buildName[64] = ""; char buildFolder[512] = ""; std::string buildMessage;
+    uint64_t boneModel = 0; int boneIndex = -1, createOnBone = -1;      // the bone that was clicked in the Hierarchy
+    bool inputOpen = false; void InputWindow();
+    Code::Builder builder; void CodeMenu(); void EditCode(const std::string& type, bool declaration); void StartBuild(Code::Builder::Kind kind); void CheckBuild();
+    bool openBuild = false; BuildSettings build; char buildName[64] = ""; char buildJoin[128] = "", buildFolder[512] = ""; std::string buildMessage;
     std::vector<std::unique_ptr<OpenScript>> scripts; std::string activeScript, closingScript; bool scriptFocused = false, showReference = true;
     std::vector<std::shared_ptr<OpenGraph>> graphs; std::string activeGraph; bool graphFocused = false; char nodeFilter[64] = "";
     bool openNewScript = false, attachNewScript = false; int newKind = 0;   // 0 script, 1 material shader, 2 fullscreen shader, 3 and 4 the same as graphs

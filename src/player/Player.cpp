@@ -1,4 +1,5 @@
 #include "Player.h"
+#include "../engine/Actions.h"
 #include "../engine/Assets.h"
 #include "../engine/Log.h"
 #include "../engine/Sound.h"
@@ -12,11 +13,11 @@
 
 bool Player::Load(const std::string& name) {
     std::string err, text; Json j; if (!ReadTextFile(root + "/scenes/" + name + ".scene4d", text) || !Json::Parse(text, j, err)) { LOG_ERROR("Could not load the scene %s %s", name.c_str(), err.c_str()); return false; }
-    scene.SwitchTo(j); physics.Reset(); return true;
+    scene.SwitchTo(j); scene.file = name; physics.Reset(); return true;
 }
-void Player::Restart() { Audio::StopAll(); scene.Clear(); Load(start); menu = false; }
+void Player::Restart() { if (Online() && !scene.net->IsHost()) { menu = false; return; } Audio::StopAll(); scene.Clear(); Load(start); menu = false; }
 bool Player::Init(const std::string& folder, std::string& error) {
-    root = folder; Assets::SetRoot(root); std::string text, e; Json game, shaders;
+    root = folder; Assets::SetRoot(root); Actions::LoadProject(); std::string text, e; Json game, shaders;
     if (!ReadTextFile(root + "/game.json", text) || !Json::Parse(text, game, e) || !ReadTextFile(root + "/shaders.json", text) || !Json::Parse(text, shaders, e)) { error = "The game's files are missing or damaged."; return false; }
     if (auto* f = game.Find("start")) start = f->StringOr(""); if (auto* f = game.Find("title")) title = f->StringOr("Game"); if (auto* f = game.Find("fullscreen")) fullscreen = f->BoolOr(false);
     IMGUI_CHECKVERSION(); ImGui::CreateContext(); ImGuiIO& io = ImGui::GetIO(); io.IniFilename = nullptr; 
@@ -32,9 +33,10 @@ bool Player::Init(const std::string& folder, std::string& error) {
     const bool gui = ImGui_ImplOpenGL3_Init("#version 300 es");
 #endif
     if (!gui || !renderer.Init(shaders)) { error = "The graphics could not be started."; return false; }
-    if (!Load(start)) { error = "The first scene is missing or damaged."; return false; } return true;
+    if (!Load(start)) { error = "The first scene is missing or damaged."; return false; }
+    std::string e2; if (auto* f = game.Find("join"); f && join.empty() && !hosts) join = f->StringOr(""); if (hosts ? !Net::Host(scene, NetSession::kPort, name, e2) : !join.empty() && !Net::Join(scene, join, name, e2)) LOG_ERROR("%s", e2.c_str()); return true;
 }
 void Player::Update(float dt, bool input) {
-    Audio::SetPaused(menu); struct AtEnd { float dt; ~AtEnd() { Audio::Tick(dt); } } sound{ dt }; scene.gameInput = input && !menu; if (menu) return; dt = std::min(dt, 0.1f); scene.Update(dt); physics.Update(scene, dt);
+    const bool runs = !menu || Online(); Audio::SetPaused(!runs); struct AtEnd { float dt; ~AtEnd() { Audio::Tick(dt); } } sound{ dt }; scene.gameInput = input && !menu; if (!runs) return; dt = std::min(dt, 0.1f); scene.Update(dt); physics.Update(scene, dt);
     if (!scene.nextScene.empty()) { std::string n = std::move(scene.nextScene); scene.nextScene.clear(); Load(n); }
 }

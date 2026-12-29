@@ -1,4 +1,5 @@
 #include "GameView.h"
+#include "../engine/Net.h"
 #include "../engine/VR.h"
 #include "../vr/Session.h"
 #if defined(ENGINE_VULKAN)
@@ -17,9 +18,32 @@ bool RenderGame(Renderer& r, RenderTarget& t, const Scene& scene, int w, int h) 
     r.Render(t, cam->View(), scene, o);
     return true;
 }
+bool NetMenu(Scene& s, ImVec2 b) {
+    static char address[128] = "", name[64] = ""; static std::string problem; bool done = false; if (!Net::Uses(s)) return false; ImGui::SeparatorText("Multiplayer");
+    if (s.net && s.net->state != NetSession::Ended) {
+        auto& n = *s.net; if (n.state == NetSession::Joining) ImGui::TextUnformatted("Joining...");
+        for (auto& p : n.players) { const Vec4 c = Net::ColorOf(p.id); ImGui::TextColored(ImVec4(c.x, c.y, c.z, 1), "%s%s", p.name.c_str(), p.id == n.me ? " (you)" : p.id == 1 ? " (host)" : ""); if (p.id != 1) { ImGui::SameLine(); ImGui::TextDisabled("%.0f ms", p.ping * 1000); } }
+        if (n.IsHost() && n.port) { static std::vector<std::string> list = NetLinks::Addresses(); ImGui::TextDisabled("Others join with"); for (auto& a : list) ImGui::Text("%s%s", a.c_str(), n.port == NetSession::kPort ? "" : (":" + std::to_string(n.port)).c_str()); }
+        if (ImGui::Button("Leave", b)) { problem.clear(); n.Leave(); } return false;
+    }
+    if (s.net && !s.net->error.empty()) problem = s.net->error;
+    ImGui::SetNextItemWidth(b.x); ImGui::InputTextWithHint("##name", "Your name", name, sizeof name);
+    if (NetLinks::CanListen() && ImGui::Button("Host", b)) { problem.clear(); done = Net::Host(s, NetSession::kPort, name, problem); }
+    ImGui::SetNextItemWidth(b.x); ImGui::InputTextWithHint("##address", "Address, like 192.168.1.5", address, sizeof address);
+    ImGui::BeginDisabled(!address[0]); if (ImGui::Button("Join", b)) { problem.clear(); done = Net::Join(s, address, name, problem); } ImGui::EndDisabled();
+    if (!problem.empty()) { ImGui::PushTextWrapPos(b.x + ImGui::GetStyle().WindowPadding.x); ImGui::TextColored(ImVec4(1, 0.5f, 0.4f, 1), "%s", problem.c_str()); ImGui::PopTextWrapPos(); } return done;
+}
 void DrawHud(ImDrawList* dl, ImVec2 pos, ImVec2 size, const Scene& scene, bool crosshair) {
     float line = ImGui::GetFontSize(), y = pos.y + line;
     ImFont* font = ImGui::GetFont();
+    if (auto* cam = scene.labels.empty() ? nullptr : FindGameCamera(scene)) {
+        const Camera4 c = cam->View(); const float tall = std::tan(c.fovY / 2);
+        for (auto& l : scene.labels) {          // also for what is out of sight along W, with the way there
+            const Vec4 v = c.ToView(l.at); if (v.z < 0.2f) continue; char text[160]; if (std::fabs(v.w) > 0.4f) snprintf(text, sizeof text, "%s  (%s %.1f)", l.text.c_str(), v.w > 0 ? "ana" : "kata", std::fabs(v.w)); else snprintf(text, sizeof text, "%s", l.text.c_str());
+            const ImVec2 n = ImGui::CalcTextSize(text), at(pos.x + size.x / 2 + v.x / (v.z * tall) * size.y / 2 - n.x / 2, pos.y + size.y / 2 - v.y / (v.z * tall) * size.y / 2 - n.y); if (at.x < pos.x || at.y < pos.y || at.x + n.x > pos.x + size.x || at.y + n.y > pos.y + size.y) continue;
+            dl->AddRectFilled(ImVec2(at.x - 5, at.y - 1), ImVec2(at.x + n.x + 5, at.y + n.y + 2), IM_COL32(0, 0, 0, 110), 4); dl->AddText(at, ImGui::ColorConvertFloat4ToU32(ImVec4(l.color.x * 0.6f + 0.4f, l.color.y * 0.6f + 0.4f, l.color.z * 0.6f + 0.4f, 1)), text);
+        }
+    }
     for (size_t i = 0; i < scene.hud.size(); i++) {
         float s = i == 0 ? line * 1.5f : line;
         const char* text = scene.hud[i].c_str();

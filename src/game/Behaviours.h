@@ -1,6 +1,7 @@
 // Gameplay scripts. To add your own: derive from Component, declare TypeName/Reflect/Update,
 // and put REGISTER_COMPONENT(YourType, "Scripts") in Behaviours.cpp. It then shows up in Add Component.
 #pragma once
+#include "../engine/Actions.h"
 #include "../engine/Components.h"
 
 struct Rotator4D : Component {
@@ -22,7 +23,7 @@ struct Oscillator4D : Component {
 
 // What both player controllers share: walking, jumping, looking around and turning into W.
 struct PlayerController : Component {
-    float speed = 6, sprint = 1.8f, jump = 6.5f, sensitivity = 0.12f, vrTurn = 30; Vec4 wPerMove{ 0.1f, 0.1f, 0.1f, 0 }; bool showHelp = true;
+    float speed = 6, sprint = 1.8f, jump = 6.5f, sensitivity = 0.12f, vrTurn = 30; Vec4 wPerMove{ 0.1f, 0.1f, 0.1f, 0 }; bool showHelp = true, alongW = true;     // alongW: the player may move and turn along W by itself
     void Start(Scene&) override;
     void Update(Scene&, float dt) override;
 protected:
@@ -33,6 +34,8 @@ protected:
     Mat4 heading;                              // the view without its pitch: right, up, forward, ana
     float pitch = 0; Vec4 spawn; Mat4 spawnRotation; bool turned = false;
     Vec4 last; float drift = 0, owed = 0;      // for wPerMove: the speed in W it causes now, and what is left to make up for
+    Vec4 own, walked;                          // the speed that comes from walking, and how far that may have led; being shoved is no walking
+    Actions::WMove wMove; Vec4 slide, slid;    // steps along W that are still to go, and the velocity they cause now
 };
 struct FirstPersonController : PlayerController {
     const char* TypeName() const override;
@@ -53,6 +56,7 @@ protected:
 };
 // Gives a player what its controller needs and it does not have yet: collider, body, camera and, in third person, a visible character.
 void CompletePlayer(Scene& s, GameObject& o);
+void AddCharacter(Scene& s, GameObject& o, const Vec4& color, bool looks = true);       // a simple figure; looks: its head is an object of its own, "Look"
 
 struct VRHand : Component {                     // follows a controller; the grip button picks up and throws bodies
     int hand = 1; float reach = 0.16f; bool canGrab = true, fingers = true;    // fingers: a bare hand is shown as it is seen
@@ -72,7 +76,7 @@ struct VRRoom : Component {
     void Reflect(Visitor& v) override;
     void Update(Scene&, float dt) override;
 private:
-    std::vector<uint64_t> parts; int version = -1; float waited = 0;
+    std::vector<uint64_t> parts; int version = -1; float waited = 0; Actions::WMove wMove;
 };
 struct BallLauncher : Component {
     float speed = 16, radius = 0.25f, lifetime = 12;
@@ -80,6 +84,15 @@ struct BallLauncher : Component {
     const char* TypeName() const override;
     void Reflect(Visitor& v) override { v.Float("Speed", speed, 0.1f, 0, 200); v.Float("Radius", radius, 0.01f, 0.05f, 5); v.Float("Lifetime", lifetime, 0.1f, 0.1f, 600); }
     void Update(Scene&, float dt) override;
+};
+
+// Calls events or functions when an action of Window > Input starts, goes on, completes or is cancelled.
+struct InputEvents : Component {
+    std::string action = "Jump", start, progress, complete, cancel; int call = 0;
+    const char* TypeName() const override;
+    void Reflect(Visitor& v) override;
+    void Start(Scene&) override;
+    void OnInput(Scene& s, const InputEvent& e) override;
 };
 
 struct Lifetime : Component {
@@ -104,7 +117,10 @@ struct ScenePortal : Component {                // loads another scene when the 
 
 void BuildEmptyScene(Scene& s);     // a sun, a camera and a floor: how a new project begins
 void BuildSampleScene(Scene& s);
+void BuildStencilDoors(Scene& s); void WriteStencilDoorAssets(const std::string& assets);      // part of it: see StencilDoors.cpp
 void WriteSampleScripts(const std::string& folder);   // only those that are missing
 void BuildMixedRealityScene(Scene& s);
+void BuildHumanoidScene(Scene& s, const std::string& model); void WriteHumanoidScripts(const std::string& folder);     // model: a humanoid of the project
+void BuildMultiplayerScene(Scene& s); void WriteMultiplayerScripts(const std::string& folder);
 void BuildShowcaseScene(Scene& s); void WriteShowcaseAssets(const std::string& assets);
 void BuildIslandsScene(Scene& s);   // assets/scenes/Islands.scene4d

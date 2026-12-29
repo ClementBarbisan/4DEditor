@@ -167,7 +167,7 @@ void Renderer::Render(RenderTarget& t, const Camera4& cam, const Scene& scene, c
         t.stencil = Vk::MakeImage(w, h, VK_FORMAT_R8_UNORM, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, kColorAspect); t.stencilOnly = Frame(passes[3], { t.stencil.view, t.flatDepth.view }, w, h); t.mainKeep = Frame(passes[2], { t.color.view, t.depth.view, t.srv, t.flatDepth.view }, w, h);
         t.keepSpare = Frame(passes[2], { t.color.view, t.depth.view, t.spare.view, t.flatDepth.view }, w, h); t.mainSpare = Frame(passes[1], { t.color.view, t.depth.view, t.spare.view }, w, h);
     }
-    auto items = Collect(scene); auto lights = Lights(scene); stats = {}; bool useShadow; FrameData f = Frame(cam, t.width, t.height, lights, scene.env, opt, useShadow); Constants(0, &f, sizeof f); static const ObjectData noObject{}; static const PropertyData noProperties{}; Constants(1, &noObject, sizeof noObject); Constants(2, &noProperties, sizeof noProperties);
+    auto items = Collect(scene, &cam); auto lights = Lights(scene); stats = {}; bool useShadow; FrameData f = Frame(cam, t.width, t.height, lights, scene.env, opt, useShadow); Constants(0, &f, sizeof f); static const ObjectData noObject{}; static const PropertyData noProperties{}; Constants(1, &noObject, sizeof noObject); Constants(2, &noProperties, sizeof noProperties);
     const float noWire[4] = { 0, 1, 1, 1 }; for (auto& b : bound) b = {}; bound[0] = { shadowMap.view, true }; VkCommandBuffer c = Vk::Commands();
     auto drawSlice = [&](const Slot& s) { if (!s.place.buffer) return; vkCmdBindVertexBuffers(c, 0, 1, &s.place.buffer, &s.place.offset); vkCmdDraw(c, (uint32_t)s.vertices.size(), 1, 0, 0); };
     if (useShadow && !opt.keepShadows) {

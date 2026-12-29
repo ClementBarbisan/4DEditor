@@ -34,7 +34,7 @@ public:
     void Render(RenderTarget& t, const Camera4& cam, const Scene& scene, const RenderOptions& opt);
     void Render(RenderTarget& t, const Camera4& cam, const std::vector<DrawItem>& items, const std::vector<const Light*>& lights,
                 const Environment& env, const RenderOptions& opt);
-    static std::vector<DrawItem> Collect(const Scene& scene) { return RenderData::Collect(scene); }
+    static std::vector<DrawItem> Collect(const Scene& scene, const Camera4* viewer = nullptr) { return RenderData::Collect(scene, viewer); }
     RenderStats stats;
     ID3D11Device* Device() const { return dev; } ID3D11DeviceContext* Context() const { return ctx; }
     TextureView Texture(const std::string& name);   // a file in <assets>/textures; empty if it cannot be loaded

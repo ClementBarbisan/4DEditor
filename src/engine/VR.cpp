@@ -40,11 +40,12 @@ bool VR::ReadGestures(int side) {
 
 void VR::ApplyControls() {
     Input::ClearVirtual(); auto& s = Get(); if (!s.active || !s.focused) return;
-    auto dead = [](float v) { float a = std::fabs(v); return a < 0.15f ? 0.0f : (v < 0 ? -1.0f : 1.0f) * (a - 0.15f) / 0.85f; };
-    auto &l = s.hands[0], &r = s.hands[1]; Input::Sticks k; bool intoW = l.primary;
-    k.right = dead(l.x); k.forward = dead(l.y);
-    // The right stick: left and right turn, up and down move along W. With X held it turns the view into W.
-    if (intoW) k.turnW = dead(r.x); else { k.turn = dead(r.x); if (std::fabs(r.y) > std::fabs(r.x)) { k.ana = dead(r.y); k.turn = 0; } }
-    Input::SetSticks(k);
-    Input::SetVirtual(Key::Space, r.primary); Input::SetVirtual(Key::R, r.secondary); Input::SetVirtual(Key::Shift, l.stick); Input::SetVirtual(Key::MouseLeft, r.trigger > 0.6f && !(r.bare && (r.inReach || r.holding)));
+    auto &l = s.hands[0], &r = s.hands[1]; 
+    Input::SetVirtual(Analog::VRLeftX, Input::DeadZone(l.x)); Input::SetVirtual(Analog::VRLeftY, Input::DeadZone(l.y));
+    const bool upright = std::fabs(r.y) > std::fabs(r.x); Input::SetVirtual(Analog::VRRightX, upright ? 0 : Input::DeadZone(r.x)); Input::SetVirtual(Analog::VRRightY, upright ? Input::DeadZone(r.y) : 0);    // it turns or moves along W, not both
+    const bool fire = r.trigger > 0.6f && !(r.bare && (r.inReach || r.holding));
+    Input::SetVirtual(Key::VRA, r.primary); Input::SetVirtual(Key::VRB, r.secondary); Input::SetVirtual(Key::VRX, l.primary); Input::SetVirtual(Key::VRY, l.secondary); Input::SetVirtual(Key::VRLeftStick, l.stick); Input::SetVirtual(Key::VRRightStick, r.stick);
+    Input::SetVirtual(Key::VRLeftTrigger, l.trigger > 0.6f && !(l.bare && (l.inReach || l.holding))); Input::SetVirtual(Key::VRRightTrigger, fire); Input::SetVirtual(Key::VRLeftGrip, l.squeeze > 0.6f); Input::SetVirtual(Key::VRRightGrip, r.squeeze > 0.6f);
+    // Scripts that ask for these keys work in a headset too.
+    Input::SetVirtual(Key::Space, r.primary); Input::SetVirtual(Key::R, r.secondary); Input::SetVirtual(Key::Shift, l.stick); Input::SetVirtual(Key::MouseLeft, fire);
 }

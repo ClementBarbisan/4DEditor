@@ -31,7 +31,7 @@ struct Model {
     void Measure(); Vec4 GridPoint(int i, int j, int k) const;
     Json Save() const; bool Load(const Json& j, std::string& error);
     Mesh4D Build(int material = -1, ModelRig* rig = nullptr) const;     // -1: everything
-    bool Moves() const { return !skeleton.clips.empty() && weights.size() == points.size(); }
+    bool Moves() const { return !skeleton.joints.empty() && weights.size() == points.size(); }
 };
 
 namespace Models {

@@ -147,7 +147,7 @@ void Renderer::ApplyEffects(RenderTarget& t, const RenderOptions& opt, const std
 
 void Renderer::Render(RenderTarget& t, const Camera4& cam, const Scene& scene, const RenderOptions& given) {
     RenderOptions opt = given; opt.effects = Effects(scene); if (!opt.effects.empty() && !effectsUsed) { effectsUsed = true; Resize(t, t.width, t.height); }
-    auto items = Collect(scene); auto lights = Lights(scene); stats = {}; nextBuffer = opt.keepShadows ? nextBuffer : 0;
+    auto items = Collect(scene, &cam); auto lights = Lights(scene); stats = {}; nextBuffer = opt.keepShadows ? nextBuffer : 0;
     bool useShadow; FrameData f = Frame(cam, t.width, t.height, lights, scene.env, opt, useShadow); Buffer(0, &f, sizeof f); const float noWire[4] = { 0, 1, 1, 1 };
     glDisable(GL_CULL_FACE); glDisable(GL_SCISSOR_TEST); glDisable(GL_STENCIL_TEST); glDisable(GL_BLEND); glColorMask(1, 1, 1, 1); glDepthMask(GL_TRUE); glStencilMask(0xFF); glDepthRangef(0, 1); glBlendEquation(GL_FUNC_ADD); bound[0] = shadowMap;
     if (useShadow && !opt.keepShadows) {

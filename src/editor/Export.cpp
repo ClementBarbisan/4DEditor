@@ -107,6 +107,7 @@ bool ExportQuest(const std::string& platforms, const std::string& folder, const 
     std::string features; auto uses = [&](std::initializer_list<const char*> words) { for (auto& f : files) for (auto* x : words) if (f.second.find(x) != std::string::npos) return true; return false; };
     if (uses({ "\"Passthrough\": true", "\"Passthrough\":true" })) features += "  <uses-feature android:name=\"com.oculus.feature.PASSTHROUGH\" android:required=\"false\" />\n";
     if (uses({ "\"VRRoom\"", "vr.room", "vr.scan_room" })) features += "  <uses-permission android:name=\"com.oculus.permission.USE_ANCHOR_API\" />\n  <uses-permission android:name=\"com.oculus.permission.USE_SCENE\" />\n";
+    if (uses({ "\"NetworkObject\"", "\"NetworkPlayer\"", "net.", "\"join\"" })) features += "  <uses-permission android:name=\"android.permission.INTERNET\" />\n";
     Replace(manifest, "@FEATURES@", features);
     std::string w = U8(work); apk = folder + "/" + name + ".apk"; if (!WriteTextFile(w + "/AndroidManifest.xml", manifest)) { error = "could not write to " + w; return false; }
     if (!Run(Q(t.aapt2) + " link -o " + Q(w + "/base.apk") + " -I " + Q(t.platform) + " --manifest " + Q(w + "/AndroidManifest.xml") + " --min-sdk-version 29 --target-sdk-version 32", "Packing", error)) return false;

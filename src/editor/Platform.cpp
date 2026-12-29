@@ -21,7 +21,7 @@ static std::string Dialog(REFCLSID id, const std::string& dir, const std::string
     ComPtr<IFileDialog> d;
     if (FAILED(CoCreateInstance(id, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&d)))) return "";
     if (folder) { FILEOPENDIALOGOPTIONS o; d->GetOptions(&o); d->SetOptions(o | FOS_PICKFOLDERS); }
-    else if (kind) { COMDLG_FILTERSPEC f{ kind == 3 ? L"Sounds" : kind == 2 ? L"3D models" : L"Images", kind == 3 ? L"*.wav;*.mp3;*.m4a;*.aac;*.wma;*.flac" : kind == 2 ? L"*.glb;*.gltf;*.obj;*.stl" : L"*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff" }; d->SetFileTypes(1, &f); }
+    else if (kind) { COMDLG_FILTERSPEC f{ kind == 3 ? L"Sounds" : kind == 2 ? L"3D models" : L"Images", kind == 3 ? L"*.wav;*.mp3;*.m4a;*.aac;*.wma;*.flac" : kind == 2 ? L"*.fbx;*.glb;*.gltf;*.obj;*.stl" : L"*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff" }; d->SetFileTypes(1, &f); }
     else { COMDLG_FILTERSPEC f{ L"4DSpace scene", L"*.scene4d" }; d->SetFileTypes(1, &f); d->SetDefaultExtension(L"scene4d"); }
     ComPtr<IShellItem> start;
     if (!dir.empty() && SUCCEEDED(SHCreateItemFromParsingName(Native(dir).c_str(), nullptr, IID_PPV_ARGS(&start)))) d->SetFolder(start.Get());
@@ -40,8 +40,8 @@ void Platform::Reveal(const std::string& f) { ShellExecuteW(s_hwnd, L"explore", 
 void Platform::Launch(const std::string& e) { auto p = Native(e); ShellExecuteW(s_hwnd, L"open", p.c_str(), nullptr, std::filesystem::path(p).parent_path().c_str(), SW_SHOWNORMAL); }
 
 std::string Platform::Documents() { PWSTR p = nullptr; std::string r; if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &p))) r = std::filesystem::path(p).generic_u8string(); CoTaskMemFree(p); return r; }
-bool Platform::StartEditor(const std::string& project) {
-    std::wstring line = L"\"" + W(ExePath()) + L"\" --project \"" + W(project) + L"\""; STARTUPINFOW si{ sizeof si }; PROCESS_INFORMATION pi{};
+bool Platform::StartEditor(const std::string& project, const std::string& scene) {
+    std::wstring line = L"\"" + W(ExePath()) + L"\" --project \"" + W(project) + L"\"" + (scene.empty() ? L"" : L" \"" + W(scene) + L"\""); STARTUPINFOW si{ sizeof si }; PROCESS_INFORMATION pi{};
     if (!CreateProcessW(W(ExePath()).c_str(), line.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) return false; CloseHandle(pi.hProcess); CloseHandle(pi.hThread); return true;
 }
 

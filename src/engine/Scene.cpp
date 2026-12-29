@@ -3,6 +3,9 @@
 #include "Sound.h"
 #include "CustomShader.h"
 #include "Log.h"
+#include "Net.h"
+#include "Actions.h"
+#include "Script.h"
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
@@ -83,7 +86,7 @@ struct RefVisitor : Visitor {
     void Enum(const char*, int&, const char* const*, int) override {}
     void Text(const char*, std::string&) override {}
     void SoundRef(const char*, std::string& v) override { if (!v.empty()) refs.sounds.push_back(v); }
-    void ClipRef(const char*, std::string& v, bool model) override { if (!v.empty() && !model) refs.animations.push_back(v); }
+    void ClipRef(const char*, std::string& v, bool model) override { if (v.empty()) return; if (!model) refs.animations.push_back(v); else if (const size_t at = v.rfind('/'); at != std::string::npos && v.compare(0, 9, "Humanoid/")) refs.meshes.push_back(v.substr(0, at)); }      // "Robot/Dance" belongs to the model Robot
     void MeshRef(const char*, std::string& v) override { if (!v.empty()) refs.meshes.push_back(v); }
     void ScriptRef(const char*, std::string& v) override { shader.clear(); if (!v.empty()) refs.scripts.push_back(v); }
     void Properties(std::vector<ScriptProperty>& v) override {
@@ -113,6 +116,8 @@ Affine4 GameObject::World() const { return parent ? parent->World() * transform.
 Mat4 GameObject::WorldRotation() const { return parent ? parent->WorldRotation() * transform.rotation : transform.rotation; }
 void GameObject::SetWorldPosition(const Vec4& p) { transform.position = parent ? Inverse(parent->World()).Point(p) : p; }
 void GameObject::SetWorldRotation(const Mat4& r) { transform.rotation = Orthonormalize(parent ? Transpose(parent->WorldRotation()) * r : r); }
+const GameObject* GameObject::WholeSource() const { for (auto* o = this; o; o = o->parent) if (o->whole) return o; return nullptr; }
+float GameObject::WholeShift(float w) const { auto* o = WholeSource(); return o ? std::clamp(w - o->World().t.w, o->wholeFrom, std::max(o->wholeFrom, o->wholeTo)) : 0; }
 bool GameObject::ActiveInHierarchy() const { return active && !destroyed && (!parent || parent->ActiveInHierarchy()); }
 bool GameObject::IsDescendantOf(const GameObject* o) const {
     for (auto* p = parent; p; p = p->parent) if (p == o) return true;
@@ -190,11 +195,18 @@ bool Scene::Reparent(GameObject& o, GameObject* np) {
 void Scene::Update(float dt) {
     hold = false;
     time += dt;
-    hud.clear();
+    hud.clear(); labels.clear();
+    const auto session = net; if (session) session->Begin(*this, dt);
     std::vector<Component*> live;
     ForEach([&](GameObject& o) { if (o.ActiveInHierarchy()) for (auto& c : o.components) if (c->enabled) live.push_back(c.get()); });
     for (auto* c : live) if (!c->started) { c->started = true; c->Start(*this); }
+    if (!inputs) inputs = std::make_shared<InputTracker>();
+    for (auto& e : std::shared_ptr<InputTracker>(inputs)->Step(dt, gameInput)) {
+        if (scripts) Scripts::Input(*this, e);
+        for (auto* c : live) if (!c->owner->destroyed) c->OnInput(*this, e);
+    }
     for (auto* c : live) if (!c->owner->destroyed) c->Update(*this, dt);
+    if (session && session == net) session->End(*this, dt);
     FlushDestroyed();
     PoseModels(*this);
     PlaySounds(*this);
@@ -208,6 +220,7 @@ Json Scene::SaveObject(const GameObject& o) {
     j.Set("position", ToJson(o.transform.position));
     j.Set("rotation", ToJson(ToAngles(o.transform.rotation)));
     j.Set("scale", ToJson(o.transform.scale));
+    if (o.whole) { Json r = Json::MakeArray(); r.arr.push_back((double)o.wholeFrom); r.arr.push_back((double)o.wholeTo); j.Set("seenWhole", std::move(r)); }
     Json comps = Json::MakeArray();
     for (auto& c : o.components) {
         Json cj = Json::MakeObject();
@@ -232,6 +245,7 @@ std::unique_ptr<GameObject> Scene::ReadObject(const Json& j, bool keepIds) {
     if (auto* f = j.Find("active")) o->active = f->BoolOr(true);
     FromJson(j.Find("position"), o->transform.position);
     FromJson(j.Find("scale"), o->transform.scale);
+    if (auto* f = j.Find("seenWhole"); f && f->arr.size() == 2) { o->whole = true; o->wholeFrom = (float)f->arr[0].num; o->wholeTo = std::max(o->wholeFrom, (float)f->arr[1].num); }
     Angles6 e; FromJson(j.Find("rotation"), e);
     o->transform.rotation = FromAngles(e);
     if (auto* cs = j.Find("components")) for (auto& cj : cs->arr) {
@@ -273,16 +287,17 @@ Json Scene::Save() const {
     return j;
 }
 
-void Scene::Clear() { Audio::StopScene(this, true, 0.05f); roots.clear(); index.clear(); indexStale = true; scripts.reset(); env = {}; name = "Untitled"; nextId = 1; time = 0; score = 0; globals.clear(); nextScene.clear(); hud.clear(); }
+void Scene::Clear() { Audio::StopScene(this, true, 0.05f); roots.clear(); index.clear(); indexStale = true; scripts.reset(); inputs.reset(); env = {}; name = "Untitled"; nextId = firstMade = 1; time = 0; score = 0; globals.clear(); nextScene.clear(); hud.clear(); }
 
 void Scene::Load(const Json& j) {
     Clear();
     if (auto* f = j.Find("name")) name = f->StringOr("Untitled");
     if (auto* e = j.Find("environment")) { LoadVisitor v(*e); env.Reflect(v); }
     if (auto* os = j.Find("objects")) for (auto& o : os->arr) roots.push_back(ReadObject(o, true));
-    indexStale = true;
+    indexStale = true; firstMade = nextId; loads++;
 }
 
+void Scene::LoadScene(const std::string& n) { if (!net || !net->Redirect(*this, n)) nextScene = n; }
 void Scene::SwitchTo(const Json& j) {
     int keepScore = score; auto keepGlobals = std::move(globals);
     Load(j);

@@ -17,6 +17,7 @@ struct LuaScript : Component {
     void OnCollision(Scene&, GameObject& other) override;
     void OnCollisionExit(Scene&, GameObject& other) override;
     void OnAnimationEnd(Scene&, const std::string& clip) override;
+    void OnInput(Scene&, const InputEvent& e) override;
     ~LuaScript() override;
 
     // Matches `properties` with what the script declares now, keeping values that still fit.
@@ -36,8 +37,12 @@ struct ScriptInfo { bool ok = false; std::string error; int line = 0; std::vecto
 
 namespace Scripts {
 std::string Folder();
+std::vector<std::string> Names();              // everything a script can call or read, such as "scene.find" and "object:move"
 std::vector<std::string> List();               // relative paths, sorted
 const ScriptInfo& Inspect(const std::string& name);                       // cached until the file changes
 ScriptInfo Check(const std::string& source, const std::string& name);     // syntax and declared properties
+void Fire(Scene& s, const std::string& event, const Json& arguments);      // from outside of scripts; event: "scene/<name>"
+int Send(GameObject& o, const std::string& function, const Json& arguments);      // calls it in every script on o that has it; returns how many
+void Input(Scene& s, const InputEvent& e);     // for the functions connected with input.on
 extern const char* const kTemplate;
 }

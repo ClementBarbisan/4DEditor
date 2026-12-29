@@ -45,6 +45,9 @@ struct Rigidbody : Component {
     Angles6 startSpin;         // degrees per second in each plane
     // runtime
     Vec4 velocity; Bivec angular; bool grounded = false;
+    bool keepsW = false;       // a player: what it bumps into moves along W, not the player itself, who would see another slice of the world
+    bool remote = false;       // another machine moves it, see Net.h
+    bool Held() const { return kinematic || remote; }     // physics does not move it
     const char* TypeName() const override;
     void Reflect(Visitor& v) override;
     void Start(Scene&) override;

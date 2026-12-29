@@ -13,8 +13,13 @@ struct Body {
     ConvexInstance convex; const ConvexSet* set = nullptr; Vec4 com;           // com: centre of mass relative to the object, in its axes
     float invMass = 0; Bivec invInertia;       // per plane, in the body frame
     Vec4 vel; Bivec ang; Vec4 push, moved; Bivec turned;   // moved, turned: the part of the speed that comes from a script, which has already changed the position
+    float wholeFrom = 0, wholeTo = 0;          // see GameObject::whole
     float inner = 0; Vec4 core;                // a ball of this radius around core is inside the shape
+    float slowW = 0, fastW = 0;                // for Rigidbody::keepsW: contacts leave its speed along W between these two
     bool Dynamic() const { return invMass > 0; }
+    void Kick(const Vec4& d, float j, bool still) {                 // still: not along W
+        Vec4 v = d * (j * invMass); if (still) v.w = 0; vel += v; if (rb->keepsW) vel.w = std::clamp(vel.w, slowW, fastW);
+    }
 
     Bivec ApplyInvInertia(const Bivec& l) const {
         if (shape == Collider::Hypersphere) return l * invInertia.b[0];
@@ -28,7 +33,7 @@ struct Body {
 struct Contact { Vec4 p; float depth; };
 struct Manifold { Vec4 n; std::vector<Contact> c; };   // n points from a to b
 
-struct Row { Vec4 d; Bivec ja, jb, ia, ib; float invK = 0, impulse = 0, target = 0; };
+struct Row { Vec4 d; Bivec ja, jb, ia, ib; float invK = 0, impulse = 0, target = 0; bool stillA = false, stillB = false; };       // still: this body gives way in the other directions only
 struct Constraint { Body* a; Body* b; Row normal, tangent[3]; float friction; };
 
 bool SphereSphere(const Body& a, const Body& b, Manifold& m) {
@@ -211,6 +216,20 @@ bool Collide(Body*& a, Body*& b, std::vector<Manifold>& all) {
     return !all.empty();
 }
 
+// Objects that are seen whole are moved along W within their range to meet the other one. If the larger one is seen whole, the smaller one
+// meets its middle, as the eye does. A small one on a larger floor moves only as far as needed to be above it.
+float HalfW(const Body& b) {
+    if (b.shape == Collider::Hypersphere) return b.radius; if (b.shape == Collider::Terrain) return std::fabs(b.half.w) / 2; if (b.shape == Collider::Hyperbox) return Extent(b, Axis(3)); if (b.set) return b.bound;
+    return (ConvexSupport(b.convex, Axis(3)).w - ConvexSupport(b.convex, -Axis(3)).w) / 2;
+}
+bool Reaches(const Body& a, const Body& b) { return a.wholeFrom != 0 || a.wholeTo != 0 || b.wholeFrom != 0 || b.wholeTo != 0; }
+float Meet(const Body& a, const Body& b) {
+    const float ha = HalfW(a), hb = HalfW(b); auto whole = [](const Body& x) { return x.wholeFrom != 0 || x.wholeTo != 0; };
+    const float room = whole(ha > hb - 1e-4f ? a : b) || (std::fabs(ha - hb) < 1e-4f) ? 0 : std::fabs(ha - hb);
+    return std::clamp(std::clamp(a.pos.w, b.pos.w - room, b.pos.w + room) - a.pos.w, a.wholeFrom - b.wholeTo, a.wholeTo - b.wholeFrom);
+}
+Body Shifted(Body b, float w) { b.pos.w += w; b.convex.origin.w += w; b.core.w += w; return b; }
+
 std::vector<Body> Gather(const Scene& scene, const std::function<bool(GameObject&)>& wanted = nullptr) {
     std::vector<Body> bodies;
     scene.ForEach([&](GameObject& o) {
@@ -247,9 +266,10 @@ std::vector<Body> Gather(const Scene& scene, const std::function<bool(GameObject
         if (!set) b.core = b.pos;
         if (b.shape == Collider::Hypersphere) { b.convex.shape = PointShape(); b.convex.origin = b.pos; b.convex.radius = b.radius; }
         else if (b.shape == Collider::Hyperbox) { b.convex.shape = GetConvexShape("Tesseract"); b.convex.origin = b.pos; b.convex.rot = b.rot; b.convex.scale = b.half * 2; }
+        if (auto* w4 = o.WholeSource()) { b.wholeFrom = w4->wholeFrom; b.wholeTo = std::max(w4->wholeFrom, w4->wholeTo); }
         if (rb) {
             b.vel = rb->velocity; b.ang = rb->angular;
-            if (!rb->kinematic) {
+            if (!rb->Held()) {
                 b.invMass = 1 / rb->mass;
                 // Second moments S_i = integral of x_i^2; the inertia of plane ij is S_i + S_j.
                 Vec4 S;
@@ -271,8 +291,8 @@ float FreeWay(const Body& b, const std::vector<Body>& all, float h) {
     float free = 1; std::vector<std::pair<Vec4, float>> cores; const Vec4& s = b.convex.scale;
     if (b.set) for (auto& q : b.set->parts) cores.push_back({ b.convex.origin + b.convex.rot * (q.centre * s), 0.5f * q.inner * std::min({ s.x, s.y, s.z, s.w }) }); else cores.push_back({ b.core, b.inner });
     float least = 1e9f; for (auto& c : cores) least = std::min(least, c.second);
-    for (auto& o : all) {
-        if (&o == &b || o.col->isTrigger) continue; const Vec4 way = (b.vel - o.vel + o.moved) * h; const float l = Length(way); if (l <= least || (o.shape != Collider::Terrain && Length(o.pos - b.pos) > b.bound + o.bound + l)) continue;
+    for (auto& real : all) {
+        if (&real == &b || real.col->isTrigger) continue; Body near4; if (Reaches(real, b)) near4 = Shifted(real, Meet(real, b)); const Body& o = Reaches(real, b) ? near4 : real; const Vec4 way = (b.vel - o.vel + o.moved) * h; const float l = Length(way); if (l <= least || (o.shape != Collider::Terrain && Length(o.pos - b.pos) > b.bound + o.bound + l)) continue;
         for (auto& [at, inner] : cores) { if (l <= inner) continue;
         Body core{}, wall = o; core.shape = Collider::Hypersphere; core.pos = at; core.radius = core.bound = inner * 1.02f; core.convex.shape = PointShape(); core.convex.origin = at; core.convex.radius = core.radius; std::vector<Manifold> ms; Body *p = &wall, *q = &core;
         if (Collide(p, q, ms)) { for (auto& m : ms) if (Dot(way, m.n) * (p == &wall ? 1.0f : -1.0f) < 0) free = 0; continue; }     // it touches already: not deeper, the contact pushes it back
@@ -281,13 +301,13 @@ float FreeWay(const Body& b, const std::vector<Body>& all, float h) {
     return free;
 }
 
-Row MakeRow(const Body& a, const Body& b, const Vec4& p, const Vec4& d) {
-    Row r; r.d = d;
+Row MakeRow(const Body& a, const Body& b, const Vec4& p, const Vec4& d, bool stillA, bool stillB) {
+    Row r; r.d = d; r.stillA = stillA; r.stillB = stillB; const float flat = 1 - d.w * d.w;
     r.ja = Wedge(p - a.pos, d); r.jb = Wedge(p - b.pos, d);
-    float k = a.invMass + b.invMass;
+    float k = a.invMass * (stillA ? flat : 1) + b.invMass * (stillB ? flat : 1);
     if (a.Dynamic()) { r.ia = a.ApplyInvInertia(r.ja); k += Dot(r.ja, r.ia); }
     if (b.Dynamic()) { r.ib = b.ApplyInvInertia(r.jb); k += Dot(r.jb, r.ib); }
-    r.invK = k > 0 ? 1 / k : 0;
+    r.invK = k > 1e-7f ? 1 / k : 0;
     return r;
 }
 float RelativeSpeed(const Body& a, const Body& b, const Row& r) { return Dot(b.vel - a.vel, r.d) + Dot(b.ang, r.jb) - Dot(a.ang, r.ja); }
@@ -295,8 +315,8 @@ void Solve(Body& a, Body& b, Row& r, float lo, float hi) {
     float old = r.impulse;
     r.impulse = std::clamp(old + (r.target - RelativeSpeed(a, b, r)) * r.invK, lo, hi);
     float j = r.impulse - old;
-    if (a.Dynamic()) { a.vel -= r.d * (j * a.invMass); a.ang = a.ang + r.ia * -j; }
-    if (b.Dynamic()) { b.vel += r.d * (j * b.invMass); b.ang = b.ang + r.ib * j; }
+    if (a.Dynamic()) { a.Kick(r.d, -j, r.stillA); a.ang = a.ang + r.ia * -j; }
+    if (b.Dynamic()) { b.Kick(r.d, j, r.stillB); b.ang = b.ang + r.ib * j; }
 }
 }
 
@@ -309,6 +329,7 @@ void Physics4D::Step(Scene& scene, float h) {
         b.vel += scene.env.gravity * (b.rb->gravityScale * h);
         b.vel *= 1 / (1 + h * b.rb->linearDamping);
         b.ang = b.ang * (1 / (1 + h * b.rb->angularDamping));
+        b.slowW = std::min(b.vel.w, 0.0f); b.fastW = std::max(b.vel.w, 0.0f);
     }
 
     std::vector<Constraint> cons;
@@ -317,14 +338,25 @@ void Physics4D::Step(Scene& scene, float h) {
         Body *a = &bodies[i], *b = &bodies[j];
         bool triggerPair = a->col->isTrigger || b->col->isTrigger;
         if (!a->Dynamic() && !b->Dynamic() && !(triggerPair && (a->rb || b->rb))) continue;
-        std::vector<Manifold> all;
-        if (!Collide(a, b, all)) continue;
+        std::vector<Manifold> all; Body moved; const Body *at = a, *bt = b;      // at, bt: where they are for each other
+        if (Reaches(*a, *b)) {
+            moved = Shifted(*a, Meet(*a, *b)); Body *p = &moved, *q = b; if (!Collide(p, q, all)) continue;
+            if (p != &moved) { std::swap(a, b); at = a; bt = &moved; } else at = &moved;
+        }
+        else { if (!Collide(a, b, all)) continue; at = a; bt = b; }
         hits.push_back({ a, b });
         if (triggerPair) continue;
         Vec4 up = Normalize(-scene.env.gravity), apart;     // apart: how far this pair has been pushed already
         for (auto& m : all) {
         if (b->rb && Dot(m.n, up) > 0.6f) b->rb->grounded = true;
         if (a->rb && Dot(m.n, up) < -0.6f) a->rb->grounded = true;
+        // A player that moves along W is stopped by what is in the way. Otherwise it gives way within its slice, unless something
+        // that cannot be pushed comes from there.
+        auto still = [&](Body& x, const Body& o, float side) {
+            if (!x.Dynamic() || !x.rb->keepsW) return false; if (x.vel.w * m.n.w * side < -1e-4f) return false;
+            if (o.Dynamic() || std::fabs(m.n.w) < 0.95f) return true; x.slowW = std::min(x.slowW, o.vel.w); x.fastW = std::max(x.fastW, o.vel.w); return false;
+        };
+        const bool sa = still(*a, *b, -1), sb = still(*b, *a, 1);
         // Three tangents complete the normal to a basis of 4D space.
         Vec4 t[3]; int nt = 0;
         for (int ax = 0; ax < 4 && nt < 3; ax++) {
@@ -337,18 +369,20 @@ void Physics4D::Step(Scene& scene, float h) {
         for (auto& c : m.c) {
             Constraint k; k.a = a; k.b = b;
             k.friction = std::sqrt(a->col->friction * b->col->friction);
-            k.normal = MakeRow(*a, *b, c.p, m.n);
+            k.normal = MakeRow(*at, *bt, c.p, m.n, sa, sb);
             float approach = -RelativeSpeed(*a, *b, k.normal);
             float bounce = std::max(a->col->bounciness, b->col->bounciness);
             if (approach > 1) k.normal.target = bounce * approach;
-            for (int q = 0; q < 3; q++) k.tangent[q] = MakeRow(*a, *b, c.p, t[q]);
+            for (int q = 0; q < 3; q++) k.tangent[q] = MakeRow(*at, *bt, c.p, t[q], a->Dynamic() && a->rb->keepsW && b->Dynamic(), b->Dynamic() && b->rb->keepsW && a->Dynamic());
             cons.push_back(k);
             deepest = std::max(deepest, c.depth);
         }
         // Resolve leftover overlap by moving bodies directly, so it never adds energy.
-        float corr = std::min(0.2f * std::max(0.0f, deepest - 0.004f) - Dot(apart, m.n), 0.1f) / (a->invMass + b->invMass + 1e-9f);
+        float corr = std::min(0.2f * std::max(0.0f, deepest - 0.004f) - Dot(apart, m.n), 0.1f);
+        auto stay = [&](Body& x, const Body& o) { return x.Dynamic() && x.rb->keepsW && (o.Dynamic() || std::fabs(m.n.w) < 0.95f); };
+        const float flat = 1 - m.n.w * m.n.w; const bool ka = stay(*a, *b), kb = stay(*b, *a); corr /= a->invMass * (ka ? flat : 1) + b->invMass * (kb ? flat : 1) + 1e-9f;
         if (corr <= 0) continue;
-        a->push -= m.n * (corr * a->invMass); b->push += m.n * (corr * b->invMass); apart += m.n * (corr * (a->invMass + b->invMass));
+        Vec4 da = m.n * -(corr * a->invMass), db = m.n * (corr * b->invMass); if (ka) da.w = 0; if (kb) db.w = 0; a->push += da; b->push += db; apart += db - da;
         }
     }
     contactCount = (int)cons.size();
@@ -399,7 +433,7 @@ void Physics4D::Follow(Scene& scene, float dt) {
 }
 void Physics4D::Remember(Scene& scene) {
     for (auto& [id, p] : places) p.seen = false;
-    scene.ForEach([&](GameObject& o) { auto* c = o.Get<Collider>(); if (!c || !c->enabled || !o.ActiveInHierarchy()) return; auto* rb = o.Get<Rigidbody>(); if (rb && rb->enabled && !rb->kinematic) return; places[o.id] = { o.World().t, o.WorldRotation() }; });
+    scene.ForEach([&](GameObject& o) { auto* c = o.Get<Collider>(); if (!c || !c->enabled || !o.ActiveInHierarchy()) return; auto* rb = o.Get<Rigidbody>(); if (rb && rb->enabled && !rb->Held()) return; places[o.id] = { o.World().t, o.WorldRotation() }; });
     for (auto i = places.begin(); i != places.end();) i = i->second.seen ? std::next(i) : places.erase(i);
 }
 void Physics4D::Update(Scene& scene, float dt) {
@@ -422,7 +456,7 @@ Body Ball(const Vec4& p, float radius) {
     Body b{}; b.shape = Collider::Hypersphere; b.pos = p; b.radius = b.bound = radius;
     b.convex.shape = PointShape(); b.convex.origin = p; b.convex.radius = radius; return b;
 }
-bool Hit(Body a, Body b) { Body *pa = &a, *pb = &b; std::vector<Manifold> m; return Collide(pa, pb, m); }
+bool Hit(Body a, Body b) { if (Reaches(a, b)) a = Shifted(a, Meet(a, b)); Body *pa = &a, *pb = &b; std::vector<Manifold> m; return Collide(pa, pb, m); }
 
 // Steepest slope of the terrain formula, for steps that cannot jump through a hill.
 float TerrainSlope() {
@@ -509,7 +543,7 @@ bool Near(const Body& a, Body b) {
 
 std::vector<RayHit> RaycastAll(const Scene& scene, const Vec4& from, const Vec4& dir, float maxDistance, float radius, const QueryFilter& filter) {
     std::vector<RayHit> r; float l = Length(dir); if (!(l > 0)) return r;
-    for (auto& b : Gather(scene, Wanted(filter))) { RayHit h; h.object = b.go; if (RayBody(b, from, dir / l, maxDistance, radius, h)) r.push_back(h); }
+    for (auto& b : Gather(scene, Wanted(filter))) { RayHit h; h.object = b.go; if (RayBody(Reaches(b, b) ? Shifted(b, Meet(b, Ball(from, std::max(radius, 1e-4f)))) : b, from, dir / l, maxDistance, radius, h)) r.push_back(h); }
     std::sort(r.begin(), r.end(), [](auto& a, auto& b) { return a.distance < b.distance; }); return r;
 }
 bool Raycast(const Scene& scene, const Vec4& from, const Vec4& dir, float maxDistance, RayHit& hit, float radius, const QueryFilter& filter) {

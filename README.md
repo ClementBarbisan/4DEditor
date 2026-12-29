@@ -11,7 +11,12 @@ Requires Windows 10 or 11 and Visual Studio with the "Desktop development with C
 - Open `4DSpace.slnx` and press F5, or
 - run `.\build.bat` and start `bin\Release\4DSpace.exe`.
 
+The editor is one program that needs nothing but Windows. The build puts `samples` (the example scenes) and `platforms` (what web, Quest and Vulkan games are made from) next to it.
+To use it on another PC, copy the folder `bin\Release`; the `.pdb` and `.ilk` files are not needed.
+
 This repository holds the editor. The prebuilt web and Quest players in `platforms/` are part of it; `build.bat` makes the Vulkan one.
+
+**[Reference](docs/Reference.md)**: all components with their fields, and all functions for scripts.
 
 ## Projects
 
@@ -33,14 +38,14 @@ A folder `assets` next to the editor is a project too, but git leaves it out.
 | Shader Graph | Build shaders by connecting nodes. |
 | Animation | A timeline of keys for any object, and a preview of the animations of 3D models. |
 | Particles | Also under **Window > Particle Editor**. Shape the selected particle system: presets, curves and colors over life. |
-| Hierarchy | Object tree. Drag to reparent, right-click for more. |
+| Hierarchy | Object tree. Drag to reparent, right-click for more. Click selects one object, **Shift+click** everything from the last one clicked to this one, **Ctrl+click** adds or removes one, and **Ctrl+Shift+click** adds a range. Up and Down move the selection, with Shift they extend it, and Ctrl+A selects all rows. |
 | Inspector | Edit every component. Rotations have six angles, one per plane. |
 | 4D Preview | The selected object's full 4D shape, turning through W. |
 | Project | Scenes, prefabs, models, materials, textures, shaders and scripts in `assets/`. Drag prefabs and models into the scene, and materials and scripts onto objects. Drop image files and 3D models from Explorer to import them. |
-| Console | Messages and errors. Double-click a script error to open the line it came from. |
+| Console | Messages and errors. Double-click an error of a script or of the C++ code to open the line it came from. |
 
 Scene view: hold the right mouse button and use the WASD keys to fly, Q/E for down/up, Z/C to move along W, Alt + mouse to turn into W.
-Shift + wheel nudges the slice along W. Tools are on Q W E R, F focuses. Letter keys go by position, so on AZERTY
+Shift + wheel nudges the slice along W. Shift+click adds an object to the selection, Ctrl+click adds or removes it. Tools are on Q W E R, F focuses. Letter keys go by position, so on AZERTY
 use the keys in the same places; the hints on screen show the labels of your own keyboard.
 
 View modes: **3D Slice** (what an inhabitant sees), **4D Projection** (wireframes with perspective along W), or both.
@@ -60,6 +65,14 @@ The orange ring leads to `Showcase.scene4d`, which uses the third person control
 a shader graph (`Lava`), a fullscreen effect that outlines an object (`Vignette`), a window that reveals a hidden shape (stencil), particles, a button that opens a door
 through an event, and a watcher that looks for you with a raycast. **File > Load Showcase Scene** builds it again.
 
+Two doors in `Sample.scene4d`, violet and orange, open into worlds that exist only behind them: a night with a grid floor, and embers. Walk in and you are there. Both have a place along W: move ana or kata and the opening shrinks until it is gone, and inside
+other shapes appear. They are made with stencils, see below.
+
+`Multiplayer.scene4d` is an arena for several players with a ball and two goals, crates, a lift, and a gate that needs somebody on its switch. **File > Load Multiplayer Scene** builds it again.
+
+`Humanoids.scene4d` has a figure to walk around with, one that waves and looks at you, a dancer with a lantern in the hand, one that reaches for a ball, and one whose legs move by themselves while
+an animation carries it along. **File > Load Humanoid Scene** builds it again.
+
 `Animations.scene4d` has a figure that waves when you come near (`Greeter.lua`), one that walks around on a path made with keys, one whose wave travels along W, and a shape that
 drifts through the fourth dimension while its color changes.
 
@@ -71,18 +84,98 @@ it is dull at first and becomes clear as you move towards it along W.
 ## Player controllers
 
 Add a `FirstPersonController` or `ThirdPersonController`; collider, body and camera are added when they are missing. Walking and jumping also drift the player along W:
-**W Per X**, **W Per Y** and **W Per Z** say how far for each metre moved along that axis (0.1 by default). Set them to 0 to move along W only with the keys.
+**W Per X**, **W Per Y** and **W Per Z** say how far for each metre moved along that axis (0.1 by default). Set them to 0 to move along W only with the keys. **Move Along W** off keeps one player from moving or turning into W by itself.
+Bumping into something never changes the W of the player, only that of the object. What lies along W still stops a player who moves that way, and a moving wall that nothing can push still takes the player along.
+
+## Input
+
+**Window > Input** holds the controls of the project. They are kept in `assets/input.json` and go into every built game.
+
+**Moving along W** chooses how players change W:
+
+- **Glide while held**, **One step per press** or **Off**. *Step* is how far one press, one notch of the mouse wheel or 100 pixels of mouse movement go; *Speed* compares gliding to walking.
+- With what: two keys, the mouse wheel, the mouse with its right or middle button held, a gamepad, a VR stick. Tick as many as you like. The same goes for turning the view into W.
+- **Walking and jumping also change W** switches the drift of all players on or off.
+
+**Actions** are what games ask for: *Jump*, *Move W*, *Throw* and your own. Each has any number of bindings.
+Press **+** and then a key, button or stick, or choose from the list. Click a binding to change, reverse, weaken or remove it, or to make it count only while another key is held.
+Orange ones are used by two actions. While *Shift + wheel* is in use, a plain *wheel* binding pauses.
+
+Players can change the controls too: Esc, then **Controls** (on the web: the button on the page). Their choices are kept on their computer or in their browser. On the Quest the project's controls are used.
+
+**Controllers:** Xbox-compatible, PlayStation, Switch and other gamepads work on Windows and in browsers, VR controllers in the headset. Texts name the buttons of the one in use: *Cross*, *R1*, *Pad B*. Start pauses on Windows.
+Bindings go by place: `PadA` is always the lowest of the four buttons. Under **Controllers** in the same window you see what each one does. If buttons are mixed up, **Set Up Buttons...** asks for one after the other; that is kept for all games on the computer or in the browser.
+A Switch Pro controller has to be connected by Bluetooth. Quest games listen to the VR controllers and hands only.
+
+### Events: start, progress and cancel
+
+Every action goes through phases, the same for keys, mouse, gamepads and VR:
+
+| Phase | When |
+|---|---|
+| `start` | It is pressed, or a stick leaves the middle |
+| `progress` | In every frame after that |
+| `cancel` | It is let go, or the game loses the controls: Esc in the editor, another window. After a pause it comes when the game goes on |
+| `complete` | Only with a **Hold** time in Window > Input: it was held that long. Nothing follows; `cancel` then means that it was let go too early |
+
+- **Without code:** add the component **InputEvents** to an object, choose the action and write a name for each phase. It fires that event for everyone or for this object, or calls that function in the object's scripts.
+- **In Lua:** connect functions, or write `on_input(e)` to hear about all actions.
+- **In C++:** override `void OnInput(Scene&, const InputEvent&)` in a component.
+
+```lua
+function start()
+    input.on("Throw", {
+        start    = function(e) log("charging with " .. e.device) end,       -- keyboard, mouse, gamepad or vr
+        progress = function(e) self.scale = vec4(1, 1, 1, 1) * (1 + e.time) end,
+        cancel   = function(e) log("let go after " .. e.time) end,
+    })
+    event("jumped"):connect(function(e) log(e.value) end)                    -- from an InputEvents component
+end
+```
+
+`e` has `action`, `phase`, `value` (a trigger goes from 0 to 1, a stick from -1 to 1), `time` in seconds, `progress` (0 to 1 of the Hold time), `device` and, for gamepads, `controller` (`Xbox`, `PlayStation`, `Switch`, `other`).
+The Input window shows the phase of every action while you try it out.
+
+
+```lua
+if input.pressed("Jump") then log("up") end          -- an action or a key
+local held, moved = input.value("Move W")            -- held: -1 to 1, times dt; moved: wheel and mouse in this frame
+hud("Press " .. input.label("Jump"))                 -- fits the keyboard or gamepad in use
+input.bind("Move W", { "E", "-Q", "Shift+Wheel" })   -- a minus goes the other way
+input.w_mode("steps", 0.5)                           -- glide, steps or off
+```
 
 ## Materials, shaders and particles
 
 - **Materials** are files in `assets/materials`, shared by every object that uses them. They hold color, texture, normal map, blending (opaque, cutout, transparent, additive), stencil and a shader.
 - **Shaders** are HLSL files or node graphs in `assets/shaders`. A material shader has a function `surface`, a fullscreen shader has `fullscreen`. Their properties appear in the Inspector. Use a fullscreen one with a `FullscreenEffect`.
-- **Stencil**: one material writes a value where it is visible, others show only inside or outside of that area. Fullscreen shaders can read the value too.
+- **Stencil**: one material writes a value where it is visible, others show only inside or outside of that area. Fullscreen shaders can read the value too. See the next section.
 - **Particle System** has eight presets to start from, curves for size and color over life, and a preview in the scene. Particles move in all four dimensions.
+
+### Stencils: windows into other worlds
+
+A stencil is a number that is noted for each pixel of the picture, 0 at first. One object writes a number where you see it. Others are drawn only where that number stands.
+
+1. Make a material for the **window**, set **Stencil** to *Write Invisibly* and **Stencil Value** to 1. Put it on a thin box. The box itself is not seen, it only marks its pixels.
+2. Make a material for the things **behind** the window, with **Stencil** on *Show Inside* and the same value, 1. Give it to every object that belongs to the hidden world. They are seen through the window only.
+3. *Show Outside* does the reverse: such an object vanishes where the window is, which makes holes in walls. *Write* marks its pixels and is seen as well.
+
+- Each world needs a value of its own, from 1 to 255. Doors with the same value show each other's worlds.
+- Give the hidden world a sky and a floor too, or the normal scene shows between its objects. Turn off **Cast Shadow** on its objects, or their shadows fall on the normal world.
+- The window is an object like any other, so it is cut along W as well. Its size along W, and for the sample doors **reach** in the script, say from where the world can be seen.
+- A stencil changes only what is seen. Hidden objects still collide and make sounds, unless a script switches them off.
+- **To walk in**, the whole picture has to be marked once you are inside. The sample doors have a child *Everywhere* for that: a box around the hidden world with the window's material. `StencilDoor.lua` switches it on when the camera passes the doorway, together with the walls and solid things of that world.
+
+To make your own door, copy *Door To The Night* and change what is below *World*. For a second one in the same scene, change the value in its materials too.
+
+### Seen whole along W
+
+An object is normally cut by your slice: away from its W it shrinks and vanishes. Tick **Seen Whole** below its Transform and set **from W** and **to W**: while you are between these two, you see the object as it is at its middle, complete.
+Outside of them it is cut as usual. **Here** sets the range around where you look. Colliders do the same, so what you see is what you touch. In scripts: `self:see_whole(-2, 2)`, and `self:see_whole(nil)` to end it.
 
 ## 3D models
 
-Drop a `.glb`, `.gltf`, `.obj` or `.stl` file onto the window, or use **Import 3D Model** in the Project panel. A 3D model has no size along W, so you choose how it continues there:
+Drop an `.fbx`, `.glb`, `.gltf`, `.obj` or `.stl` file onto the window, or use **Import 3D Model** in the Project panel. A 3D model has no size along W, so you choose how it continues there:
 
 | Along W | What you see when you move through W |
 |---|---|
@@ -91,11 +184,12 @@ Drop a `.glb`, `.gltf`, `.obj` or `.stl` file onto the window, or use **Import 3
 | Straight | It stays the same, then vanishes at once, as a tesseract does. |
 
 - **Thickness** is the size along W; the longest side of the model becomes 1. **Twist** turns the model on the way from one end to the other.
-- Materials, colors and base color pictures come along. Each material becomes an object of its own under the model. Animations of `.glb` and `.gltf` files come along too, see *Animations*. Normal maps, shape keys (morph targets) and compressed (Draco, Meshopt) files do not.
+- Materials, colors and base color pictures come along. Each material becomes an object of its own under the model. Bones and animations of `.fbx`, `.glb` and `.gltf` files come along too, see *Animations*. Normal maps, shape keys (morph targets) and compressed (Draco, Meshopt) files do not.
 - Large models are simplified to **Most triangles**. Collisions use up to **Collision parts** convex pieces, so holes and hollows stay open.
 - Only Straight models stand firmly when they can fall. The others are round along W too, and roll over in that direction.
 - The result is a file in `assets/models`. Double-click it to change its way along W later. In scripts: `scene.spawn{ mesh = "chair" }`.
-- Other formats, such as FBX: open them in Blender and export glTF (`.glb`).
+- FBX files can be binary or text, from version 7.0 on (2011). Pictures may be inside the file or next to it.
+- Other formats, such as `.blend` or `.dae`: open them in Blender and export FBX or glTF (`.glb`).
 
 ## Animations
 
@@ -118,6 +212,48 @@ set the value of a key and how it goes on: Smooth, Linear or Step. What the pane
 Scripts use `self:play("Walk")`, `self:play("Open", { loop = false, speed = 2, fade = 0.3 })`, `self:stop_animation()`, `self:is_playing()`, and get
 `function on_animation_end(clip)` when an animation that plays once is over. Clips are files in `assets/animations`.
 
+## Humanoids
+
+A humanoid is a model whose bones are known to be the parts of a human body. All humanoids share their movements, however they are built and whatever their bones are called.
+
+**Start without a model**: **Create > Humanoid > Mannequin** makes a plain figure. The same menu puts a figure into a third person player.
+
+**Your own model**
+- *With bones* (`.fbx`, `.glb`, `.gltf`): the bones are recognized by their names, as Mixamo, Unreal, VRM, Rigify, 3ds Max Biped and many others write them. If not, double-click the model in the Project panel, press **Humanoid...** and choose them in the list.
+- *Without bones*: press **Humanoid...** there as well. The joints are guessed; drag the dots that are off, also from the side, and press **Make Humanoid**. The figure has to stand upright with its arms held away from the body.
+- **Try** in the same window shows a movement on the figure right away.
+
+**Movements** can be chosen wherever an animation is chosen:
+
+| Name | Comes from |
+|---|---|
+| `Walk` | The model itself |
+| `Humanoid/Walk` | The editor: Idle, Walk, Run, Jump, Wave, Cheer, Dance, Sit, Arms Out |
+| `Robot/Walk` | The model `Robot`, if it is a humanoid too |
+
+**Add Movements from File** in the Humanoid window teaches a figure those of an `.fbx`, `.glb` or `.gltf` file, with or without a body in it. Files from Mixamo can be used as they are.
+
+| Component | What it does |
+|---|---|
+| Humanoid | The figure stands, walks, runs and jumps by itself as its object moves, in steps that fit the speed. **Look At**, **Left Hand On** and **Right Hand On** take the name of an object to follow. |
+| Bone Attachment | For an object below the figure, such as a hat or a tool: it moves along with a bone. Place it while the figure rests. |
+
+```lua
+self:play("Humanoid/Wave", { loop = false })
+self:look(scene.find("Player"))                     -- call it in update to follow; nil lets go
+self:reach("Right Hand", vec4(1, 1.2, 0, 0))
+local head = self:bone("Head")                      -- where it is now
+```
+
+Fingers and faces are not moved, and feet do not adapt to slopes. What is behind a figure is not looked at.
+
+### Attaching things to bones
+
+Open a rigged model in the Hierarchy: its bones are listed below it. Drag an object, a model or a prefab onto a bone, and it follows that bone in every movement; it is then listed below the bone.
+Objects from the scene stay where they are, new ones start at the bone. Right-click a bone to create something on it, or the attached object for **Move to Its Bone** and **Detach from Bone**.
+Clicking a bone shows the skeleton in the Scene view. This works for every model with bones, not only for humanoids. Attached bodies stop falling, and their colliders become triggers so that they do not push the figure.
+In the editor the figure rests; things move along once the game plays.
+
 ## Sounds
 
 Drop a `.wav`, `.mp3`, `.m4a`, `.aac`, `.wma` or `.flac` file onto the window, or press **Import Sound** in the Project panel. It is turned into a WAV file in `assets/sounds`
@@ -139,6 +275,34 @@ Scripts: `sound.play("Bell")`, `sound.play("Bell", { at = vec4(0, 1, 0, 0), volu
 `self:play_sound()` plays its AudioSource, `self:stop_sound(0.5)`. `play` returns the sound: `music.volume = 0.5`, `music:stop(2)`. `sound.volume(0.5)` changes everything.
 
 In a browser sound begins when the player presses Play, because browsers do not allow it earlier.
+
+## Multiplayer
+
+One game is the **host**, others **join** it, up to 16 players. Every game runs the whole scene; each shared object is moved by one of them and the others follow it.
+
+| Component | Put it on | What it does |
+|---|---|---|
+| Network Player | The player | Everybody gets a player of their own. The others see it with the shape, size, color and name set here. |
+| Network Object | Things that move | Everybody sees the same movement. **Moved By** *The Host*, or *Whoever Touches It* for balls and crates. |
+
+**Test in the editor**: press **1 Player** in the toolbar and choose up to four. Press Play, and the Game panel shows one view per player, connected as real games are. Click a view to control that player.
+**Delay** adds the time that messages take over the internet. **Let other devices join** opens the game to a phone, a headset or another PC in your network.
+
+**In a built game**: Esc opens the menu with **Host** and **Join**. A web page has the fields below its Play button, or takes `?join=192.168.1.20&name=Ana` in its address. **Join at start** in the Build window connects by itself, which is the way for a Quest.
+From the command line: `Name.exe --host`, `Name.exe --join 192.168.1.20 --name Ana`.
+
+```lua
+net.on("cheer", function(from, text) print(net.player(from).name .. ": " .. text) end)
+net.send("cheer", "Well done!")          -- to everybody, yourself included
+if net.is_host() then net.set("score", 3) end   -- a value everybody has, also those who come later
+net.on_change("score", function(value) print(value) end)
+if self.mine then self:move(vec4(0, 1, 0, 0) * dt) end    -- move shared objects only where they belong
+```
+
+- The host's PC must accept connections on port 7777; Windows asks the first time. Over the internet, forward that port in the router or use a VPN.
+- Messages are not encrypted and nobody has to log in, so play with people you know.
+- A browser can join, not host. A page opened with `https` cannot join, because browsers allow only encrypted connections there.
+- In VR, the others see your body, not your hands. Names are not shown in the headset.
 
 ## Building a game
 
@@ -249,6 +413,14 @@ Names end in `.csv`, `.txt` or `.json` and cannot contain folders. `results.fold
 | Web | Kept in the player's browser. Press Esc: **Save results** downloads the files, **Delete results** removes them. |
 | Quest | `Android/data/<package>/files/Results` on the headset, to copy over USB |
 
+## Changing the C++ code from the editor
+
+When the editor runs from its source folder, the **Code** menu leads to its C++ code:
+
+- **Code > FirstPersonController** (or any other behaviour) opens it in Visual Studio at the right line. Right-clicking a component's title in the Inspector does the same. A Visual Studio that has the project open is used again.
+- **Rebuild and Restart** (Ctrl+Shift+B) compiles while you go on working, then saves the scene and scripts and starts the editor again in the same scene. With errors the editor stays as it is and the Console lists them.
+- **Rebuild Web and Quest Players** is needed before games for those platforms use the change. It needs the same tools as `players.py`.
+
 ## Writing components in C++
 
 For heavy work, or to extend the engine: add a component in `src/game`. Declare one in `Behaviours.h`:
@@ -274,6 +446,8 @@ Add `REGISTER_COMPONENT(Bobber, "Scripts");` to `Behaviours.cpp`, rebuild, and i
 - `Physics4D`: rigid bodies with six-component (bivector) spin, separating axis tests for hyperboxes, friction in three tangent directions.
 - `Convex4D`: exact convex collisions (GJK and an expanding polytope in 4D). Shapes with holes consist of several convex parts. Mass and spin follow from the real shape.
 - `Model`: 4D models made from 3D ones. `src/editor/ModelImport.cpp` reads the files.
+- `Humanoid`: which bone is what, movements that fit every body, reaching and looking. `src/editor/Rigging.cpp` finds joints and gives bones to models without them.
+- `Net`, `NetLink`: multiplayer, over plain sockets and WebSockets.
 - `Script`: the Lua 5.4 runtime and what scripts can reach.
 - `Scene`: objects, components, JSON saving. `src/editor`: the editor. `third_party`: Dear ImGui and Lua (both MIT), OpenXR and Vulkan headers (Apache 2.0).
 
@@ -290,9 +464,13 @@ Add `REGISTER_COMPONENT(Bobber, "Scripts");` to `Behaviours.cpp`, rebuild, and i
 
 ## Tests
 
-`4DSpace.exe --selftest [math|mesh|physics|convex|rest|query|player|vr|shader|graph|anim|sound|glsl|particles|script|scene|hits1..hits4|models1..models3]` runs the checks. The `hits` groups throw every shape at every other one, at thin walls and onto terrain. Redirect the output to a file to read it.
+`4DSpace.exe --selftest [math|mesh|physics|convex|rest|query|player|input|vr|shader|graph|anim|sound|glsl|particles|script|scene|human|whole|doors|net|net2|net3|hits1..hits4|models1..models3]` runs the checks. The `hits` groups throw every shape at every other one, at thin walls and onto terrain. Redirect the output to a file to read it.
 `--selftest sounddevice` opens the real sound output and plays silence. Automated runs make no sound; `--sound out.wav` writes down what they would have played.
 Automated runs use the project given with `--project`, the one that the scene belongs to, or the one next to the editor.
 For automated screenshots: `4DSpace.exe --shot out.png --frames 60 [--play] [--select Name] [--input "10:m 700 300;12:d;14:u"]`.
+To rebuild and restart: `4DSpace.exe --rebuild`; `--code FirstPersonController` opens a component's C++ code in Visual Studio, `--tab Input` the controls.
+To open the Humanoid window: `4DSpace.exe --rig Mannequin=Walk`.
 To import a model from the command line: `4DSpace.exe --import chair.glb`; `--drop chair.glb` opens the import window instead.
+To try multiplayer: `4DSpace.exe scene.scene4d --play --players 3 [--control 2] [--delay 80]`. `--host-here` hosts for this PC only, without a question from the firewall.
+`--write-sample samples` makes the example scenes anew.
 To build from the command line: `4DSpace.exe --frames 5 --build folder/Name --platform windows|web|quest [--graphics vulkan]`.

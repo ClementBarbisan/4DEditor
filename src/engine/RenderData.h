@@ -47,7 +47,7 @@ struct SpriteData { Vec4 centre, x, y, tint, size; };
 
 namespace RenderData {
 constexpr int kShadowSize = 2048;
-std::vector<DrawItem> Collect(const Scene& scene);
+std::vector<DrawItem> Collect(const Scene& scene, const Camera4* viewer = nullptr);      // with a viewer, objects that are seen whole are moved to its W
 std::vector<const Light*> Lights(const Scene& scene);
 std::vector<const FullscreenEffect*> Effects(const Scene& scene);
 FrameData Frame(const Camera4& cam, int width, int height, const std::vector<const Light*>& lights, const Environment& env, const RenderOptions& opt, bool& useShadow);

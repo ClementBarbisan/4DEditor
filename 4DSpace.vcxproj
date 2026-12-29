@@ -46,9 +46,15 @@
     <ClCompile Include="src\SelfTest.cpp" />
     <ClCompile Include="src\editor\Editor.cpp" />
     <ClCompile Include="src\editor\GameView.cpp" />
+    <ClCompile Include="src\editor\ControlsView.cpp" />
+    <ClCompile Include="src\editor\Code.cpp" />
     <ClCompile Include="src\editor\Inspector.cpp" />
     <ClCompile Include="src\editor\MaterialPanel.cpp" />
+    <ResourceCompile Include="src\editor\4DSpace.rc" />
+    <ClCompile Include="src\editor\FbxFile.cpp" />
     <ClCompile Include="src\editor\ModelImport.cpp" />
+    <ClCompile Include="src\editor\Rigging.cpp" />
+    <ClCompile Include="src\editor\RigPanel.cpp" />
     <ClCompile Include="src\editor\ModelPanel.cpp" />
     <ClCompile Include="src\editor\AnimationPanel.cpp" />
     <ClCompile Include="src\editor\SoundImport.cpp" />
@@ -66,6 +72,8 @@
     <ClCompile Include="src\engine\Components.cpp" />
     <ClCompile Include="src\engine\Convex4D.cpp" />
     <ClCompile Include="src\engine\Input.cpp" />
+    <ClCompile Include="src\engine\Actions.cpp" />
+    <ClCompile Include="src\engine\Pads.cpp" />
     <ClCompile Include="src\engine\Json.cpp" />
     <ClCompile Include="src\engine\Log.cpp" />
     <ClCompile Include="src\engine\Mesh4D.cpp" />
@@ -73,10 +81,14 @@
     <ClCompile Include="src\engine\Renderer.cpp" />
     <ClCompile Include="src\engine\Scene.cpp" />
     <ClCompile Include="src\engine\Script.cpp" />
+    <ClCompile Include="src\editor\Reference.cpp" />
     <ClCompile Include="src\editor\ScriptPanel.cpp" />
     <ClCompile Include="src\game\Behaviours.cpp" />
     <ClCompile Include="src\game\SampleScene.cpp" />
     <ClCompile Include="src\game\Showcase.cpp" />
+    <ClCompile Include="src\game\StencilDoors.cpp" />
+    <ClCompile Include="src\game\Multiplayer.cpp" />
+    <ClCompile Include="src\game\Humanoids.cpp" />
     <ClCompile Include="src\game\MixedReality.cpp" />
     <ClCompile Include="src\main.cpp" />
     <ClCompile Include="src\engine\VR.cpp" />
@@ -84,8 +96,11 @@
     <ClCompile Include="src\engine\Model.cpp" />
     <ClCompile Include="src\engine\Skeleton.cpp" />
     <ClCompile Include="src\engine\Animation.cpp" />
+    <ClCompile Include="src\engine\Humanoid.cpp" />
     <ClCompile Include="src\engine\Sound.cpp" />
     <ClCompile Include="src\engine\Results.cpp" />
+    <ClCompile Include="src\engine\Net.cpp" />
+    <ClCompile Include="src\engine\NetLink.cpp" />
     <ClCompile Include="src\engine\SoundOutput.cpp" />
     <ClCompile Include="src\editor\Export.cpp" />
     <ClCompile Include="src\engine\Glsl.cpp" />
@@ -141,6 +156,8 @@
     <ClInclude Include="src\engine\Components.h" />
     <ClInclude Include="src\engine\Convex4D.h" />
     <ClInclude Include="src\engine\Input.h" />
+    <ClInclude Include="src\engine\Actions.h" />
+    <ClInclude Include="src\engine\Pads.h" />
     <ClInclude Include="src\engine\Json.h" />
     <ClInclude Include="src\engine\Log.h" />
     <ClInclude Include="src\engine\Math4D.h" />
@@ -153,10 +170,18 @@
     <ClInclude Include="src\game\Behaviours.h" />
     <ClInclude Include="src\engine\VR.h" />
     <ClInclude Include="src\editor\Export.h" />
+    <ClInclude Include="src\editor\Code.h" />
     <ClInclude Include="src\engine\Glsl.h" />
     <ClInclude Include="src\engine\RenderData.h" />
     <ClInclude Include="src\vr\Session.h" />
     <ClInclude Include="src\vr\Simulated.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <!-- The folder with the program can be copied to another computer: it gets the examples and the players that games are built from. -->
+  <Target Name="CopyCompanions" AfterTargets="Build" Condition="'$(NoCompanions)' != 'true'">
+    <ItemGroup>
+      <Companion Include="samples\**\*;platforms\web\*;platforms\quest\*" Exclude="platforms\quest\debug.keystore" />
+    </ItemGroup>
+    <Copy SourceFiles="@(Companion)" DestinationFiles="@(Companion->'$(OutDir)%(Identity)')" SkipUnchangedFiles="true" />
+  </Target>
 </Project>
