@@ -9,6 +9,7 @@
 #include "GameView.h"
 #include "Code.h"
 #include "Projects.h"
+#include <filesystem>
 #include <functional>
 #include <string>
 #include <vector>
@@ -16,7 +17,7 @@
 // Options for automated runs, see README.
 struct EditorStartup {
     std::string platform, graphics, join, scene, select, focusTab, mode, tool, buildTo, script, material, import, animation, rig, code;
-    bool rebuild = false, play = false, hasCam = false, vr = false, vrSimulated = false;
+    bool automated = false, rebuild = false, play = false, hasCam = false, vr = false, vrSimulated = false;
     int players = 1, control = 0; float delay = 0;      // control: which player gets the keyboard, from 1
     Vec4 camPos; float yaw = 0, pitch = 0, turnW = 0;
 };
@@ -49,7 +50,7 @@ private:
     static std::string SceneName(const std::string& path);
     void SwitchSceneIfRequested(Scene& s, Physics4D& p);
     struct BuildSettings { std::vector<std::string> scenes; std::string start, name, join; bool fullscreen = false, vr = false, vulkan = false; int target = 0; };   // scenes and start are paths
-    bool BuildGame(const BuildSettings& b, const std::string& folder, bool run, std::string& message);
+    bool BuildGame(const BuildSettings& b, const std::string& folder, bool run, std::string& message, const std::string& cppPlayer = "");       // cppPlayer: from PrepareGame
     BuildSettings LoadBuildSettings() const; void SaveBuildSettings();
     void OpenBuildDialog(const std::string& startScene = "");
     void Changed() { dirty = true; }
@@ -114,6 +115,12 @@ private:
     void GraphPanel(float dt); void GraphCanvas(OpenGraph& g); void GraphPreview(OpenGraph& g, float width, float dt); void GraphAddMenu(OpenGraph& g);
     void OpenGraphFile(const std::string& name); bool SaveGraph(OpenGraph& g); bool SaveAllGraphs(); bool AnyGraphModified() const;
     void OpenNewShader(bool fullscreen, bool graph = false) { openNewScript = true; newKind = (fullscreen ? 2 : 1) + (graph ? 2 : 0); newScriptName[0] = 0; }
+    // CppPanel.cpp
+    struct CppState { Code::Builder builder; std::function<void(bool)> game; std::string seen, changing, building; std::filesystem::file_time_type time; unsigned long long next = 0; bool failed = false, waiting = false; } cpp;     // game: what comes after compiling for a finished game. waiting: a new library is there, but the game still runs
+    void InitCpp(bool wait); void StartCpp(); void TickCpp(); void FinishCpp(); void SwapCpp(); bool RunGuarded(const std::function<void()>& f); void PrepareGame(const BuildSettings& b, std::function<void(bool, const std::string&)> then);
+    bool EditCppScript(const std::string& type); void OpenCpp(const std::string& file, int line); void AttachCppScript(GameObject& o, const std::string& file); void CreateCppScript(const std::string& name, GameObject* attachTo); void CppMenu();
+    void UIMenu(GameObject* parent, const std::function<void(GameObject*)>& done); void PlaceUI(ImVec2 pos, ImVec2 size, bool hovered); int uiDrag = 0; ImVec2 uiMouse; float uiStart[4] = {};      // UIPanel.cpp. uiDrag: 1 moves, 2 changes the size
+    void OpenNewCpp(bool attach) { OpenNewScript(attach); newKind = 5; }
     ScriptInfo CheckCode(const std::string& name, const std::string& text);
 
     Renderer* renderer = nullptr;
@@ -152,7 +159,7 @@ private:
     bool openBuild = false; BuildSettings build; char buildName[64] = ""; char buildJoin[128] = "", buildFolder[512] = ""; std::string buildMessage;
     std::vector<std::unique_ptr<OpenScript>> scripts; std::string activeScript, closingScript; bool scriptFocused = false, showReference = true;
     std::vector<std::shared_ptr<OpenGraph>> graphs; std::string activeGraph; bool graphFocused = false; char nodeFilter[64] = "";
-    bool openNewScript = false, attachNewScript = false; int newKind = 0;   // 0 script, 1 material shader, 2 fullscreen shader, 3 and 4 the same as graphs
+    bool openNewScript = false, attachNewScript = false; int newKind = 0;   // 0 script, 1 material shader, 2 fullscreen shader, 3 and 4 the same as graphs, 5 C++ script
     char newScriptName[64] = "", referenceFilter[64] = "";
     std::string focusTab; int focusDelay = 0, settle = 0; bool resetLayout = false, showDemo = false, openAbout = false;
 };

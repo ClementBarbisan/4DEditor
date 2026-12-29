@@ -27,7 +27,7 @@ bool Player::Init(const std::string& folder, std::string& error) {
     io.Fonts->AddFontDefaultVector();
     ImGui::GetStyle().FontSizeBase = 18; ImGui::StyleColorsDark();
 #ifdef ENGINE_VULKAN
-    auto& v = Vk::Get(); ImGui_ImplVulkan_InitInfo i{}; i.ApiVersion = VK_API_VERSION_1_1; i.Instance = v.instance; i.PhysicalDevice = v.gpu; i.Device = v.device; i.QueueFamily = v.family; i.Queue = v.queue; i.DescriptorPoolSize = 32; i.MinImageCount = 2; i.ImageCount = 16; i.PipelineInfoMain.RenderPass = Renderer::FlatPass(); i.PipelineInfoMain.MSAASamples = VK_SAMPLE_COUNT_1_BIT;      // text is drawn up to twice for each of the 4 frames on their way
+    auto& v = Vk::Get(); ImGui_ImplVulkan_InitInfo i{}; i.ApiVersion = VK_API_VERSION_1_1; i.Instance = v.instance; i.PhysicalDevice = v.gpu; i.Device = v.device; i.QueueFamily = v.family; i.Queue = v.queue; i.DescriptorPoolSize = 256; i.MinImageCount = 2; i.ImageCount = 16; i.PipelineInfoMain.RenderPass = Renderer::FlatPass(); i.PipelineInfoMain.MSAASamples = VK_SAMPLE_COUNT_1_BIT;      // text is drawn up to twice for each of the 4 frames on their way
     const bool gui = ImGui_ImplVulkan_LoadFunctions(VK_API_VERSION_1_1, [](const char* n, void*) { return Vk::Get().proc(Vk::Get().instance, n); }) && ImGui_ImplVulkan_Init(&i);
 #else
     const bool gui = ImGui_ImplOpenGL3_Init("#version 300 es");

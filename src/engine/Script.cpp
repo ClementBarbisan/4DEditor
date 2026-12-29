@@ -5,6 +5,7 @@
 #include "Model.h"
 #include "Net.h"
 #include "Script.h"
+#include "UI.h"
 #include "VR.h"
 #include "Assets.h"
 #include "Components.h"
@@ -52,7 +53,7 @@ end
 // An event: a list of functions, each belonging to the script that connected it.
 struct ScriptEvent {
     struct Listener { int id, function; LuaScript* owner; bool once; };
-    std::string name; std::vector<Listener> listeners; int nextId = 1;
+    std::string name, key; std::vector<Listener> listeners; int nextId = 1;      // key: how other scripts find it, empty without a name
 };
 struct ScriptRuntime {
     lua_State* L = nullptr; Scene* scene = nullptr; LuaScript* current = nullptr;
@@ -220,6 +221,12 @@ int ObjFindChild(lua_State* L) {
     lua_pushnil(L); return 1;
 }
 int ObjChildren(lua_State* L) { auto& o = Object(L, 1); lua_newtable(L); int n = 0; for (auto& c : o.children) if (!c->destroyed) { Push(L, c.get()); lua_rawseti(L, -2, ++n); } return 1; }
+Json ToJson(lua_State* L, int i, int depth = 0);
+// For C++ components. What has no counterpart there, such as a function, arrives as nothing.
+Json ToCpp(lua_State* L, int i) {
+    struct Job { int i; Json out; } job{ lua_absindex(L, i), {} }; lua_pushcfunction(L, [](lua_State* L) { auto* j = (Job*)lua_touserdata(L, 1); j->out = ToJson(L, 2); return 0; });
+    lua_pushlightuserdata(L, &job); lua_pushvalue(L, job.i); if (lua_pcall(L, 2, 0, 0) != LUA_OK) { lua_pop(L, 1); return Json(); } return job.out;
+}
 int ObjSend(lua_State* L) {     // object:send("open", ...) calls open(...) in every script on that object that defines it
     auto& o = Object(L, 1); const char* f = luaL_checkstring(L, 2); int args = lua_gettop(L) - 2, calls = 0;
     auto& rt = Runtime(L);
@@ -230,6 +237,7 @@ int ObjSend(lua_State* L) {     // object:send("open", ...) calls open(...) in e
         for (int i = 0; i < args; i++) lua_pushvalue(L, 3 + i);
         LuaScript* before = rt.current; rt.current = s; lua_call(L, args, 0); rt.current = before; calls++;
     }
+    if (Json a = Json::MakeArray(); rt.scene) { for (int i = 0; i < args; i++) a.arr.push_back(ToCpp(L, 3 + i)); const std::string name = f; std::vector<Component*> all; for (auto& c : o.components) if (c->enabled && !dynamic_cast<LuaScript*>(c.get())) all.push_back(c.get()); for (auto* c : all) c->OnMessage(*rt.scene, name, a); }
     lua_pushinteger(L, calls); return 1;
 }
 
@@ -282,6 +290,8 @@ int SoundPlay(lua_State* L) {       // sound.play("Bell" [, { volume=, pitch=, l
 int SoundStopAll(lua_State* L) { const float f = (float)luaL_optnumber(L, 1, 0); Audio::StopScene(&SceneOf(L), false, f); return 0; }
 int SoundVolume(lua_State* L) { if (!lua_isnoneornil(L, 1)) Audio::SetVolume((float)luaL_checknumber(L, 1)); lua_pushnumber(L, Audio::Volume()); return 1; }
 int SoundList(lua_State* L) { lua_newtable(L); int n = 0; for (auto& x : Sounds::List()) { lua_pushstring(L, x.c_str()); lua_rawseti(L, -2, ++n); } return 1; }
+int UiOpen(lua_State* L) { lua_pushboolean(L, UI::Open(SceneOf(L))); return 1; }
+int UiFocus(lua_State* L) { auto& u = SceneOf(L).ui; u.focus = Object(L, 1).id; u.keys = true; return 0; }
 int HandleStop(lua_State* L) { Audio::Stop(SoundOf(L).id, (float)luaL_optnumber(L, 2, 0)); return 0; }
 int HandlePlaying(lua_State* L) { lua_pushboolean(L, Audio::Playing(SoundOf(L).id)); return 1; }
 int SoundIndex(lua_State* L) {
@@ -440,6 +450,7 @@ int EventFire(lua_State* L) {                   // event:fire(...) or event(...)
         for (int i = 0; i < args; i++) lua_pushvalue(L, 2 + i);
         c->Call(args); calls++;
     }
+    if (!e->key.empty() && rt.scene->HasListeners(e->key)) { Json a = Json::MakeArray(); for (int i = 0; i < args; i++) a.arr.push_back(ToCpp(L, 2 + i)); calls += rt.scene->CallListeners(e->key, a); }      // C++ components
     lua_pushinteger(L, calls); return 1;
 }
 int EventIndex(lua_State* L) {
@@ -455,7 +466,7 @@ int ConnectionGc(lua_State* L) { ((Connection*)luaL_checkudata(L, 1, "connection
 int Disconnect(lua_State* L) { auto* c = (Connection*)luaL_checkudata(L, 1, "connection"); auto e = c->event.lock(); lua_pushboolean(L, e && Remove(L, *e, c->id)); return 1; }
 
 // ---------------------------------------------------------------- multiplayer
-Json ToJson(lua_State* L, int i, int depth = 0) {
+Json ToJson(lua_State* L, int i, int depth) {
     i = lua_absindex(L, i); luaL_checkstack(L, 8, "too much to send"); if (depth > 8) luaL_error(L, "this table is nested too deeply to be sent");
     switch (lua_type(L, i)) {
     case LUA_TNIL: return Json(); case LUA_TBOOLEAN: return Json((bool)lua_toboolean(L, i)); case LUA_TNUMBER: { const double n = lua_tonumber(L, i); if (!std::isfinite(n)) luaL_error(L, "this number is not finite and cannot be sent"); return Json(n); }
@@ -585,10 +596,10 @@ int VrFinger(lua_State* L) {                    // where the tip of a finger is;
 }
 int VrVibrate(lua_State* L) { VR::Vibrate(HandArg(L), (float)luaL_optnumber(L, 2, 0.5), (float)luaL_optnumber(L, 3, 0.1)); return 0; }
 // input.down and input.pressed take the name of an action or of a key.
-int InputDown(lua_State* L) { const std::string n = luaL_checkstring(L, 1); const bool on = Actions::Exists(n) ? Actions::Down(n) : Input::Down((Key)ReadKey(L)); lua_pushboolean(L, SceneOf(L).gameInput && on); return 1; }
-int InputPressed(lua_State* L) { const std::string n = luaL_checkstring(L, 1); const bool on = Actions::Exists(n) ? Actions::Pressed(n) : Input::Pressed((Key)ReadKey(L)); lua_pushboolean(L, SceneOf(L).gameInput && on); return 1; }
+int InputDown(lua_State* L) { const std::string n = luaL_checkstring(L, 1); const bool action = Actions::Exists(n), on = action ? Actions::Down(n) : Input::Down((Key)ReadKey(L)); lua_pushboolean(L, (action ? SceneOf(L).Playing() : SceneOf(L).gameInput) && on); return 1; }
+int InputPressed(lua_State* L) { const std::string n = luaL_checkstring(L, 1); const bool action = Actions::Exists(n), on = action ? Actions::Pressed(n) : Input::Pressed((Key)ReadKey(L)); lua_pushboolean(L, (action ? SceneOf(L).Playing() : SceneOf(L).gameInput) && on); return 1; }
 Actions::Action& ReadAction(lua_State* L) { auto* a = Actions::Current().Find(luaL_checkstring(L, 1)); if (!a) luaL_error(L, "there is no action '%s'. Add it in Window > Input", lua_tostring(L, 1)); return *a; }
-int InputValue(lua_State* L) { auto& a = ReadAction(L); const auto v = SceneOf(L).gameInput ? Actions::Value(a.name.c_str()) : Actions::Amount(); lua_pushnumber(L, v.held); lua_pushnumber(L, v.moved); return 2; }
+int InputValue(lua_State* L) { auto& a = ReadAction(L); const auto v = SceneOf(L).Playing() ? Actions::Value(a.name.c_str()) : Actions::Amount(); lua_pushnumber(L, v.held); lua_pushnumber(L, v.moved); return 2; }
 int InputLabel(lua_State* L) { auto& a = ReadAction(L); std::string t = Actions::Hint(a.name.c_str(), Input::LastUsed()); if (t.empty()) t = Actions::Hint(a.name.c_str(), Device::Desk); lua_pushstring(L, t.c_str()); return 1; }
 int InputBindings(lua_State* L) { auto& a = ReadAction(L); lua_newtable(L); for (size_t i = 0; i < a.bindings.size(); i++) { lua_pushstring(L, Actions::Text(a.bindings[i]).c_str()); lua_rawseti(L, -2, (int)i + 1); } return 1; }
 int InputBind(lua_State* L) {
@@ -615,7 +626,7 @@ int InputOn(lua_State* L) {
     }
     lua_settop(L, 1); return 1;
 }
-int InputMouse(lua_State* L) { float x = 0, y = 0; if (SceneOf(L).gameInput) Input::MouseDelta(x, y); lua_pushnumber(L, x); lua_pushnumber(L, y); return 2; }
+int InputMouse(lua_State* L) { float x = 0, y = 0; if (SceneOf(L).Playing()) Input::MouseDelta(x, y); lua_pushnumber(L, x); lua_pushnumber(L, y); return 2; }
 int GameIndex(lua_State* L) {   // game.score and any other game.name = number, kept when scenes change
     Scene& s = SceneOf(L); std::string k = luaL_checkstring(L, 2);
     if (k == "score") { lua_pushinteger(L, s.score); return 1; }
@@ -704,7 +715,7 @@ std::shared_ptr<ScriptEvent> ScriptRuntime::Event(const std::string& key, const 
         for (auto i = events.begin(); i != events.end();) { bool gone = scene && isdigit((unsigned char)i->first[0]) && !scene->Find((uint64_t)strtoull(i->first.c_str(), nullptr, 10)); i = gone && i->second.use_count() == 1 ? events.erase(i) : std::next(i); }
         allEvents.erase(std::remove_if(allEvents.begin(), allEvents.end(), [](auto& w) { return w.expired(); }), allEvents.end()); purgeAt = allEvents.size() * 2 + 64;
     }
-    auto e = std::make_shared<ScriptEvent>(); e->name = name; allEvents.push_back(e); if (!key.empty()) events[key] = e; return e;
+    auto e = std::make_shared<ScriptEvent>(); e->name = name; e->key = key; allEvents.push_back(e); if (!key.empty()) events[key] = e; return e;
 }
 ScriptRuntime::ScriptRuntime(Scene* s) : scene(s) {
     L = luaL_newstate(); *(ScriptRuntime**)lua_getextraspace(L) = this;
@@ -724,6 +735,7 @@ ScriptRuntime::ScriptRuntime(Scene* s) : scene(s) {
     static const luaL_Reg cn[] = { { "__gc", ConnectionGc }, { "disconnect", Disconnect }, { nullptr, nullptr } };
     static const luaL_Reg ph[] = { { "raycast", PhysRaycast }, { "raycast_all", PhysRaycastAll }, { "overlap_sphere", PhysOverlapSphere }, { "overlap_box", PhysOverlapBox }, { nullptr, nullptr } };
     static const luaL_Reg sn[] = { { "play", SoundPlay }, { "stop_all", SoundStopAll }, { "volume", SoundVolume }, { "list", SoundList }, { nullptr, nullptr } }, sh[] = { { "__index", SoundIndex }, { "__newindex", SoundNewIndex }, { nullptr, nullptr } };
+    static const luaL_Reg ui[] = { { "is_open", UiOpen }, { "focus", UiFocus }, { nullptr, nullptr } }; luaL_newlib(L, ui); lua_setglobal(L, "ui");
     luaL_newlib(L, sn); lua_setglobal(L, "sound"); meta("sound", sh); lua_pop(L, 1);
     meta("event", ev); meta("connection", cn); lua_pushvalue(L, -1); lua_setfield(L, -2, "__index"); lua_pop(L, 2);
     static const luaL_Reg rs[] = { { "new", ResultsNew }, { "add", ResultsAdd }, { "folder", ResultsFolder }, { nullptr, nullptr } }; luaL_newlib(L, rs); lua_setglobal(L, "results");
@@ -776,7 +788,7 @@ const ScriptInfo& Scripts::Inspect(const std::string& name) {
 
 // Fires an event of the scene with these values. Errors in the functions stop only their own scripts.
 void Scripts::Fire(Scene& s, const std::string& key, const Json& args) {
-    const auto rt = s.scripts; if (!rt) return; auto it = rt->events.find(key); if (it == rt->events.end() || it->second->listeners.empty()) return; const auto e = it->second; struct Values { const Json* args; EventRef e; } v{ &args, e }; std::string error; lua_State* L = rt->L;
+    const auto rt = s.scripts; if (!rt) { s.CallListeners(key, args); return; } auto it = rt->events.find(key); if (it == rt->events.end() || it->second->listeners.empty()) { s.CallListeners(key, args); return; } const auto e = it->second; struct Values { const Json* args; EventRef e; } v{ &args, e }; std::string error; lua_State* L = rt->L;
     lua_pushcfunction(L, [](lua_State* L) { auto* v = (Values*)lua_touserdata(L, 1); lua_settop(L, 0); lua_pushcfunction(L, EventFire); Push(L, v->e); for (auto& a : v->args->arr) PushJson(L, a); lua_call(L, (int)v->args->arr.size() + 1, 0); return 0; });
     lua_pushlightuserdata(L, &v); if (!Call(*rt, 1, error, true)) LOG_ERROR("%s", error.c_str());
 }
@@ -848,9 +860,10 @@ void LuaScript::CallWithObject(Scene&, const char* f, GameObject& other) { if (P
 void LuaScript::OnCollision(Scene& s, GameObject& o) { CallWithObject(s, "on_collision", o); }
 void LuaScript::OnCollisionExit(Scene& s, GameObject& o) { CallWithObject(s, "on_collision_end", o); }
 void LuaScript::OnInput(Scene&, const InputEvent& e) { if (PushFunction(*this, "on_input")) { PushJson(runtime->L, e.Table()); Run(*this, 1); } }
-int Scripts::Send(GameObject& o, const std::string& f, const Json& args) {
+int Scripts::Send(Scene& s, GameObject& o, const std::string& f, const Json& args) {
     int n = 0; std::vector<LuaScript*> all; for (auto& c : o.components) if (auto* s = dynamic_cast<LuaScript*>(c.get()); s && s->enabled) all.push_back(s);
-    for (auto* s : all) if (PushFunction(*s, f.c_str())) { for (auto& a : args.arr) PushJson(s->runtime->L, a); Run(*s, (int)args.arr.size()); n++; } return n;
+    for (auto* l : all) if (PushFunction(*l, f.c_str())) { for (auto& a : args.arr) PushJson(l->runtime->L, a); Run(*l, (int)args.arr.size()); n++; }
+    std::vector<Component*> rest; for (auto& c : o.components) if (c->enabled && !dynamic_cast<LuaScript*>(c.get())) rest.push_back(c.get()); for (auto* c : rest) c->OnMessage(s, f, args); return n;
 }
 void Scripts::Input(Scene& s, const InputEvent& e) {
     const std::string key = "input/" + e.action + "/" + InputEvent::Name(e.phase); if (!s.scripts) return; auto it = s.scripts->events.find(key); if (it == s.scripts->events.end() || it->second->listeners.empty()) return;

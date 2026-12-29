@@ -5,6 +5,7 @@
 #include "../engine/Log.h"
 #include "../engine/ShaderGraph.h"
 #include "../engine/Script.h"
+#include "CppProject.h"
 #include "Icons.h"
 #include "Platform.h"
 #include "imgui_internal.h"
@@ -33,7 +34,7 @@ fs::path PathOf(const std::string& name) { return fs::u8path(FileOf(name)); }
 std::vector<std::string> AllFiles() { auto r = Scripts::List(); for (auto& n : Shaders::List()) r.push_back(Shaders::FileName(n)); return r; }   // graphs included
 
 const char* const kKeywords[] = { "and", "break", "do", "else", "elseif", "end", "false", "for", "function", "goto", "if", "in", "local", "nil", "not", "or", "repeat", "return", "then", "true", "until", "while" };
-const char* const kEngine[] = { "self", "scene", "input", "physics", "event", "sound", "game", "vec4", "hud", "after", "log", "print", "properties", "math", "string", "table", "start", "update", "on_collision", "on_collision_end", "on_animation_end", "on_input" };
+const char* const kEngine[] = { "self", "scene", "input", "physics", "event", "sound", "ui", "game", "vec4", "hud", "after", "log", "print", "properties", "math", "string", "table", "start", "update", "on_collision", "on_collision_end", "on_animation_end", "on_input" };
 const char* const kHlslWords[] = { "bool", "break", "color", "const", "continue", "do", "else", "false", "float", "float2", "float3", "float3x3", "float4", "float4x4", "for", "if", "in", "inout", "int", "int2", "int3", "int4", "out", "property", "range", "return", "static", "struct", "texture", "Texture2D", "true", "uint", "vector", "void", "while" };
 const char* const kHlslEngine[] = { "SurfaceInfo", "ScreenInfo", "surface", "fullscreen", "time", "Noise", "Fbm", "Hash", "SampleSurface", "ScreenColor", "ScreenDepth", "ScreenStencil", "ScreenWorld", "ScreenRay", "ToLinear", "ToScreen", "SkyColor", "gScreen", "gCamPos" };
 template <size_t N> bool In(const char* const (&list)[N], const std::string& w) { for (auto* k : list) if (w == k) return true; return false; }
@@ -67,6 +68,11 @@ const Ref kReference[] = {
     { "Events", "function update(dt)\nend\n", "Runs every frame. dt is the time since the last frame, in seconds." },
     { "Events", "function on_collision(other)\nend\n", "Something started touching this object. Both need a Collider." },
     { "Events", "function on_collision_end(other)\nend\n", "Something stopped touching this object." },
+    { "Interface", "function on_click()\nend\n", "The UIButton on this object was clicked." },
+    { "Interface", "function on_change(value)\nend\n", "The UISlider or UIToggle on this object was changed." },
+    { "Interface", "self:set(\"UIText\", \"Text\", \"Hello\")", "Changes a field of a UI component. Texts can also show values by themselves: Lives: {lives}" },
+    { "Interface", "scene.find(\"Window\").active = true", "Shows or hides a part of the interface with everything in it." },
+    { "Interface", "if ui.is_open() then\nend\n", "True while there is something to click, such as a menu." },
     { "This object", "self.position", "World position, a vec4. Assign a whole vec4: self.position = vec4(0, 1, 0, 0). Changing only .x of it has no effect." },
     { "This object", "self:move(vec4(0, 1, 0, 0) * dt)", "Moves relative to where it is now." },
     { "This object", "self:rotate(\"XW\", 45 * dt)", "Turns by an angle in degrees, in the plane XY, XZ, YZ, XW, YW or ZW." },
@@ -273,7 +279,9 @@ void Editor::ReloadScript(const std::string& name) {
     if (n) LOG_INFO("Reloaded %s on %d object%s", name.c_str(), n, n == 1 ? "" : "s");
 }
 
-void Editor::AttachScript(GameObject& o, const std::string& name) { auto* c = o.Add<LuaScript>(); c->script = name; c->SyncProperties(); Changed(); }
+void Editor::AttachScript(GameObject& o, const std::string& name) {
+    if (name.size() > 4 && name.compare(name.size() - 4, 4, ".cpp") == 0) { AttachCppScript(o, FileOf(name)); return; }
+    auto* c = o.Add<LuaScript>(); c->script = name; c->SyncProperties(); Changed(); }
 
 // Opens the script named in an error such as "Spin.lua:12: ...".
 bool Editor::OpenScriptFromMessage(const std::string& m, bool dryRun) {
@@ -291,24 +299,26 @@ bool Editor::OpenScriptFromMessage(const std::string& m, bool dryRun) {
 void Editor::NewScriptDialog() {
     if (openNewScript) { ImGui::OpenPopup("###New Script"); openNewScript = false; }
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    bool graph = newKind > 2; std::string ending = graph ? ".graph4d" : newKind ? ".hlsl" : ".lua";
-    if (!ImGui::BeginPopupModal(newKind ? graph ? "New Shader Graph###New Script" : newKind == 1 ? "New Material Shader###New Script" : "New Fullscreen Shader###New Script" : "New Script###New Script", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+    const bool cpp5 = newKind == 5; bool graph = newKind > 2 && !cpp5; std::string ending = cpp5 ? ".cpp" : graph ? ".graph4d" : newKind ? ".hlsl" : ".lua";
+    if (!ImGui::BeginPopupModal(newKind ? cpp5 ? "New C++ Script###New Script" : graph ? "New Shader Graph###New Script" : newKind == 1 ? "New Material Shader###New Script" : "New Fullscreen Shader###New Script" : "New Script###New Script", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
     if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 18);
     bool enter = ImGui::InputText("Name", newScriptName, sizeof newScriptName, ImGuiInputTextFlags_EnterReturnsTrue);
     std::string name = newScriptName; if (name.size() > ending.size() && name.substr(name.size() - ending.size()) == ending) name.resize(name.size() - ending.size());
     bool valid = !name.empty() && name[0] != '.' && name[0] != ' ' && name.back() != ' ' && name.back() != '.';
     for (char c : name) valid &= !strchr("<>:\"/\\|?*", c) && (unsigned char)c >= 32;
-    std::error_code ec; bool exists = valid && (fs::exists(PathOf(name + ending), ec) || (newKind && (fs::exists(PathOf(name + ".hlsl"), ec) || fs::exists(PathOf(name + ".graph4d"), ec))));
-    GameObject* target = newKind ? nullptr : Primary();
+    std::error_code ec; bool exists = valid && (fs::exists(PathOf(name + ending), ec) || (newKind && !cpp5 && (fs::exists(PathOf(name + ".hlsl"), ec) || fs::exists(PathOf(name + ".graph4d"), ec))));
+    if (cpp5) { valid = CppProject::GoodName(name); for (auto& t : ComponentTypes()) exists |= valid && !_stricmp(t.name.c_str(), name.c_str()); }
+    GameObject* target = newKind && !cpp5 ? nullptr : Primary();
     if (target) ImGui::Checkbox(("Attach to '" + target->name + "'").c_str(), &attachNewScript);
-    if (exists) ImGui::TextColored(ImVec4(1, 0.8f, 0.4f, 1), "A file with this name already exists.");
-    else if (!valid && !name.empty()) ImGui::TextColored(ImVec4(1, 0.5f, 0.4f, 1), "Names cannot contain < > : \" / \\ | ? *");
+    if (exists) ImGui::TextColored(ImVec4(1, 0.8f, 0.4f, 1), cpp5 ? "A script or component with this name already exists." : "A file with this name already exists.");
+    else if (!valid && !name.empty()) ImGui::TextColored(ImVec4(1, 0.5f, 0.4f, 1), cpp5 ? "Use letters, digits and _ only, and no word of C++, such as class." : "Names cannot contain < > : \" / \\ | ? *");
     ImGui::BeginDisabled(!valid || exists); bool create = ImGui::Button("Create"); ImGui::EndDisabled();
     ImGui::SameLine(); bool close = ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape);
     if ((create || enter) && valid && !exists) {
         name += ending; close = true;
-        if (WriteTextFile(FileOf(name), newKind == 0 ? std::string(Scripts::kTemplate) : graph ? ShaderGraph::New(newKind == 4).Save() : newKind == 1 ? Shaders::kSurfaceTemplate : Shaders::kFullscreenTemplate)) {
+        if (cpp5) CreateCppScript(name.substr(0, name.size() - 4), attachNewScript ? target : nullptr);
+        else if (WriteTextFile(FileOf(name), newKind == 0 ? std::string(Scripts::kTemplate) : graph ? ShaderGraph::New(newKind == 4).Save() : newKind == 1 ? Shaders::kSurfaceTemplate : Shaders::kFullscreenTemplate)) {
             Shaders::Refresh();
             if (target && attachNewScript) AttachScript(*target, name);
             OpenScriptFile(name);

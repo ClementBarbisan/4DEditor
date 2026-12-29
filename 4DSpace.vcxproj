@@ -48,6 +48,9 @@
     <ClCompile Include="src\editor\GameView.cpp" />
     <ClCompile Include="src\editor\ControlsView.cpp" />
     <ClCompile Include="src\editor\Code.cpp" />
+    <ClCompile Include="src\editor\CppProject.cpp" />
+    <ClCompile Include="src\editor\CppPanel.cpp" />
+    <ClCompile Include="src\editor\UIPanel.cpp" />
     <ClCompile Include="src\editor\Inspector.cpp" />
     <ClCompile Include="src\editor\MaterialPanel.cpp" />
     <ResourceCompile Include="src\editor\4DSpace.rc" />
@@ -80,6 +83,8 @@
     <ClCompile Include="src\engine\Physics4D.cpp" />
     <ClCompile Include="src\engine\Renderer.cpp" />
     <ClCompile Include="src\engine\Scene.cpp" />
+    <ClCompile Include="src\engine\CppScripts.cpp" />
+    <ClCompile Include="src\engine\UI.cpp" />
     <ClCompile Include="src\engine\Script.cpp" />
     <ClCompile Include="src\editor\Reference.cpp" />
     <ClCompile Include="src\editor\ScriptPanel.cpp" />
@@ -165,18 +170,31 @@
     <ClInclude Include="src\engine\Physics4D.h" />
     <ClInclude Include="src\engine\Renderer.h" />
     <ClInclude Include="src\engine\Scene.h" />
+    <ClInclude Include="src\engine\CppScripts.h" />
+    <ClInclude Include="src\engine\UI.h" />
+    <ClInclude Include="src\4DSpace.h" />
     <ClInclude Include="src\engine\Script.h" />
     <ClInclude Include="src\engine\Shaders.h" />
     <ClInclude Include="src\game\Behaviours.h" />
     <ClInclude Include="src\engine\VR.h" />
     <ClInclude Include="src\editor\Export.h" />
     <ClInclude Include="src\editor\Code.h" />
+    <ClInclude Include="src\editor\CppProject.h" />
     <ClInclude Include="src\engine\Glsl.h" />
     <ClInclude Include="src\engine\RenderData.h" />
     <ClInclude Include="src\vr\Session.h" />
     <ClInclude Include="src\vr\Simulated.h" />
   </ItemGroup>
+  <Import Project="Exports.targets" />
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <!-- What C++ scripts of projects are compiled with. It belongs to this program: other headers would describe other objects. -->
+  <Target Name="CopySdk" AfterTargets="Build">
+    <ItemGroup><SdkFile Include="src\4DSpace.h;src\Library.cpp" /><SdkEngine Include="src\engine\*.h" /><SdkGame Include="src\game\*.h" /></ItemGroup>
+    <Copy SourceFiles="@(SdkFile)" DestinationFolder="$(OutDir)sdk" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(SdkEngine)" DestinationFolder="$(OutDir)sdk\engine" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(SdkGame)" DestinationFolder="$(OutDir)sdk\game" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(OutDir)4DSpace.lib" DestinationFolder="$(OutDir)sdk" SkipUnchangedFiles="true" />
+  </Target>
   <!-- The folder with the program can be copied to another computer: it gets the examples and the players that games are built from. -->
   <Target Name="CopyCompanions" AfterTargets="Build" Condition="'$(NoCompanions)' != 'true'">
     <ItemGroup>

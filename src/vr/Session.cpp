@@ -425,7 +425,8 @@ void VRSession::EndFrame(const std::function<void(RenderTarget&)>& drawHud) {
     g.hudShown = g.rendered && drawHud;
     if (g.rendered && drawHud) {
         if (!g.hudTarget.srv) MakeFlatTarget(g.hudTarget, kHudWidth, kHudHeight);
-        drawHud(g.hudTarget); q.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT; q.space = g.local; q.eyeVisibility = XR_EYE_VISIBILITY_BOTH; q.pose.orientation = { -0.13f, 0, 0, 0.9915f }; q.pose.position = { 0, -0.55f, -1.7f }; q.size = { 1.5f, 1.5f * kHudHeight / kHudWidth };
+        drawHud(g.hudTarget); q.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT; q.space = g.local; q.eyeVisibility = XR_EYE_VISIBILITY_BOTH; q.pose.orientation = { -0.13f, 0, 0, 0.9915f }; q.pose.position = { 0, -0.278f, -1.772f };      // tilted, with the lower half a little below the eyes
+        q.size = { 1.5f, 1.5f * kHudHeight / kHudWidth };
         q.subImage.swapchain = g.hud.handle; q.subImage.imageRect.extent = { kHudWidth, kHudHeight }; if (Copy(g.hud, g.hudTarget)) layers.push_back((XrCompositionLayerBaseHeader*)&q);
     }
     XrFrameEndInfo e{ XR_TYPE_FRAME_END_INFO }; e.displayTime = g.time; e.environmentBlendMode = g.rendered && g.real && !g.layer ? XR_ENVIRONMENT_BLEND_MODE_ALPHA_BLEND : g.blend; e.layerCount = (uint32_t)layers.size(); e.layers = layers.data(); if (!Ok(xrEndFrame(g.session, &e), "showing the image")) g.lost = true;

@@ -21,7 +21,7 @@ void InputEvents::Reflect(Visitor& v) {
 void InputEvents::Start(Scene&) { if (!Actions::Exists(action)) LOG_WARN("InputEvents on '%s': there is no action '%s' in Window > Input", owner->name.c_str(), action.c_str()); }
 void InputEvents::OnInput(Scene& s, const InputEvent& e) {
     if (e.action != action) return; const std::string& n = e.phase == InputEvent::Start ? start : e.phase == InputEvent::Progress ? progress : e.phase == InputEvent::Complete ? complete : cancel; if (n.empty()) return;
-    Json a = Json::MakeArray(); a.arr.push_back(e.Table()); if (call == 2) Scripts::Send(*owner, n, a); else Scripts::Fire(s, (call ? std::to_string(owner->id) : "scene") + "/" + n, a);
+    Json a = Json::MakeArray(); a.arr.push_back(e.Table()); if (call == 2) Scripts::Send(s, *owner, n, a); else Scripts::Fire(s, (call ? std::to_string(owner->id) : "scene") + "/" + n, a);
 }
 REGISTER_COMPONENT(VRHand, "Scripts");
 REGISTER_COMPONENT(VRRoom, "Scripts");
@@ -90,12 +90,12 @@ void PlayerController::Update(Scene& s, float dt) {
         return;
     }
     const bool vr = VR::Active();
-    if (s.gameInput && vr) {                    // the head looks around by itself; the stick turns the body, in steps by default because that is easier on the stomach
+    if (s.Playing() && vr) {                    // the head looks around by itself; the stick turns the body, in steps by default because that is easier on the stomach
         const float turn = Actions::Value(Actions::kLookRight, Device::VR).held; float step = 0; pitch = 0;
         if (vrTurn <= 0) step = turn * 120 * dt; else if (std::fabs(turn) < 0.3f) turned = false; else if (!turned && std::fabs(turn) > 0.6f) { turned = true; step = turn > 0 ? vrTurn : -vrTurn; }
         heading = heading * RotatePlane(XZ, -step * kDeg); Turned(step);
     }
-    if (s.gameInput) {
+    if (s.Playing()) {
         // Movements of the mouse count in units of 100 pixels; sticks turn as long as they are held.
         const Actions::Amount intoW = alongW ? Actions::Value(Actions::kTurnW) : Actions::Amount(); const float per = 100 * sensitivity, stick = 150 * dt;
         heading = heading * RotatePlane(ZW, -(intoW.moved * per + intoW.held * 60 * dt) * kDeg);   // turn the view itself into the fourth dimension
@@ -116,7 +116,7 @@ void PlayerController::Update(Scene& s, float dt) {
         }
     }
     const auto& style = Actions::Current().w; const float faster = std::max(style.speed, 1e-3f); wish.w /= faster; if (Dot(wish, wish) > 1) wish = Normalize(wish); wish.w *= faster;
-    Vec4 v = heading * wish * (speed * (s.gameInput && Actions::Down(Actions::kRun) ? sprint : 1.0f)); const Vec4 perMove = style.drift ? wPerMove : Vec4();
+    Vec4 v = heading * wish * (speed * (s.Playing() && Actions::Down(Actions::kRun) ? sprint : 1.0f)); const Vec4 perMove = style.drift ? wPerMove : Vec4();
     // Every metre along X, Y or Z also moves the player along W, so that walking back leads back in W as well.
     Vec4 moved = pos - last; moved.w = 0; last = pos; rb->keepsW = true;
     for (int i : { 0, 2 }) {                    // no further than walking leads: a collision may push the player back
@@ -126,7 +126,7 @@ void PlayerController::Update(Scene& s, float dt) {
     if (Length(moved) > 3) owed = 0; else owed += Dot(moved, perMove) - drift * dt;      // (a jump that long was a teleport)
     float grip = 1 - std::exp(-dt * (rb->grounded ? 14.0f : 4.0f));
     for (int i : { 0, 2, 3 }) { rb->velocity[i] += (v[i] - rb->velocity[i]) * grip; own[i] += (v[i] - own[i]) * grip; }
-    if (s.gameInput && rb->grounded && Actions::Pressed(Actions::kJump)) { rb->velocity.y = jump; rb->grounded = false; }
+    if (s.Playing() && rb->grounded && Actions::Pressed(Actions::kJump)) { rb->velocity.y = jump; rb->grounded = false; }
     { Vec4 u = rb->velocity; u.w = 0; for (int i : { 0, 2 }) u[i] = std::clamp(u[i], std::min(own[i], 0.0f), std::max(own[i], 0.0f)); drift = Dot(u, perMove) + owed * 10; rb->velocity.w += drift; slid = slide * 10; if (const float l = Length(slid); l > 25) slid = slid * (25 / l); rb->velocity += slid; }
     Place(s, dt, wish);
 
@@ -193,7 +193,7 @@ void VRHand::Update(Scene& s, float dt) {
     owner->SetWorldPosition(p.pos); owner->SetWorldRotation(p.rot); if (fingers) ShowFingers(s, bare);
     // Bare hands pick things up with a fist or, when something is between the fingers, with a pinch.
     const bool pinch = bare && own.finger >= 0 && (own.inReach || held); const Vec4 at = bare ? VR::InScene(VR::RigOf(s), { true, own.finger >= 0 || own.squeeze < 0.5f ? VR::PinchPoint(own) : own.grip.pos, {} }).pos : p.pos;
-    const bool grip = s.gameInput && canGrab && (pinch || own.squeeze > (squeezed ? 0.35f : 0.6f)), pressed = grip && !squeezed; squeezed = grip;
+    const bool grip = s.Playing() && canGrab && (pinch || own.squeeze > (squeezed ? 0.35f : 0.6f)), pressed = grip && !squeezed; squeezed = grip;
     GameObject* o = held ? s.Find(held) : nullptr; auto* b = o ? o->Get<Rigidbody>() : nullptr; auto* c = o ? o->Get<Collider>() : nullptr; if (!b || !c) held = 0;
     if ((pressed || (bare && own.finger < 0)) && !held) {
         GameObject* player = owner; while (player->parent) player = player->parent;
@@ -220,10 +220,10 @@ void VRRoom::Update(Scene& s, float dt) {
         vr.wantRoom = true; if (hands) AddHands(s, *camera->owner);
         if (vr.roomState == VR::RoomEmpty || vr.roomState == VR::RoomDenied) {
             s.hud.push_back(vr.roomState == VR::RoomDenied ? "The game may not see the scan of your room. Allow it in the headset's settings." : vr.hands[1].bare ? "Your room is not scanned yet. Pinch with the right little finger to scan it." : "Your room is not scanned yet. Press B to scan it.");
-            if (vr.roomState == VR::RoomEmpty && s.gameInput && Input::Pressed(Key::R)) vr.scanRoom = true;
+            if (vr.roomState == VR::RoomEmpty && s.Playing() && Input::Pressed(Key::R)) vr.scanRoom = true;
         }
     }
-    if (!player && s.gameInput && moveW > 0) { float glide, steps; wMove.Read(glide, steps); if (glide || steps) root->SetWorldPosition(root->World().t + rig.basis.Col(3) * (glide * moveW * dt + steps * Actions::Current().w.step)); }
+    if (!player && s.Playing() && moveW > 0) { float glide, steps; wMove.Read(glide, steps); if (glide || steps) root->SetWorldPosition(root->World().t + rig.basis.Col(3) * (glide * moveW * dt + steps * Actions::Current().w.step)); }
     const bool scan = vr.active && !vr.room.empty(); static const std::vector<VR::RoomPart> none, floor = [] { VR::RoomPart p = VR::TestRoom()[0]; p.pose.pos.x = p.pose.pos.z = 0; p.size.x = p.size.y = 40; return std::vector<VR::RoomPart>{ p }; }();
     auto& list = scan ? vr.room : vr.active ? floor : testRoom ? VR::TestRoom() : none;     // in a headset without a scan: at least a floor
     if (vr.active && !scan && (vr.roomState < VR::RoomReady || vr.roomState == VR::RoomDenied) && (waited += dt) < 20) s.hold = true;      // nothing falls before the tables are there
@@ -246,7 +246,7 @@ void VRRoom::Update(Scene& s, float dt) {
     }
 }
 void BallLauncher::Update(Scene& s, float) {
-    if (!s.gameInput || !Actions::Pressed(Actions::kThrow)) return;
+    if (!s.Playing() || !Actions::Pressed(Actions::kThrow)) return;
     Affine4 w = owner->World(); Mat4 r = owner->WorldRotation();
     static const Vec4 palette[] = { { 1, 0.45f, 0.2f, 1 }, { 0.2f, 0.75f, 1, 1 }, { 1, 0.85f, 0.25f, 1 }, { 0.55f, 0.95f, 0.45f, 1 } };
     auto* o = s.Create("Hyperball");

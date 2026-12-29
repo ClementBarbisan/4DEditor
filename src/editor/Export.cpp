@@ -32,8 +32,8 @@ bool ToPng(const std::string& image, int maxSize, std::string& png) {
     bool ok = LoadImageFile(image, im, maxSize) && SavePngFile(U8(t), im) && ReadTextFile(U8(t), png); fs::remove(t, ec); return ok;
 }
 
-bool ExportWeb(const std::string& platforms, const std::string& folder, const std::string& name, const GameFiles& files, std::string& error) {
-    std::string page, player; if (!ReadTextFile(platforms + "/web/index.html", page) || !ReadTextFile(platforms + "/web/player.js", player)) { error = "the web player is missing from platforms/web. Build it with: python players.py web"; return false; }
+bool ExportWeb(const std::string& platforms, const std::string& folder, const std::string& name, const GameFiles& files, std::string& error, const std::string& own) {
+    std::string page, player; if (!ReadTextFile(platforms + "/web/index.html", page) || !ReadTextFile(own.empty() ? platforms + "/web/player.js" : own, player)) { error = "the web player is missing from platforms/web. Build it with: python players.py web"; return false; }
     Replace(page, "@TITLE@", Escape(name)); std::string data = "window.GAME_FILES = {\n"; for (auto& f : files) data += Json(f.first).Dump() + ": \"" + Base64(f.second) + "\",\n"; data += "};\n";
     std::error_code ec; fs::create_directories(P(folder), ec);
     if (!WriteTextFile(folder + "/index.html", page) || !WriteTextFile(folder + "/player.js", player) || !WriteTextFile(folder + "/game.js", data)) { error = "could not write to " + folder; return false; } return true;
@@ -98,9 +98,9 @@ bool ToSpirv(Json& shaders, std::string& error) {
     }
     return true;
 }
-bool ExportQuest(const std::string& platforms, const std::string& folder, const std::string& name, const GameFiles& files, bool vulkan, std::string& apk, std::string& error) {
+bool ExportQuest(const std::string& platforms, const std::string& folder, const std::string& name, const GameFiles& files, bool vulkan, std::string& apk, std::string& error, const std::string& own) {
     Tools t; if (!FindTools(t, error)) return false; std::string manifest, player, loader, dir = platforms + "/quest"; std::error_code ec;
-    if (!ReadTextFile(dir + "/AndroidManifest.xml", manifest) || !ReadTextFile(dir + (vulkan ? "/lib4dspace_vulkan.so" : "/lib4dspace.so"), player) || !ReadTextFile(dir + "/libopenxr_loader.so", loader)) { error = "the Quest player is missing from platforms/quest. Build it with: python players.py quest"; return false; }
+    if (!ReadTextFile(dir + "/AndroidManifest.xml", manifest) || !ReadTextFile(own.empty() ? dir + (vulkan ? "/lib4dspace_vulkan.so" : "/lib4dspace.so") : own, player) || !ReadTextFile(dir + "/libopenxr_loader.so", loader)) { error = "the Quest player is missing from platforms/quest. Build it with: python players.py quest"; return false; }
     fs::create_directories(P(folder), ec); fs::path work = TempPath("_apk"); fs::create_directories(work, ec); struct Cleanup { fs::path p; ~Cleanup() { std::error_code e; fs::remove_all(p, e); } } cleanup{ work };
     Replace(manifest, "@PACKAGE@", PackageOf(name)); std::string label = Escape(name); if (!label.empty() && (label[0] == '@' || label[0] == '?')) label = "\\" + label; Replace(manifest, "@TITLE@", label);
     // Only games that use the real room ask for it.

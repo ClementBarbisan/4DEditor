@@ -1,3 +1,4 @@
+#include "../engine/CppScripts.h"
 #include "Editor.h"
 #include "../engine/Model.h"
 #include "../engine/Convex4D.h"
@@ -250,9 +251,11 @@ void Editor::InspectorPanel() {
         bool keep = true;
         bool open = ImGui::CollapsingHeader(c.TypeName(), &keep, ImGuiTreeNodeFlags_DefaultOpen);
         if (!keep) remove = i;
+        const bool ours = CppScripts::Loaded() && std::find(CppScripts::Types().begin(), CppScripts::Types().end(), c.TypeName()) != CppScripts::Types().end(), lost = dynamic_cast<MissingComponent*>(&c) != nullptr;
         if (!dynamic_cast<LuaScript*>(&c) && ImGui::BeginPopupContextItem("code")) {
-            const bool source = Code::HasSource(home); if (ImGui::MenuItem("Edit C++ Code", nullptr, false, source)) EditCode(c.TypeName(), false); if (ImGui::MenuItem("Show C++ Declaration", nullptr, false, source)) EditCode(c.TypeName(), true); if (!source) ImGui::TextDisabled("This editor runs without its source code"); ImGui::EndPopup();
+            const bool source = ours || lost || Code::HasSource(home); if (ImGui::MenuItem("Edit C++ Code", nullptr, false, source)) EditCode(c.TypeName(), false); if (ImGui::MenuItem("Show C++ Declaration", nullptr, false, source)) EditCode(c.TypeName(), true); if (!source) ImGui::TextDisabled("This editor runs without its source code"); ImGui::EndPopup();
         }
+        if (lost && open) { ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 0.8f, 0.4f, 1)); ImGui::TextWrapped("%s", cpp.builder.Running() ? "Is being compiled..." : Code::FindScript(assetDir + "/scripts", c.TypeName()).line ? "This C++ script does not compile right now. The Console says why. Its values are kept." : "There is no component with this name any more. Its values are kept."); ImGui::PopStyleColor(); }
         auto* lua = dynamic_cast<LuaScript*>(&c); bool before = v.changed; v.changed = false;
         if (lua && !lua->script.empty()) lua->SyncProperties();
         std::string script = lua ? lua->script : ""; auto* animator = dynamic_cast<Animator*>(&c); if (animator) v.modelClips = animator->ModelClips();
@@ -287,11 +290,12 @@ void Editor::InspectorPanel() {
     ImGui::Spacing();
     if (ImGui::Button(ICON_ADD "  Add Component", ImVec2(-FLT_MIN, 0))) ImGui::OpenPopup("add");
     if (ImGui::BeginPopup("add")) {
-        for (const char* cat : { "Rendering", "Animation", "Sound", "Physics", "Scripts" }) {
+        for (const char* cat : { "Rendering", "Animation", "Sound", "Physics", "UI", "Scripts" }) {
             ImGui::SeparatorText(cat);
             for (auto& t : ComponentTypes()) if (t.category == cat && ImGui::MenuItem(t.name.c_str())) { if (dynamic_cast<PlayerController*>(t.create().get())) AddPlayerController(*o, t.name); else o->Add(t.name); v.changed = true; }
         }
         if (ImGui::MenuItem(ICON_ADD "  New Lua Script...")) OpenNewScript(true);
+        if (ImGui::MenuItem(ICON_ADD "  New C++ Script...")) OpenNewCpp(true);
         for (auto& n : Scripts::List()) if (ImGui::MenuItem((ICON_CODE "  " + n).c_str())) AttachScript(*o, n);
         ImGui::EndPopup();
     }

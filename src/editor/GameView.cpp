@@ -1,5 +1,6 @@
 #include "GameView.h"
 #include "../engine/Net.h"
+#include "../engine/UI.h"
 #include "../engine/VR.h"
 #include "../vr/Session.h"
 #if defined(ENGINE_VULKAN)
@@ -33,7 +34,52 @@ bool NetMenu(Scene& s, ImVec2 b) {
     ImGui::BeginDisabled(!address[0]); if (ImGui::Button("Join", b)) { problem.clear(); done = Net::Join(s, address, name, problem); } ImGui::EndDisabled();
     if (!problem.empty()) { ImGui::PushTextWrapPos(b.x + ImGui::GetStyle().WindowPadding.x); ImGui::TextColored(ImVec4(1, 0.5f, 0.4f, 1), "%s", problem.c_str()); ImGui::PopTextWrapPos(); } return done;
 }
-void DrawHud(ImDrawList* dl, ImVec2 pos, ImVec2 size, const Scene& scene, bool crosshair) {
+// The interface draws images of the project; each graphics system names them in its own way.
+static ImTextureID Picture(Renderer& r, const std::string& name, float& shape) {
+    const TextureView t = r.Texture(name); if (!t.raw) return ImTextureID(); shape = (float)t.width / std::max(t.height, 1);
+#if defined(ENGINE_VULKAN)
+    static std::map<VkImageView, VkDescriptorSet> sets; auto& s = sets[t.raw]; if (!s) s = ImGui_ImplVulkan_AddTexture(t.raw, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL); return (ImTextureID)s;
+#else
+    return (ImTextureID)(intptr_t)t.raw;
+#endif
+}
+static ImU32 Shade(const Vec4& c, float opacity, float light = 0) { return ImGui::ColorConvertFloat4ToU32(ImVec4(std::min(c.x + light, 1.0f), std::min(c.y + light, 1.0f), std::min(c.z + light, 1.0f), c.w * opacity)); }
+void DrawUI(Renderer& r, ImDrawList* dl, ImVec2 pos, ImVec2 size, const Scene& scene, bool pointer) {
+    const float k = size.y / 1080; ImFont* font = ImGui::GetFont(); const auto all = UI::Layout(scene, size.x / std::max(k, 1e-3f)); if (all.empty()) return; const auto& u = scene.ui; dl->PushClipRect(pos, ImVec2(pos.x + size.x, pos.y + size.y), true);
+    auto write = [&](const std::string& text, float height, const Vec4& color, float opacity, ImVec2 a, ImVec2 b, float alignX, float alignY, bool shadow) {       // line by line, so that each one is aligned
+        const float h = std::max(height * k, 1.0f), wide = std::max(b.x - a.x, 1.0f); std::vector<std::string> lines;
+        for (size_t p = 0; p <= text.size();) { const size_t e = std::min(text.find('\n', p), text.size()); const char *c = text.c_str() + p, *end = text.c_str() + e; if (c == end) lines.push_back(""); while (c < end) { const char* w = font->CalcWordWrapPosition(h, c, end, wide); if (w <= c) w = c + 1; lines.emplace_back(c, w); c = w; while (c < end && *c == ' ') c++; } p = e + 1; }
+        float y = a.y + (b.y - a.y - h * lines.size()) * alignY;
+        for (auto& l : lines) { const float w = font->CalcTextSizeA(h, FLT_MAX, 0, l.c_str()).x, x = a.x + (wide - w) * alignX; if (shadow) dl->AddText(font, h, ImVec2(x + h * 0.05f, y + h * 0.05f), IM_COL32(0, 0, 0, (int)(170 * opacity * color.w)), l.c_str()); dl->AddText(font, h, ImVec2(x, y), Shade(color, opacity), l.c_str()); y += h; }
+    };
+    for (auto& p : all) {
+        const float o = p.opacity; const ImVec2 a(pos.x + p.rect.x * k, pos.y + p.rect.y * k), b(a.x + p.rect.w * k, a.y + p.rect.h * k), m((a.x + b.x) / 2, (a.y + b.y) / 2); const uint64_t id = p.element->owner->id; const float h = b.y - a.y, round = std::min(12 * k, h / 2);
+        const bool lit = pointer && (u.keys ? u.focus == id : u.over == id), pressed = pointer && u.held == id; const float light = pressed ? -0.08f : lit ? 0.12f : 0;
+        if (auto* e = dynamic_cast<UIPanel*>(p.element)) dl->AddRectFilled(a, b, Shade(e->color, o), std::min(e->rounding * k, std::min(h, b.x - a.x) / 2));
+        else if (auto* e = dynamic_cast<UIText*>(p.element)) write(UI::Fill(scene, e->text), e->size, e->color, o, a, b, e->align / 2.0f, 0.5f, e->shadow);
+        else if (auto* e = dynamic_cast<UIImage*>(p.element)) {
+            float shape = 1; const ImTextureID t = e->texture.empty() ? ImTextureID() : Picture(r, e->texture, shape); if (!t) { dl->AddRect(a, b, Shade(e->color, o * 0.5f)); continue; }
+            ImVec2 c = a, d = b; if (e->keepShape && h > 0) { float w = b.x - a.x, t2 = h; if (w / t2 > shape) w = t2 * shape; else t2 = w / shape; c = ImVec2(m.x - w / 2, m.y - t2 / 2); d = ImVec2(m.x + w / 2, m.y + t2 / 2); } dl->AddImage(t, c, d, ImVec2(0, 0), ImVec2(1, 1), Shade(e->color, o));
+        }
+        else if (auto* e = dynamic_cast<UIBar*>(p.element)) {
+            const float f = e->Fraction(scene), edge = std::max(2 * k, 1.0f); dl->AddRectFilled(a, b, Shade(e->back, o), round); const ImVec2 c(a.x + edge, a.y + edge), d(b.x - edge, b.y - edge);
+            if (f > 0) { dl->PushClipRect(e->upright ? ImVec2(c.x, d.y - (d.y - c.y) * f) : c, e->upright ? d : ImVec2(c.x + (d.x - c.x) * f, d.y), true); dl->AddRectFilled(c, d, Shade(e->color, o), std::max(round - edge, 0.0f)); dl->PopClipRect(); }
+            if (!e->text.empty()) write(UI::Fill(scene, e->text), p.rect.h * 0.7f, Vec4(1, 1, 1, 1), o, a, b, 0.5f, 0.5f, true);
+        }
+        else if (auto* e = dynamic_cast<UIButton*>(p.element)) { dl->AddRectFilled(a, b, Shade(e->color, o, light), round); if (lit) dl->AddRect(a, b, Shade(Vec4(1, 1, 1, 1), o), round, std::max(3 * k, 1.0f)); write(UI::Fill(scene, e->text), e->size, e->textColor, o, a, b, 0.5f, 0.5f, false); }
+        else if (auto* e = dynamic_cast<UISlider*>(p.element)) {
+            const float f = e->max == e->min ? 0 : (e->Now(scene) - e->min) / (e->max - e->min), x = a.x + h / 2 + (b.x - a.x - h) * f, t = h * 0.12f; dl->AddRectFilled(ImVec2(a.x + h / 2, m.y - t), ImVec2(b.x - h / 2, m.y + t), Shade(Vec4(0.25f, 0.26f, 0.3f, 1), o), t); dl->AddRectFilled(ImVec2(a.x + h / 2, m.y - t), ImVec2(x, m.y + t), Shade(e->color, o), t);
+            dl->AddCircleFilled(ImVec2(x, m.y), h * 0.36f, Shade(Vec4(0.93f, 0.93f, 0.97f, 1), o)); if (lit || pressed) dl->AddCircle(ImVec2(x, m.y), h * 0.44f, Shade(e->color, o), 0, std::max(3 * k, 1.0f));
+        }
+        else if (auto* e = dynamic_cast<UIToggle*>(p.element)) {
+            const bool on = e->Now(scene); const float t = std::min(h * 0.32f, (b.x - a.x) / 4), l = a.x + t * 0.3f; dl->AddRectFilled(ImVec2(l, m.y - t), ImVec2(l + t * 3.6f, m.y + t), Shade(on ? e->color : Vec4(0.25f, 0.26f, 0.3f, 1), o, light), t); dl->AddCircleFilled(ImVec2(on ? l + t * 2.6f : l + t, m.y), t * 0.75f, Shade(Vec4(0.95f, 0.95f, 0.98f, 1), o));
+            if (lit) dl->AddRect(ImVec2(l, m.y - t), ImVec2(l + t * 3.6f, m.y + t), Shade(Vec4(1, 1, 1, 1), o), t, std::max(2 * k, 1.0f)); write(UI::Fill(scene, e->text), e->size, Vec4(1, 1, 1, 1), o, ImVec2(l + t * 4.4f, a.y), b, 0, 0.5f, true);
+        }
+    }
+    if (pointer && u.open && !u.keys) { const ImVec2 c(pos.x + u.x * k, pos.y + u.y * k); const float s = 30 * k; const ImVec2 q[] = { c, ImVec2(c.x, c.y + s), ImVec2(c.x + s * 0.27f, c.y + s * 0.74f), ImVec2(c.x + s * 0.71f, c.y + s * 0.71f) }; dl->AddTriangleFilled(q[0], q[1], q[2], IM_COL32_WHITE); dl->AddTriangleFilled(q[0], q[2], q[3], IM_COL32_WHITE); dl->AddPolyline(q, 4, IM_COL32(0, 0, 0, 255), std::max(2 * k, 1.0f), ImDrawFlags_Closed); }
+    dl->PopClipRect();
+}
+static void DrawTexts(ImDrawList* dl, ImVec2 pos, ImVec2 size, const Scene& scene) {
     float line = ImGui::GetFontSize(), y = pos.y + line;
     ImFont* font = ImGui::GetFont();
     if (auto* cam = scene.labels.empty() ? nullptr : FindGameCamera(scene)) {
@@ -53,20 +99,24 @@ void DrawHud(ImDrawList* dl, ImVec2 pos, ImVec2 size, const Scene& scene, bool c
         dl->AddText(font, s, at, IM_COL32_WHITE, text, nullptr, wrap);
         y += font->CalcTextSizeA(s, FLT_MAX, wrap, text).y + 4;
     }
-    if (crosshair) {
+}
+void DrawHud(Renderer& r, ImDrawList* dl, ImVec2 pos, ImVec2 size, Scene& scene, bool crosshair) {
+    UI::Measure(scene, size.x, size.y); DrawTexts(dl, pos, size, scene); DrawUI(r, dl, pos, size, scene, crosshair);
+    if (crosshair && !scene.ui.open) {
         ImVec2 c(pos.x + size.x / 2, pos.y + size.y / 2);
         dl->AddCircleFilled(c, 3.5f, IM_COL32(0, 0, 0, 120)); dl->AddCircleFilled(c, 2.2f, IM_COL32_WHITE);
     }
 }
 
 static ImDrawList* panel = nullptr; static bool panelUsed = false;
-void RenderVR(Renderer& r, const Scene& scene, const std::string& message) {
+void RenderVR(Renderer& r, Scene& scene, const std::string& message) {
     panelUsed = false; if (!VR::Active()) return;
-    VRSession::Render(r, scene); if (scene.hud.empty() && message.empty()) return;
-    const ImVec2 size((float)VRSession::kHudWidth, (float)VRSession::kHudHeight); if (!panel) panel = IM_NEW(ImDrawList)(ImGui::GetDrawListSharedData());
+    const ImVec2 size((float)VRSession::kHudWidth, (float)VRSession::kHudHeight), half(size.x, size.y / 2); UI::Measure(scene, size.x, size.y);
+    VRSession::Render(r, scene); const bool text = !scene.hud.empty() || !message.empty(); if (!text && UI::Layout(scene, scene.ui.width).empty()) return;
+    if (!panel) panel = IM_NEW(ImDrawList)(ImGui::GetDrawListSharedData());
     panel->_ResetForNewFrame(); panel->PushTexture(ImGui::GetIO().Fonts->TexRef); panel->PushClipRect(ImVec2(0, 0), size);
-    panel->AddRectFilled(ImVec2(0, 0), size, IM_COL32(10, 12, 20, 120), 40); ImGui::PushFont(nullptr, 36);
-    if (message.empty()) DrawHud(panel, ImVec2(0, 0), size, scene, false); else panel->AddText(ImVec2(40, 40), IM_COL32_WHITE, message.c_str());
+    if (text) panel->AddRectFilled(ImVec2(0, half.y), size, IM_COL32(10, 12, 20, 120), 40); ImGui::PushFont(nullptr, 36);
+    if (message.empty()) { DrawTexts(panel, ImVec2(0, half.y), half, scene); DrawUI(r, panel, ImVec2(0, 0), size, scene, true); } else panel->AddText(ImVec2(40, half.y + 40), IM_COL32_WHITE, message.c_str());
     ImGui::PopFont(); panel->PopClipRect(); panel->PopTexture(); panelUsed = true;
 }
 void FinishVR(Renderer& r) {

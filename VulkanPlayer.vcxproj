@@ -41,6 +41,7 @@
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
+      <ImportLibrary>$(IntDir)player.lib</ImportLibrary>
       <GenerateDebugInformation Condition="'$(Configuration)'=='Release'">false</GenerateDebugInformation>
       <AdditionalDependencies>advapi32.lib;dwmapi.lib;windowscodecs.lib;ole32.lib;shell32.lib;user32.lib;gdi32.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
@@ -65,6 +66,8 @@
     <ClCompile Include="src\engine\Mesh4D.cpp" />
     <ClCompile Include="src\engine\Physics4D.cpp" />
     <ClCompile Include="src\engine\Scene.cpp" />
+    <ClCompile Include="src\engine\CppScripts.cpp" />
+    <ClCompile Include="src\engine\UI.cpp" />
     <ClCompile Include="src\engine\Script.cpp" />
     <ClCompile Include="src\game\Behaviours.cpp" />
     <ClCompile Include="src\engine\VR.cpp" />
@@ -119,6 +122,7 @@
     <ClCompile Include="src\player\Player.cpp" />
     <ClCompile Include="src\player\Desktop.cpp" />
   </ItemGroup>
+  <Import Project="Exports.targets" />
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <Target Name="CopyPlayer" AfterTargets="Build">
     <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(ProjectDir)bin\$(Configuration)\platforms\windows-vulkan" SkipUnchangedFiles="true" />

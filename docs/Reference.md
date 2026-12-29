@@ -10,6 +10,7 @@ This file is written by the editor itself: `4DSpace.exe --write-reference docs/R
   - Physics: [Collider](#collider), [Rigidbody](#rigidbody)
   - Animation: [Animator](#animator), [BoneAttachment](#boneattachment), [Humanoid](#humanoid)
   - Sound: [AudioSource](#audiosource)
+  - UI: [UIBar](#uibar), [UIButton](#uibutton), [UIImage](#uiimage), [UIPanel](#uipanel), [UISlider](#uislider), [UIText](#uitext), [UIToggle](#uitoggle)
   - Scripts: [BallLauncher](#balllauncher), [Collectible4D](#collectible4d), [FirstPersonController](#firstpersoncontroller), [InputEvents](#inputevents), [Lifetime](#lifetime), [LuaScript](#luascript), [Oscillator4D](#oscillator4d), [Rotator4D](#rotator4d), [ScenePortal](#sceneportal), [ThirdPersonController](#thirdpersoncontroller), [VRHand](#vrhand), [VRRoom](#vrroom)
   - Multiplayer: [NetworkObject](#networkobject), [NetworkPlayer](#networkplayer)
 - [Script functions](#script-functions)
@@ -258,6 +259,139 @@ Different defaults of its look: **Color** 1, 1, 1, **Blend** Additive.
 | **Near Distance** | Number, 0.01 to 1000 | 2 | Full volume up to here. |
 | **Far Distance** | Number, 0.02 to 10000 | 40 | Silent from here on. All four directions count. |
 | **W Muffling** | Number, 0 to 1 | 1 | How dull it sounds from another W position. 0: not at all. |
+
+### UIBar
+
+*UI.* A bar that is more or less full, for health, energy or progress.
+
+| Field | Value | Default | Meaning |
+|---|---|---|---|
+| **Game Value** | Text | none | Name of the value it shows: `health` for `game.health` in scripts. Empty: Amount. |
+| **Amount** | Number | 1 | How much there is, without a Game Value or before it is set. |
+| **Max** | Number, 0.001 to 1e+06 | 1 | The amount at which it is full. |
+| **Text** | Text | none | `{lives}` shows the game's value `lives`, `{time:1}` one with 1 decimal, `\n` starts a new line. |
+| **Color** | Color | 0.85, 0.2, 0.2 | Its main color. |
+| **Background** | Color | 0.1, 0.1, 0.12 | Color of the empty part. |
+| **Upright** | On or off | Off | Fills from the bottom to the top. |
+| **Anchor** | Choice: Top left / Top / Top right / Left / Center / Right / Bottom left / Bottom / Bottom right | Center | Which place of the screen, or of the UI object above it, it keeps to. Its own matching side is put there. |
+| **X** | Number | 0 | Distance from there to the right. The screen is always 1080 high, whatever its size in pixels. |
+| **Y** | Number | 0 | Distance from there downwards. Negative values go up, which the lower anchors need. |
+| **Width** | Number, 0 to 4000 | 400 | 0: as wide as the screen or the UI object above it, with X as margin. |
+| **Height** | Number, 0 to 4000 | 36 | 0: as high as the screen or the UI object above it, with Y as margin. |
+| **Opacity** | Number, 0 to 1 | 1 | 1: solid, 0: invisible. What is below it in the Hierarchy stays visible. |
+| **At Object** | On or off | Off | Puts it where its object is in the scene, in place of the anchor, for example a bar above an enemy. It fades as the object leaves along W. Not shown in a headset. |
+
+### UIButton
+
+*UI.* Something to click. While a button, slider or switch is visible, the player stands still and a pointer appears. Arrow keys and Enter, gamepads and VR sticks work too.
+
+| Field | Value | Default | Meaning |
+|---|---|---|---|
+| **Text** | Text | Button | `{lives}` shows the game's value `lives`, `{time:1}` one with 1 decimal, `\n` starts a new line. |
+| **Event** | Text | none | Fired when it is used; scripts listen with `event("name"):connect(function)`. Scripts on the same object can have a function `on_click()`, or `on_change(value)` for sliders and switches, instead. |
+| **Open Scene** | Scene | none | A scene to go to. It is part of builds then. |
+| **Font Size** | Number, 4 to 400 | 36 | Height of a line. |
+| **Color** | Color | 0.33, 0.25, 0.62 | Its main color. |
+| **Text Color** | Color | 1, 1, 1 | Color of the text. |
+| **Anchor** | Choice: Top left / Top / Top right / Left / Center / Right / Bottom left / Bottom / Bottom right | Center | Which place of the screen, or of the UI object above it, it keeps to. Its own matching side is put there. |
+| **X** | Number | 0 | Distance from there to the right. The screen is always 1080 high, whatever its size in pixels. |
+| **Y** | Number | 0 | Distance from there downwards. Negative values go up, which the lower anchors need. |
+| **Width** | Number, 0 to 4000 | 320 | 0: as wide as the screen or the UI object above it, with X as margin. |
+| **Height** | Number, 0 to 4000 | 64 | 0: as high as the screen or the UI object above it, with Y as margin. |
+| **Opacity** | Number, 0 to 1 | 1 | 1: solid, 0: invisible. What is below it in the Hierarchy stays visible. |
+| **At Object** | On or off | Off | Puts it where its object is in the scene, in place of the anchor, for example a bar above an enemy. It fades as the object leaves along W. Not shown in a headset. |
+
+### UIImage
+
+*UI.* An image of the project on the screen.
+
+| Field | Value | Default | Meaning |
+|---|---|---|---|
+| **Texture** | Texture | none | The image. PNG files may be transparent. |
+| **Color** | Color | 1, 1, 1 | The image is multiplied by it. White: as it is. |
+| **Keep Shape** | On or off | On | Fits the image into its area without distorting it. |
+| **Anchor** | Choice: Top left / Top / Top right / Left / Center / Right / Bottom left / Bottom / Bottom right | Center | Which place of the screen, or of the UI object above it, it keeps to. Its own matching side is put there. |
+| **X** | Number | 0 | Distance from there to the right. The screen is always 1080 high, whatever its size in pixels. |
+| **Y** | Number | 0 | Distance from there downwards. Negative values go up, which the lower anchors need. |
+| **Width** | Number, 0 to 4000 | 256 | 0: as wide as the screen or the UI object above it, with X as margin. |
+| **Height** | Number, 0 to 4000 | 256 | 0: as high as the screen or the UI object above it, with Y as margin. |
+| **Opacity** | Number, 0 to 1 | 1 | 1: solid, 0: invisible. What is below it in the Hierarchy stays visible. |
+| **At Object** | On or off | Off | Puts it where its object is in the scene, in place of the anchor, for example a bar above an enemy. It fades as the object leaves along W. Not shown in a headset. |
+
+### UIPanel
+
+*UI.* A colored area, for windows and frames. Objects below it in the Hierarchy are placed inside of it. See [Interface](../README.md#menus-and-other-interface).
+
+| Field | Value | Default | Meaning |
+|---|---|---|---|
+| **Color** | Color | 0.06, 0.07, 0.1 | Its main color. |
+| **Rounding** | Number, 0 to 500 | 16 | How round its corners are. |
+| **Anchor** | Choice: Top left / Top / Top right / Left / Center / Right / Bottom left / Bottom / Bottom right | Center | Which place of the screen, or of the UI object above it, it keeps to. Its own matching side is put there. |
+| **X** | Number | 0 | Distance from there to the right. The screen is always 1080 high, whatever its size in pixels. |
+| **Y** | Number | 0 | Distance from there downwards. Negative values go up, which the lower anchors need. |
+| **Width** | Number, 0 to 4000 | 600 | 0: as wide as the screen or the UI object above it, with X as margin. |
+| **Height** | Number, 0 to 4000 | 400 | 0: as high as the screen or the UI object above it, with Y as margin. |
+| **Opacity** | Number, 0 to 1 | 0.85 | 1: solid, 0: invisible. What is below it in the Hierarchy stays visible. |
+| **At Object** | On or off | Off | Puts it where its object is in the scene, in place of the anchor, for example a bar above an enemy. It fades as the object leaves along W. Not shown in a headset. |
+
+### UISlider
+
+*UI.* Changes a number. The one named `volume` is the loudness of the game, without any script.
+
+| Field | Value | Default | Meaning |
+|---|---|---|---|
+| **Game Value** | Text | volume | Name of the value it changes: `volume` for `game.volume` in scripts. |
+| **Start** | Number | 1 | The value at the beginning, unless a script has set one. |
+| **Min** | Number | 0 | The value at its left end. |
+| **Max** | Number | 1 | The value at its right end. |
+| **Event** | Text | none | Fired when it is used; scripts listen with `event("name"):connect(function)`. Scripts on the same object can have a function `on_click()`, or `on_change(value)` for sliders and switches, instead. |
+| **Color** | Color | 0.55, 0.42, 0.95 | Its main color. |
+| **Anchor** | Choice: Top left / Top / Top right / Left / Center / Right / Bottom left / Bottom / Bottom right | Center | Which place of the screen, or of the UI object above it, it keeps to. Its own matching side is put there. |
+| **X** | Number | 0 | Distance from there to the right. The screen is always 1080 high, whatever its size in pixels. |
+| **Y** | Number | 0 | Distance from there downwards. Negative values go up, which the lower anchors need. |
+| **Width** | Number, 0 to 4000 | 400 | 0: as wide as the screen or the UI object above it, with X as margin. |
+| **Height** | Number, 0 to 4000 | 48 | 0: as high as the screen or the UI object above it, with Y as margin. |
+| **Opacity** | Number, 0 to 1 | 1 | 1: solid, 0: invisible. What is below it in the Hierarchy stays visible. |
+| **At Object** | On or off | Off | Puts it where its object is in the scene, in place of the anchor, for example a bar above an enemy. It fades as the object leaves along W. Not shown in a headset. |
+
+### UIText
+
+*UI.* Text on the screen. Long lines are broken at its width.
+
+| Field | Value | Default | Meaning |
+|---|---|---|---|
+| **Text** | Text | Text | `{lives}` shows the game's value `lives`, `{time:1}` one with 1 decimal, `\n` starts a new line. |
+| **Font Size** | Number, 4 to 400 | 40 | Height of a line. |
+| **Color** | Color | 1, 1, 1 | Its main color. |
+| **Align** | Choice: Left / Center / Right | Left | Where each line is within the width. |
+| **Shadow** | On or off | On | A dark copy behind it, so that it can be read on every background. |
+| **Anchor** | Choice: Top left / Top / Top right / Left / Center / Right / Bottom left / Bottom / Bottom right | Center | Which place of the screen, or of the UI object above it, it keeps to. Its own matching side is put there. |
+| **X** | Number | 0 | Distance from there to the right. The screen is always 1080 high, whatever its size in pixels. |
+| **Y** | Number | 0 | Distance from there downwards. Negative values go up, which the lower anchors need. |
+| **Width** | Number, 0 to 4000 | 600 | 0: as wide as the screen or the UI object above it, with X as margin. |
+| **Height** | Number, 0 to 4000 | 64 | 0: as high as the screen or the UI object above it, with Y as margin. |
+| **Opacity** | Number, 0 to 1 | 1 | 1: solid, 0: invisible. What is below it in the Hierarchy stays visible. |
+| **At Object** | On or off | Off | Puts it where its object is in the scene, in place of the anchor, for example a bar above an enemy. It fades as the object leaves along W. Not shown in a headset. |
+
+### UIToggle
+
+*UI.* A switch that is on or off.
+
+| Field | Value | Default | Meaning |
+|---|---|---|---|
+| **Text** | Text | Switch | `{lives}` shows the game's value `lives`, `{time:1}` one with 1 decimal, `\n` starts a new line. |
+| **Game Value** | Text | option | Name of the value it changes: 1 for on, 0 for off. |
+| **Start** | On or off | Off | Whether it is on at the beginning. |
+| **Event** | Text | none | Fired when it is used; scripts listen with `event("name"):connect(function)`. Scripts on the same object can have a function `on_click()`, or `on_change(value)` for sliders and switches, instead. |
+| **Font Size** | Number, 4 to 400 | 36 | Height of a line. |
+| **Color** | Color | 0.55, 0.42, 0.95 | Its main color. |
+| **Anchor** | Choice: Top left / Top / Top right / Left / Center / Right / Bottom left / Bottom / Bottom right | Center | Which place of the screen, or of the UI object above it, it keeps to. Its own matching side is put there. |
+| **X** | Number | 0 | Distance from there to the right. The screen is always 1080 high, whatever its size in pixels. |
+| **Y** | Number | 0 | Distance from there downwards. Negative values go up, which the lower anchors need. |
+| **Width** | Number, 0 to 4000 | 400 | 0: as wide as the screen or the UI object above it, with X as margin. |
+| **Height** | Number, 0 to 4000 | 64 | 0: as high as the screen or the UI object above it, with Y as margin. |
+| **Opacity** | Number, 0 to 1 | 1 | 1: solid, 0: invisible. What is below it in the Hierarchy stays visible. |
+| **At Object** | On or off | Off | Puts it where its object is in the scene, in place of the anchor, for example a bar above an enemy. It fades as the object leaves along W. Not shown in a headset. |
 
 ### BallLauncher
 
@@ -575,6 +709,8 @@ Letters go by position on the keyboard: `W` is the key labelled Z on AZERTY.
 | `game.score` | The score. Any other name works too, for numbers: `game.keys = 2`. Kept when the scene changes. |
 | `hud(text)` | Shows a line of text on the screen for this frame. Call it in `update`. |
 | `after(seconds, function)` | Calls a function once, later. |
+| `ui.is_open()` | True while there is something to click. Actions such as `Jump` are off then, single keys such as `Tab` are not. |
+| `ui.focus(object)` | Chooses a button for those who use keys or a gamepad. |
 | `log(...)` | Writes to the Console. `print(...)` does the same. |
 
 ### Results

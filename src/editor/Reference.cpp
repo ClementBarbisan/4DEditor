@@ -139,6 +139,43 @@ const Help kHelp[] = {
     { "Humanoid", "Left Hand On", "Name of an object that the left hand reaches for." },
     { "Humanoid", "Right Hand On", "Name of an object that the right hand reaches for." },
     { "Humanoid", "Follow", "How far they follow. 1: completely." },
+    { "UI", "Anchor", "Which place of the screen, or of the UI object above it, it keeps to. Its own matching side is put there." },
+    { "UI", "X", "Distance from there to the right. The screen is always 1080 high, whatever its size in pixels." },
+    { "UI", "Y", "Distance from there downwards. Negative values go up, which the lower anchors need." },
+    { "UI", "Width", "0: as wide as the screen or the UI object above it, with X as margin." },
+    { "UI", "Height", "0: as high as the screen or the UI object above it, with Y as margin." },
+    { "UI", "Opacity", "1: solid, 0: invisible. What is below it in the Hierarchy stays visible." },
+    { "UI", "At Object", "Puts it where its object is in the scene, in place of the anchor, for example a bar above an enemy. It fades as the object leaves along W. Not shown in a headset." },
+    { "UI", "Text", "`{lives}` shows the game's value `lives`, `{time:1}` one with 1 decimal, `\\n` starts a new line." },
+    { "UI", "Font Size", "Height of a line." },
+    { "UI", "Color", "Its main color." },
+    { "UI", "Event", "Fired when it is used; scripts listen with `event(\"name\"):connect(function)`. Scripts on the same object can have a function `on_click()`, or `on_change(value)` for sliders and switches, instead." },
+    { "UIPanel", "", "A colored area, for windows and frames. Objects below it in the Hierarchy are placed inside of it. See [Interface](../README.md#menus-and-other-interface)." },
+    { "UIPanel", "Rounding", "How round its corners are." },
+    { "UIText", "", "Text on the screen. Long lines are broken at its width." },
+    { "UIText", "Align", "Where each line is within the width." },
+    { "UIText", "Shadow", "A dark copy behind it, so that it can be read on every background." },
+    { "UIImage", "", "An image of the project on the screen." },
+    { "UIImage", "Texture", "The image. PNG files may be transparent." },
+    { "UIImage", "Color", "The image is multiplied by it. White: as it is." },
+    { "UIImage", "Keep Shape", "Fits the image into its area without distorting it." },
+    { "UIBar", "", "A bar that is more or less full, for health, energy or progress." },
+    { "UIBar", "Game Value", "Name of the value it shows: `health` for `game.health` in scripts. Empty: Amount." },
+    { "UIBar", "Amount", "How much there is, without a Game Value or before it is set." },
+    { "UIBar", "Max", "The amount at which it is full." },
+    { "UIBar", "Background", "Color of the empty part." },
+    { "UIBar", "Upright", "Fills from the bottom to the top." },
+    { "UIButton", "", "Something to click. While a button, slider or switch is visible, the player stands still and a pointer appears. Arrow keys and Enter, gamepads and VR sticks work too." },
+    { "UIButton", "Open Scene", "A scene to go to. It is part of builds then." },
+    { "UIButton", "Text Color", "Color of the text." },
+    { "UISlider", "", "Changes a number. The one named `volume` is the loudness of the game, without any script." },
+    { "UISlider", "Game Value", "Name of the value it changes: `volume` for `game.volume` in scripts." },
+    { "UISlider", "Start", "The value at the beginning, unless a script has set one." },
+    { "UISlider", "Min", "The value at its left end." },
+    { "UISlider", "Max", "The value at its right end." },
+    { "UIToggle", "", "A switch that is on or off." },
+    { "UIToggle", "Game Value", "Name of the value it changes: 1 for on, 0 for off." },
+    { "UIToggle", "Start", "Whether it is on at the beginning." },
     { "BoneAttachment", "", "Moves its object along with a bone of the model above it, such as a hat or a tool. Dragging an object onto a bone in the Hierarchy adds it." },
     { "BoneAttachment", "Bone", "Part of a humanoid's body." },
     { "BoneAttachment", "Other Bone", "Name of any bone, for models that are no humanoids. It goes before Bone." },
@@ -324,6 +361,8 @@ const Call kCalls[] = {
     { "Game", "game.score", "The score. Any other name works too, for numbers: `game.keys = 2`. Kept when the scene changes." },
     { "Game", "hud(text)", "Shows a line of text on the screen for this frame. Call it in `update`." },
     { "Game", "after(seconds, function)", "Calls a function once, later." },
+    { "Game", "ui.is_open()", "True while there is something to click. Actions such as `Jump` are off then, single keys such as `Tab` are not." },
+    { "Game", "ui.focus(object)", "Chooses a button for those who use keys or a gamepad." },
     { "Game", "log(...)", "Writes to the Console. `print(...)` does the same." },
 
     { "Results", "results.new(name)", "Name for a new file, with date and time added. The name ends in `.csv`, `.txt` or `.json`." },
@@ -397,7 +436,7 @@ struct FieldReader : Visitor {
 };
 const char* Find(const std::string& type, const std::string& field) {
     for (auto& h : kHelp) if (type == h.type && field == h.field) return h.text;
-    return type == "ThirdPersonController" && !field.empty() ? Find("FirstPersonController", field) : nullptr;
+    return type == "ThirdPersonController" && !field.empty() ? Find("FirstPersonController", field) : type != "UI" && type.compare(0, 2, "UI") == 0 && !field.empty() ? Find("UI", field) : nullptr;
 }
 bool Mentions(const std::string& code, const std::string& name) {       // as a whole word
     for (size_t at = code.find(name); at != std::string::npos; at = code.find(name, at + 1)) {
@@ -422,7 +461,7 @@ Writer Write() {
         "This file is written by the editor itself: `4DSpace.exe --write-reference docs/Reference.md`. The explanations are in `src/editor/Reference.cpp`.\n\n"
         "- [Objects and scenes](#objects-and-scenes)\n- [Components](#components)\n";
     std::vector<std::string> groups; for (auto& t : ComponentTypes()) if (std::find(groups.begin(), groups.end(), t.category) == groups.end()) groups.push_back(t.category);
-    const std::vector<std::string> usual = { "Rendering", "Physics", "Animation", "Sound", "Scripts", "Multiplayer" };      // the order of registration depends on the linker
+    const std::vector<std::string> usual = { "Rendering", "Physics", "Animation", "Sound", "UI", "Scripts", "Multiplayer" };      // the order of registration depends on the linker
     auto rank = [&](const std::string& g) { return std::find(usual.begin(), usual.end(), g) - usual.begin(); }; std::sort(groups.begin(), groups.end(), [&](auto& a, auto& b) { return rank(a) != rank(b) ? rank(a) < rank(b) : a < b; });
     auto in = [&](const std::string& g) { std::vector<const ComponentType*> r; for (auto& t : ComponentTypes()) if (t.category == g) r.push_back(&t); std::sort(r.begin(), r.end(), [](auto* a, auto* b) { return a->name < b->name; }); return r; };
     auto anchor = [](std::string t) { for (auto& c : t) c = c == ' ' ? '-' : (char)tolower((unsigned char)c); return t; };

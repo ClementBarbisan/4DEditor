@@ -12,6 +12,7 @@
 #include "engine/Input.h"
 #include "engine/Log.h"
 #include "engine/Assets.h"
+#include "engine/CppScripts.h"
 #include "engine/VR.h"
 #include "vr/Session.h"
 #include "vr/Simulated.h"
@@ -99,7 +100,7 @@ struct Game {
         ImDrawList* dl = ImGui::GetBackgroundDrawList();
         if (vr) { RenderVR(r, scene, menu ? VR::PauseText() : ""); MirrorVR(dl, vp->Pos, vp->Size); }
         else if (RenderGame(r, rt, scene, (int)vp->Size.x, (int)vp->Size.y)) dl->AddImage((ImTextureID)(intptr_t)rt.srv.Get(), vp->Pos, ImVec2(vp->Pos.x + vp->Size.x, vp->Pos.y + vp->Size.y));
-        if (!vr) DrawHud(dl, vp->Pos, vp->Size, scene, !menu);
+        if (!vr) DrawHud(r, dl, vp->Pos, vp->Size, scene, !menu);
         if (!menu) { controls = false; return; } if (ControlsPage(controls)) return;
         ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
         ImGui::Begin("Paused", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings);
@@ -165,7 +166,7 @@ static int Run(const std::vector<std::string>& args) {
         else { LOG_ERROR("Unknown option %s", a.c_str()); return 2; }
     }
     bool automated = !shot.empty() || frames > 0;
-    if (automated && frames <= 0) frames = 30;
+    if (automated && frames <= 0) frames = 30; st.automated = automated;
 
     fs::path exeDir = fs::u8path(Platform::ExePath()).parent_path(); std::error_code ec;
     bool isGame = fs::exists(exeDir / "game.json", ec), fullscreen = false;
@@ -236,6 +237,7 @@ static int Run(const std::vector<std::string>& args) {
     auto begin = [&](const std::string& folder) { ready = true; if (!automated) Projects::Remember(home, folder); editor.Init(&renderer, folder, home, st); };
     if (isGame) { game.folder = (exeDir / "scenes").u8string(); game.start = startScene; Assets::SetRoot(exeDir.u8string()); Actions::LoadProject(); if (!automated) Actions::SetUserFile(Actions::UserFile(title)); Results::SetFolder(exeDir.generic_u8string() + "/Results", Results::DocumentsFolder(title));
         if (std::string e; (st.vr || st.vrSimulated) && !VRSession::Start(g_dev.Get(), g_ctx.Get(), st.vrSimulated, e)) LOG_ERROR("VR could not start, the game runs in its window: %s", e.c_str());
+        if (std::string e, dll = (exeDir / "Scripts.dll").u8string(); fs::exists(exeDir / "Scripts.dll", ec) && !CppScripts::Load(dll, e)) return Fatal(("The scripts of this game could not be loaded: " + e).c_str());
         if (!game.Load(startScene)) return Fatal("The first scene is missing or damaged.");
         std::string e; if (hosts ? !Net::Host(game.scene, hostsHere ? -NetSession::kPort : NetSession::kPort, playerName, e) : !st.join.empty() && !Net::Join(game.scene, st.join, playerName, e)) LOG_ERROR("%s", e.c_str()); }
     else { if (!project.empty()) begin(project); DragAcceptFiles(hwnd, TRUE); }

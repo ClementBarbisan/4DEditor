@@ -4,6 +4,7 @@
 #include "Player.h"
 #include "../engine/Image.h"
 #include "../engine/Actions.h"
+#include "../engine/CppScripts.h"
 #include "../engine/Input.h"
 #include "../engine/Log.h"
 #include "../engine/Results.h"
@@ -89,7 +90,7 @@ static int Run(const std::vector<std::string>& args) {
 
     if ((vr || simulated) && !VRSession::Start(nullptr, simulated, error)) LOG_ERROR("VR could not start, the game runs in its window: %s", error.c_str()); error.clear();
     if (!Vk::Ready() && !Vk::Start(true, nullptr, error)) return Fatal("Vulkan could not start: " + error, automated); Screen screen; if (!screen.Init(hwnd, error)) return Fatal(error, automated);
-    Results::SetFolder(root + "/Results", Results::DocumentsFolder(title)); static Player game; game.hosts = hosts; game.join = join; game.name = name; if (!game.Init(root, error)) return Fatal(error, automated); ImGui_ImplWin32_Init(hwnd); ImGui::GetStyle().ScaleAllSizes(dpi); ImGui::GetStyle().FontScaleDpi = dpi; if (automated || !keys.empty()) { Input::Simulate(keys); Input::SimulateMouse(mx, my); }
+    Results::SetFolder(root + "/Results", Results::DocumentsFolder(title)); static Player game; game.hosts = hosts; game.join = join; game.name = name; if (std::error_code ec; fs::exists(fs::u8path(root + "/Scripts.dll"), ec) && !CppScripts::Load(root + "/Scripts.dll", error)) return Fatal("The scripts of this game could not be loaded: " + error, automated); if (!game.Init(root, error)) return Fatal(error, automated); ImGui_ImplWin32_Init(hwnd); ImGui::GetStyle().ScaleAllSizes(dpi); ImGui::GetStyle().FontScaleDpi = dpi; if (automated || !keys.empty()) { Input::Simulate(keys); Input::SimulateMouse(mx, my); }
     if (!automated) Audio::Open(); else if (!record.empty()) Audio::Record(&recorded);
     if (!automated) { ShowWindow(hwnd, SW_SHOWNORMAL); UpdateWindow(hwnd); } screen.Fit(!automated && !VR::Active()); RenderTarget window; auto last = std::chrono::steady_clock::now(); int frame = 0, result = 0; bool running = true, quit = false; double spent = 0; int counted = 0;
     bool controls = false; if (!automated) Actions::SetUserFile(Actions::UserFile(title));
@@ -102,7 +103,7 @@ static int Run(const std::vector<std::string>& args) {
         else if (!automated) { if (!game.menu && !Input::MouseCaptured() && GetForegroundWindow() == hwnd) Input::CaptureMouse(true); if (!controls && (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || Input::Pressed(Key::PadStart))) { game.menu = !game.menu; Input::CaptureMouse(!game.menu); } }
         if (!game.menu) ImGui::SetMouseCursor(ImGuiMouseCursor_None); game.Update(dt, inVr ? headset.focused : automated || Input::MouseCaptured()); RenderTarget* out = &game.target;
         if (inVr) RenderVR(game.renderer, game.scene, game.menu ? VR::PauseText() : ""); if (inVr || !visible || !RenderGame(game.renderer, game.target, game.scene, screen.w, screen.h)) { if (!window.srv || window.width != std::max(screen.w, 8) || window.height != std::max(screen.h, 8)) { Renderer::Free(window); Renderer::MakeFlat(window, std::max(screen.w, 8), std::max(screen.h, 8)); } Mirror(window); out = &window; }
-        if (!inVr) DrawHud(ImGui::GetBackgroundDrawList(), vp->Pos, vp->Size, game.scene, !game.menu);
+        if (!inVr) DrawHud(game.renderer, ImGui::GetBackgroundDrawList(), vp->Pos, vp->Size, game.scene, !game.menu);
         if (!game.menu) controls = false; if (game.menu && !ControlsPage(controls)) {
             ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f)); ImGui::Begin("Paused", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings); const ImVec2 b(ImGui::GetFontSize() * 12, ImGui::GetFontSize() * 2.2f);
             if (ImGui::Button("Resume", b)) game.menu = false; ImGui::BeginDisabled(game.Online() && !game.scene.net->IsHost()); if (ImGui::Button("Restart", b)) game.Restart(); ImGui::EndDisabled(); if (ImGui::Button("Controls", b)) controls = true; if (NetMenu(game.scene, b)) game.menu = false; if (ImGui::Button("Quit", b)) quit = true; ImGui::End();

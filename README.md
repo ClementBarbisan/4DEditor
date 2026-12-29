@@ -413,6 +413,46 @@ Names end in `.csv`, `.txt` or `.json` and cannot contain folders. `results.fold
 | Web | Kept in the player's browser. Press Esc: **Save results** downloads the files, **Delete results** removes them. |
 | Quest | `Android/data/<package>/files/Results` on the headset, to copy over USB |
 
+## Scripts in C++
+
+The same can be written in C++, which is faster for heavy work and reaches everything the engine has. It needs Visual Studio with "Desktop development with C++".
+
+1. **Add Component > New C++ Script**, or the same in the Create menu. The file goes to `assets/scripts` and opens in Visual Studio.
+2. Save it. The editor compiles it in the background and uses it at once, also while you go on working. The scene stays as it is.
+3. Mistakes appear in the Console; a double-click opens the line. Until they are fixed, the last version that worked stays in use.
+
+```cpp
+#include "4DSpace.h"
+
+struct Door : Behaviour {
+    float speed = 90;
+    void Reflect(Visitor& v) override { v.Float("Speed", speed); }              // shown in the Inspector and saved
+    void Update(Scene& scene, float dt) override { Rotate(XW, speed * dt); }
+};
+SCRIPT(Door)
+```
+
+When a C++ script crashes while you play in the editor, the game stops and the Console names the line; the editor goes on. For breakpoints, attach Visual Studio with Debug > Attach to Process. Finished games for Windows, the web and the Quest contain C++ scripts too. **[docs/Cpp.md](docs/Cpp.md)** explains everything else.
+
+## Menus and other interface
+
+Everything on the screen is an object with a component of the group UI. **Create > UI** has text, images, panels, buttons, bars, sliders and switches, and some that are ready to use: a health bar, a score, a bar above an object and a menu.
+
+- While the game is stopped, the **Game** tab shows the interface. Click a part to select it, drag it to move it, and drag its corner to change its size. Alt moves in small steps.
+- The **Anchor** says which corner or side it keeps to, so it fits every screen. The screen is always 1080 units high. Objects below another one in the Hierarchy are placed inside of it.
+- Texts show values of the game: `Lives: {lives}`. A bar shows one through its **Game Value**. Scripts change them: `game.lives = 3`.
+- A button fires its **Event**, calls `on_click()` in the scripts on its object, and can open a scene by itself. Sliders and switches change a value of the game; a slider for `volume` changes the loudness without a script.
+- While there is something to click, the player stands still and a pointer appears. Arrow keys and Enter, gamepads and VR sticks work as well. In VR the interface floats in front of the player.
+- To open or close a menu, switch its object on or off: `scene.find("Window").active = true`. The ready-made menu does so with Tab, the Back button of a gamepad, or Y in VR.
+
+```lua
+-- on a button
+function on_click()
+  game.lives = (game.lives or 3) - 1
+  if game.lives == 0 then scene.find("Game Over").active = true end
+end
+```
+
 ## Changing the C++ code from the editor
 
 When the editor runs from its source folder, the **Code** menu leads to its C++ code:
@@ -421,9 +461,9 @@ When the editor runs from its source folder, the **Code** menu leads to its C++ 
 - **Rebuild and Restart** (Ctrl+Shift+B) compiles while you go on working, then saves the scene and scripts and starts the editor again in the same scene. With errors the editor stays as it is and the Console lists them.
 - **Rebuild Web and Quest Players** is needed before games for those platforms use the change. It needs the same tools as `players.py`.
 
-## Writing components in C++
+## Extending the engine in C++
 
-For heavy work, or to extend the engine: add a component in `src/game`. Declare one in `Behaviours.h`:
+For the components of a game, [C++ scripts](#scripts-in-c) are easier. To add one to the engine itself, for all projects: write it in `src/game`. Declare one in `Behaviours.h`:
 
 ```cpp
 struct Bobber : Component {
@@ -448,7 +488,8 @@ Add `REGISTER_COMPONENT(Bobber, "Scripts");` to `Behaviours.cpp`, rebuild, and i
 - `Model`: 4D models made from 3D ones. `src/editor/ModelImport.cpp` reads the files.
 - `Humanoid`: which bone is what, movements that fit every body, reaching and looking. `src/editor/Rigging.cpp` finds joints and gives bones to models without them.
 - `Net`, `NetLink`: multiplayer, over plain sockets and WebSockets.
-- `Script`: the Lua 5.4 runtime and what scripts can reach.
+- `Script`: the Lua 5.4 runtime and what scripts can reach. `CppScripts`: loads the library that the C++ scripts of a project become, `src/editor/CppProject.cpp` compiles it.
+- `UI`: the interface of games.
 - `Scene`: objects, components, JSON saving. `src/editor`: the editor. `third_party`: Dear ImGui and Lua (both MIT), OpenXR and Vulkan headers (Apache 2.0).
 
 ## Limits
@@ -460,7 +501,7 @@ Add `REGISTER_COMPONENT(Bobber, "Scripts");` to `Behaviours.cpp`, rebuild, and i
 - Quest builds have been checked as files and with a simulated headset on a PC, not yet on a real Quest. That includes hand tracking, passthrough and room scanning.
 - Animated models are drawn in their new shape, but their collider keeps the shape at rest. Moving models are worked out on the processor, so many detailed ones at once cost speed.
 - Sounds have no echo or Doppler effect. Every sound in `assets/sounds` goes into a build, so remove the ones you do not need, above all for the web.
-- No script debugger with breakpoints. C++ components need a rebuild.
+- No debugger with breakpoints for Lua scripts. C++ scripts are compiled with Visual Studio, so they can only be changed on Windows. In games for the web and the Quest they also need the source folder and the tools of `players.py`.
 
 ## Tests
 

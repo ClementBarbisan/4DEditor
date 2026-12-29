@@ -50,7 +50,7 @@ struct Visitor {
     virtual void ActionRef(const char* name, std::string& v) { Text(name, v); }     // an action of Window > Input
     virtual void ClipRef(const char* name, std::string& v, bool /*of a model*/) { Text(name, v); }      // an animation, or one that came with the model
     virtual void ShaderRef(const char* name, std::string& v, bool /*fullscreen*/) { Text(name, v); }   // its properties follow with Properties()
-    virtual void Int(const char* name, int& v, int min, int max) { float f = (float)v; Float(name, f, 0.1f, (float)min, (float)max); v = (int)std::lround(f); }
+    virtual void Int(const char* name, int& v, int min = 0, int max = 0) { float f = (float)v; Float(name, f, 0.1f, (float)min, (float)max); v = (int)std::lround(f); }
     virtual void Keys(const char* name, std::vector<ParticleKey>& v, bool color) { std::string s = ParticleKeys::Text(v, color); Text(name, s); ParticleKeys::Parse(s, v, color); }
     virtual bool Interactive() const { return false; }              // the inspector: fields without effect may be left out
 };
@@ -69,7 +69,11 @@ struct Component {
     virtual void OnCollisionExit(Scene&, GameObject& /*other*/) {}  // contact ended
     virtual void OnAnimationEnd(Scene&, const std::string& /*clip*/) {}
     virtual void OnInput(Scene&, const InputEvent&) {}              // an action starts, goes on, completes or is cancelled; see Actions.h
+    virtual void OnMessage(Scene&, const std::string& /*name*/, const Json& /*arguments, a list*/) {}      // Scripts::Send or, in Lua, object:send
 };
+
+// Takes the place of a component whose type is not known, such as a C++ script that does not compile right now. Keeps its values for when it is back.
+struct MissingComponent : Component { std::string type; Json data; const char* TypeName() const override { return type.c_str(); } };
 
 struct ComponentType { std::string name, category; std::function<std::unique_ptr<Component>()> create; };
 std::vector<ComponentType>& ComponentTypes();
@@ -129,6 +133,9 @@ struct Environment {
     void Reflect(Visitor& v);
 };
 
+// The interface of a game while it runs, see UI.h. Lengths are in units of which a screen is 1080 high.
+struct UIState { float width = 1920, pixels = 1080, x = 0, y = 0; bool open = false, keys = false; uint64_t over = 0, held = 0, focus = 0; float wait = 0; };      // open: there is something to click. x, y: the pointer. keys: it is used without one
+
 class Scene {
 public:
     std::string name = "Untitled";
@@ -142,6 +149,7 @@ public:
     std::shared_ptr<ScriptRuntime> scripts;    // Lua state, created by the first script that starts
     bool hold = false;                         // physics waits during this frame, for example until the real room is known
     std::string nextScene;                     // see LoadScene
+    UIState ui; bool Playing() const { return gameInput && !ui.open; }      // Playing: the player walks and acts, no menu is open
     bool gameInput = false;                    // true when the game view has the mouse and keyboard
     std::shared_ptr<InputTracker> inputs;      // which actions are going on
     std::vector<std::string> hud;              // text lines, rebuilt by components every frame
@@ -149,12 +157,22 @@ public:
     std::shared_ptr<class NetSession> net;     // the game with other machines, if any; kept when switching scenes
     std::string file;                          // the name that LoadScene knows this scene by, set by whoever loads it
     int loads = 0;                             // how many times Load ran
+    // Events and timers for C++. Lua scripts share the events: event("name"):fire(...) there reaches On("name", ...) here, and the other way round.
+    // They end by themselves together with the component they belong to.
+    using Listener = std::function<void(const Json& /*arguments, a list*/)>;
+    void On(const std::string& event, Component* who, Listener call);                       // like event("name") in Lua
+    void On(const GameObject& o, const std::string& event, Component* who, Listener call);  // like object:event("name")
+    void Fire(const std::string& event, const Json& arguments = Json::MakeArray());
+    void Fire(const GameObject& o, const std::string& event, const Json& arguments = Json::MakeArray());
+    void After(float seconds, Component* who, std::function<void()> call);
+    int CallListeners(const std::string& key, const Json& arguments); bool HasListeners(const std::string& key) const;      // the C++ ones only; key: "scene/<event>" or "<id>/<event>"
     bool FromFile(uint64_t id) const { return id < firstMade; }      // or made later
 
     GameObject* Create(const std::string& name, GameObject* parent = nullptr);
     GameObject* Find(uint64_t id) const;
     GameObject* Find(const std::string& name) const;
     void ForEach(const std::function<void(GameObject&)>& f) const;   // depth first, all objects
+    GameObject* SpawnPrefab(const std::string& prefab, const Vec4& position);      // a file in assets/prefabs, without its ending; null if there is none
     void Destroy(GameObject& o) { o.destroyed = true; }
     void FlushDestroyed();
     bool Reparent(GameObject& o, GameObject* newParent);              // keeps the world position and rotation
@@ -176,6 +194,11 @@ private:
     uint64_t nextId = 1, firstMade = 1;
     mutable std::unordered_map<uint64_t, GameObject*> index; mutable bool indexStale = true;   // for Find(id)
     std::unique_ptr<GameObject> ReadObject(const Json& j, bool keepIds);
+    struct Native {      // what C++ components asked for
+        struct Call { uint64_t object; Component* who; Listener call; }; struct Timer { uint64_t object; Component* who; float left; std::function<void()> call; };
+        std::map<std::string, std::vector<Call>> events; std::vector<Timer> timers; int depth = 0;
+    } native;
+    bool Alive(uint64_t object, const Component* who) const; void RunTimers(float dt);
 };
 
 struct AssetReferences { std::vector<std::string> scenes, scripts, materials, textures, shaders, meshes, animations, sounds; };

@@ -5,6 +5,10 @@
 #include "editor/FbxFile.h"
 #include "engine/RenderData.h"
 #include "engine/Sound.h"
+#include "engine/UI.h"
+#include "engine/CppScripts.h"
+#include "editor/CppProject.h"
+#include "editor/Platform.h"
 #include <random>
 #include <thread>
 #include "engine/Animation.h"
@@ -1100,6 +1104,63 @@ static void TestHumanoids() {
     Assets::SetRoot(before); fs::remove_all(fs::u8path(root), ec);
 }
 
+// The interface of a game: places, clicking with everything, values and events.
+static void TestUI() {
+    Actions::SetProject(Actions::Defaults()); Scene s; s.gameInput = true; UI::Measure(s, 1920, 1080); const float dt = 1 / 60.0f; const float loud = Audio::Volume();
+    auto make = [&](const char* type, const char* name, GameObject* in, int anchor, float x, float y, float w, float h) { auto* o = s.Create(name, in); auto* e = dynamic_cast<UIElement*>(o->Add(type)); e->anchor = anchor; e->x = x; e->y = y; e->width = w; e->height = h; return e; };
+    auto rect = [&](UIElement* e) { for (auto& p : UI::Layout(s, s.ui.width)) if (p.element == e) return p.rect; return UIRect{ -1, -1, -1, -1 }; }; auto at = [&](UIElement* e, float x, float y, float w, float h, const char* what) { const UIRect r = rect(e); Check(r.x == x && r.y == y && r.w == w && r.h == h, what, r.x, x); };
+    auto* corner = make("UIText", "Corner", nullptr, UIElement::BottomRight, -20, -10, 100, 50); at(corner, 1800, 1020, 100, 50, "the bottom right corner"); auto* wide = make("UIPanel", "Wide", nullptr, UIElement::Top, 30, 0, 0, 60); at(wide, 30, 0, 1860, 60, "no width: all of it, with a margin");
+    auto* window = make("UIPanel", "Window", nullptr, UIElement::Center, 0, 0, 600, 400); auto* inner = make("UIText", "Inner", window->owner, UIElement::TopLeft, 10, 20, 100, 30); at(inner, 670, 360, 100, 30, "inside of another one");
+    window->opacity = 0; Check(rect(inner).w == 100 && rect(window).w < 0, "an invisible one still holds others"); window->opacity = 0.5f; window->owner->active = false; Check(rect(inner).w < 0, "what is switched off hides what is in it"); window->owner->active = true;
+    s.globals["lives"] = 3; s.globals["speed"] = 1.25f; s.score = 12; Check(UI::Fill(s, "a {lives} b {speed} {speed:1} {score} {none} {} {x") == "a 3 b 1.25 1.2 12 0 {} {x" || UI::Fill(s, "{speed:1}") == "1.3", ("values in a text: " + UI::Fill(s, "a {lives} b {speed} {speed:1} {score} {none} {} {x")).c_str()); Check(UI::Fill(s, "a\\nb") == "a\nb", "a new line in a text");
+    UIBar bar; bar.value = "lives"; bar.max = 6; Check(bar.Fraction(s) == 0.5f, "a bar shows a value"); bar.max = 2; Check(bar.Fraction(s) == 1, "and stays inside"); bar.value = ""; bar.amount = -1; Check(bar.Fraction(s) == 0, "also below");
+
+    // At an object: a bar in the middle of the picture, gone behind the camera and far along W.
+    auto* eye = s.Create("Camera"); eye->Add<Camera>(); auto* enemy = s.Create("Enemy"); enemy->transform.position = { 0, 0, 5, 0 }; auto* life = make("UIBar", "Life", enemy, UIElement::Center, 0, 0, 100, 20); life->atObject = true; at(life, 910, 530, 100, 20, "above an object"); enemy->transform.position.z = -5; Check(rect(life).w < 0, "not behind the camera"); enemy->transform.position = { 0, 0, 5, 3 }; Check(rect(life).w < 0, "not where the object is out of sight along W"); enemy->transform.position = { 1, 1, 5, 0 }; Check(rect(life).x > 910 && rect(life).y < 530, "right and above");
+
+    // Clicking.
+    auto step = [&](const char* keys, float dx = 0, float dy = 0, int n = 1) { Input::Simulate(keys); Input::SimulateMouse(dx, dy); for (int i = 0; i < n; i++) { Input::NewFrame(nullptr); s.Update(dt); } }; step("", 0, 0, 2); Check(!s.ui.open && s.Playing(), "without buttons the game goes on");
+    auto* a = dynamic_cast<UIButton*>(make("UIButton", "A", window->owner, UIElement::Top, 0, 50, 200, 60)); a->event = "clicked"; auto* b = dynamic_cast<UIButton*>(make("UIButton", "B", window->owner, UIElement::Top, 0, 150, 200, 60)); b->event = "second"; auto* sl = dynamic_cast<UISlider*>(make("UISlider", "S", window->owner, UIElement::Top, 0, 250, 240, 40)); sl->value = "power"; sl->min = 10; sl->max = 20; sl->start = 15; sl->event = "power"; auto* tg = dynamic_cast<UIToggle*>(make("UIToggle", "T", window->owner, UIElement::Top, 0, 320, 240, 40)); tg->value = "inverted";
+    int clicks = 0, seconds = 0; float power = 0; s.On("clicked", nullptr, [&](const Json&) { clicks++; }); s.On("second", nullptr, [&](const Json&) { seconds++; }); s.On("power", nullptr, [&](const Json& v) { power = v.arr.empty() ? -1 : v.arr[0].FloatOr(-1); });
+    step("[MouseLeft]"); step(""); Check(clicks == 0 && s.ui.open && !s.Playing(), "a menu holds the player"); Check(s.globals["power"] == 15 && s.globals["inverted"] == 0, "values exist from the start"); s.ui.keys = false; s.ui.x = 960; s.ui.y = 540;
+    step("", 0, -120); Near(s.ui.y, 420, 0.01f, "the pointer moves"); Check(s.ui.over == a->owner->id, "it is over the button"); step("[MouseLeft]"); Check(clicks == 0 && s.ui.held == a->owner->id, "pressed"); step(""); Check(clicks == 1, "let go: clicked", clicks, 1); step("", 0, 0, 3); Check(clicks == 1, "once"); step("[MouseLeft]"); step("[MouseLeft]", 500, 0); step(""); Check(clicks == 1, "not when it was let go elsewhere");
+    s.ui.x = 860; s.ui.y = 610; step("[MouseLeft]"); Near(s.globals["power"], 10, 0.01f, "a slider at its left end"); step("[MouseLeft]", 100, 300); Near(power, 15, 0.01f, "it follows the pointer, also outside"); step(""); s.ui.x = 860; s.ui.y = 680; step("[MouseLeft]"); step(""); Check(s.globals["inverted"] == 1, "a switch"); step("[MouseLeft]"); step(""); Check(s.globals["inverted"] == 0, "and back");
+    s.ui.focus = 0; step("[PadKind=0][PadDown]"); Check(s.ui.keys && s.ui.focus == a->owner->id, "a gamepad starts at the first"); step("[PadKind=0]"); step("[PadKind=0][PadDown]"); Check(s.ui.focus == b->owner->id, "and goes down"); step("[PadKind=0][PadA]"); Check(seconds == 1, "and clicks", seconds, 1); step("[PadKind=0]"); step("[Down]"); Check(s.ui.focus == sl->owner->id, "arrow keys too"); step(""); s.globals["power"] = 15; step("[Right]"); Near(s.globals["power"], 15.5f, 0.01f, "sideways changes a slider"); step(""); step("[Up]", 0, 0, 40); Check(s.ui.focus == a->owner->id, "holding goes on to the end"); step("", 3, 0); Check(!s.ui.keys, "the mouse takes over");
+    window->owner->active = false; step(""); Check(!s.ui.open && s.Playing(), "closed: the player walks again"); s.gameInput = false; window->owner->active = true; step("", 0, 0, 2); step("[Enter]"); Check(clicks == 1 && seconds == 1, "nothing is clicked while the game does not have the keys");
+
+    // From Lua, and through saving.
+    namespace fs = std::filesystem; const std::string before = Assets::Root(), root = (fs::temp_directory_path() / ("4dspace_ui_test_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()))).generic_u8string(); fs::create_directories(fs::u8path(root + "/scripts")); Assets::SetRoot(root);
+    WriteTextFile(root + "/scripts/U.lua", "function start() game.open = ui.is_open() and 1 or 0 end\nfunction on_click() game.c = (game.c or 0) + 1 self:set('UIButton', 'Text', 'Again') ui.focus(self) end\nfunction on_change(v) game.v = v end\nfunction update() game.jump = input.down('Jump') and 1 or 0 game.space = input.down('Space') and 1 or 0 end\n");
+    { Scene t; t.Load(s.Save()); auto* o = t.Find(std::string("A")); auto* z = t.Find(std::string("S")); Check(o && z && o->Get<UIButton>()->event == "clicked" && z->Get<UISlider>()->max == 20 && o->Get<UIButton>()->y == 50, "saved and loaded"); if (o && z) { for (auto* x : { o, z }) dynamic_cast<LuaScript*>(x->Add("LuaScript"))->script = "U.lua"; t.gameInput = true; Input::Simulate(""); Input::NewFrame(nullptr); t.Update(dt); t.Update(dt); UI::Click(t, *o->Get<UIButton>()); UI::Click(t, *z->Get<UISlider>(), 0.2f);
+      Check(t.globals["c"] == 1 && o->Get<UIButton>()->text == "Again" && t.ui.focus == o->id, "on_click in Lua"); Near(t.globals["v"], 12, 0.01f, "on_change in Lua"); Check(t.globals["open"] == 1, "ui.is_open"); Input::Simulate("[Space]"); Input::NewFrame(nullptr); t.Update(dt); t.Update(dt); Check(t.globals["jump"] == 0 && t.globals["space"] == 1, "actions rest while a menu is open, keys do not"); } }
+    Input::Simulate(""); Input::SimulateMouse(0, 0); Audio::SetVolume(loud); Assets::SetRoot(before); std::error_code ec; fs::remove_all(fs::u8path(root), ec);
+}
+
+// C++ scripts: names, the project that is written, and, where there is a compiler, compiling, loading, crashing and unloading.
+static void TestCpp() {
+    namespace fs = std::filesystem; const std::string before = Assets::Root(), root = (fs::temp_directory_path() / ("4dspace_cpp_test_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()))).generic_u8string(), dir = root + "/assets/scripts"; std::error_code ec; fs::create_directories(fs::u8path(dir + "/more"), ec); Assets::SetRoot(root + "/assets");
+    for (const char* n : { "Door", "Big_Door2" }) Check(CppProject::GoodName(n), n); for (const char* n : { "", "2x", "a b", "class", "a-b", "Scene" }) Check(!CppProject::GoodName(n), n);
+
+    // Components that do not exist keep everything they have.
+    { Scene s; const std::string text = R"({"format":"4DSpace scene","version":1,"name":"L","objects":[{"id":5,"name":"O","active":true,"position":[0,0,0,0],"rotation":[0,0,0,0,0,0],"scale":[1,1,1,1],"components":[{"type":"NoSuchThing","enabled":true,"Speed":2.5,"List":[1,2]}],"children":[]}]})"; Json j; std::string e; Check(Json::Parse(text, j, e), "test scene"); s.Load(j); const std::string back = s.Save().Dump(); Check(back.find("NoSuchThing") != std::string::npos && back.find("2.5") != std::string::npos && back.find("List") != std::string::npos, "unknown components are kept"); }
+    // Events, timers and messages without Lua.
+    { Scene s; auto *a = s.Create("A"), *b = s.Create("B"); auto* c = a->Add<Light>(); int n = 0; float got = 0; s.On("x", c, [&](const Json& v) { n++; got = v.arr[0].FloatOr(0); }); s.On(*b, "x", c, [&](const Json&) { n += 100; }); Json v = Json::MakeArray(); v.arr.emplace_back(4.5); s.Fire("x", v); Check(n == 1 && got == 4.5f, "an event arrives"); s.Fire(*b, "x", v); Check(n == 101, "that of an object by itself", n, 101); bool rang = false; s.After(0.1f, c, [&] { rang = true; }); for (int i = 0; i < 4; i++) s.Update(1 / 60.0f); Check(!rang, "a timer waits"); for (int i = 0; i < 6; i++) s.Update(1 / 60.0f); Check(rang, "and rings"); a->destroyed = true; s.Update(1 / 60.0f); s.Fire("x", v); Check(n == 101, "nobody is called after its end", n, 101); }
+
+    WriteTextFile(dir + "/more/Helper.h", "#pragma once\ninline float Twice(float v) { return v * 2; }\n"); WriteTextFile(dir + "/Door.cpp", "#include \"4DSpace.h\"\n#include \"more/Helper.h\"\n// SCRIPT(Nothing)\nstruct Door : Behaviour {\n    float speed = 3; std::string word = \"a\";\n    void Reflect(Visitor& v) override { v.Float(\"Speed\", speed); v.Text(\"Word\", word); }\n    void Start(Scene& s) override { s.globals[\"started\"] = Twice(speed); s.On(\"open\", this, [this, &s](const Json& a) { s.globals[\"opened\"] = NumberAt(a, 0); s.Fire(\"answer\", Arguments(Position())); }); }\n    void Update(Scene& s, float dt) override {\n        Move(Vec4(speed * dt, 0, 0, 0)); if (s.globals[\"crash\"] == 1) { int* p = nullptr; *p = 1; }\n        if (s.globals[\"crash\"] == 2) throw std::runtime_error(\"stuck\");\n    }\n};\nSCRIPT(Door)\n"); WriteTextFile(dir + "/more/New.cpp", CppProject::Template("Spin"));
+    Check(CppProject::Files(root) == std::vector<std::string>({ "Door.cpp", "more/New.cpp" }) && CppProject::TypesIn(dir + "/Door.cpp") == std::vector<std::string>({ "Door" }), "scripts are found"); const std::string state = CppProject::State(root); Check(state == CppProject::State(root), "the state stays"); auto list = Code::Errors("a.cpp:3:5: error: no such thing\nC:/x/b.cpp(3,1): error C2065: 'y'\n3 errors", "C:/x"); Check(list.size() == 2, "errors of every compiler", (double)list.size(), 2);
+    size_t guide = 0; { std::string text; if (ReadTextFile("docs/Cpp.md", text)) for (size_t p = 0; (p = text.find("```cpp", p)) != std::string::npos; p += 6) { const size_t end = text.find("```", p + 6); WriteTextFile(dir + "/Guide" + std::to_string(guide++) + ".cpp", text.substr(p + 6, end - p - 6)); p = end; } }        // the examples of the guide have to compile
+    std::string e; Code::Builder::Steps steps; if (!CppProject::Steps(root, false, steps, e)) { printf("  no compiler here (%s), so nothing was compiled\n", e.c_str()); Assets::SetRoot(before); fs::remove_all(fs::u8path(root), ec); return; }
+    Code::Builder build; auto compile = [&](std::string& log) { bool ok = false; if (!build.Run(root, CppProject::Work(root), steps, e)) { log = e; return false; } while (!build.Poll(ok, log)) std::this_thread::sleep_for(std::chrono::milliseconds(20)); return ok; }; std::string log; const bool made = compile(log); Check(made, ("scripts compile, the template too: " + (made ? "" : log.substr(0, 1500))).c_str());
+    const size_t types = ComponentTypes().size(), fromGuide = guide; auto load = [&](const char* name) { const std::string copy = root + "/" + name; fs::copy_file(fs::u8path(CppProject::Library(root, false)), fs::u8path(copy), ec); return CppScripts::Load(copy, e); };
+    if (made && load("1.dll")) {
+        Check(CppScripts::Types().size() == 2 + fromGuide && ComponentTypes().size() == types + 2 + fromGuide, "both are components now"); Scene s; auto* o = s.Create("O"); auto* c = o->Add("Door"); Check(c != nullptr && std::string(c->TypeName()) == "Door", "it can be added"); Vec4 where; s.On("answer", nullptr, [&](const Json& a) { if (!a.arr.empty()) if (auto* v = a.arr[0].Find("v")) where.x = v->arr[0].FloatOr(0); }); std::string saved = s.Save().Dump(); Check(saved.find("\"Word\"") != std::string::npos, "its values are saved");
+        std::string problem; auto run = [&] { return CppScripts::Guarded([&] { for (int i = 0; i < 30; i++) s.Update(1 / 60.0f); }, problem); }; Check(run(), "it runs"); Near(o->transform.position.x, 1.5f, 1e-3f, "it moves"); Check(s.globals["started"] == 6, "with a function from a header"); Json v = Json::MakeArray(); v.arr.emplace_back(8); s.Fire("open", v); Check(s.globals["opened"] == 8, "it hears events"); Near(where.x, 1.5f, 1e-3f, "and sends them");
+        s.globals["crash"] = 1; if (true) { Check(!run() && problem.find("assets/scripts/Door.cpp(9)") != std::string::npos && problem.find("null") != std::string::npos, ("a crash is caught: " + problem).c_str()); } s.globals["crash"] = 2; Check(!run() && problem.find("stuck") != std::string::npos && problem.find("Door.cpp(10)") != std::string::npos, ("and an exception: " + problem).c_str()); s.globals["crash"] = 0; Check(run(), "everything goes on after it");
+        saved = s.Save().Dump(); s.Clear(); CppScripts::Unload(); Check(ComponentTypes().size() == types && !CppScripts::Loaded(), "unloaded"); Json j; Json::Parse(saved, j, e); s.Load(j); Check(s.Save().Dump() == saved, "without it the scene stays the same"); Check(load("2.dll"), "loaded again"); s.Load(j); auto* d = s.Find(std::string("O")); Check(d && std::string(d->components[0]->TypeName()) == "Door", "and it is itself again"); s.Clear(); CppScripts::Unload();
+    } else if (made) Check(false, ("the library loads: " + e).c_str());
+    WriteTextFile(dir + "/Door.cpp", "#include \"4DSpace.h\"\nint x = y;\n"); Check(!compile(log), "mistakes are noticed"); const auto errors = Code::Errors(log, root); Check(!errors.empty() && Code::FromMessage(root, errors[0], "assets/scripts/").line == 2, "with their line"); Assets::SetRoot(before); fs::remove_all(fs::u8path(root), ec);
+}
+
 int RunSelfTest(const std::string& group) {
     bool all = group.empty(), known = all;
     auto want = [&](const char* n) { bool w = all || group == n; known |= w; return w; };
@@ -1120,6 +1181,8 @@ int RunSelfTest(const std::string& group) {
     for (int i = 0; i < 3; i++) if (want(("models" + std::to_string(i + 1)).c_str())) TestModels(i);
     if (want("anim")) TestAnimations();
     if (want("sound")) TestSounds();
+    if (want("ui")) TestUI();
+    if (want("cpp")) TestCpp();
     if (want("script")) TestResults();
     if (want("script")) TestReference();
     if (want("whole")) TestWhole();

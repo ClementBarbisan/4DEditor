@@ -72,7 +72,7 @@ static void Frame() {
     ImGuiIO& io = ImGui::GetIO(); io.DisplaySize = ImVec2((float)cw, (float)ch); io.DisplayFramebufferScale = ImVec2((float)w / std::max((float)cw, 1.0f), (float)h / std::max((float)ch, 1.0f)); io.DeltaTime = std::max(dt, 0.0001f);
     ReadPads(); Input::NewFrame(nullptr); ImGui_ImplOpenGL3_NewFrame(); ImGui::NewFrame(); game->menu = !playing && game->scene.time > 0.5f; game->Update(dt, playing);
     if (RenderGame(game->renderer, game->target, game->scene, w, h)) Renderer::Copy(game->target.srv, 0, w, h, true);
-    DrawHud(ImGui::GetBackgroundDrawList(), ImVec2(0, 0), io.DisplaySize, game->scene, playing); if (controls) { ControlsPage(controls); if (!controls) ShowState(0, ""); } ImGui::Render(); glBindFramebuffer(GL_FRAMEBUFFER, 0); ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+    DrawHud(game->renderer, ImGui::GetBackgroundDrawList(), ImVec2(0, 0), io.DisplaySize, game->scene, playing); if (controls) { ControlsPage(controls); if (!controls) ShowState(0, ""); } ImGui::Render(); glBindFramebuffer(GL_FRAMEBUFFER, 0); ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
     cost += (emscripten_get_now() - now - cost) * 0.1;
 }
 double* FrameCost() { return &cost; }

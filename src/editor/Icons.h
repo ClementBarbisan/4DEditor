@@ -34,4 +34,5 @@
 #define ICON_CODE "\uE943"
 #define ICON_ANIMATION "\uE8B2"
 #define ICON_SOUND "\uE767"
+#define ICON_UI "\uE737"
 #define ICON_ERROR "\uEA39"

@@ -1,4 +1,5 @@
 #include "Animation.h"
+#include "Assets.h"
 #include "Scene.h"
 #include "Sound.h"
 #include "CustomShader.h"
@@ -6,6 +7,7 @@
 #include "Net.h"
 #include "Actions.h"
 #include "Script.h"
+#include "UI.h"
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
@@ -200,11 +202,13 @@ void Scene::Update(float dt) {
     std::vector<Component*> live;
     ForEach([&](GameObject& o) { if (o.ActiveInHierarchy()) for (auto& c : o.components) if (c->enabled) live.push_back(c.get()); });
     for (auto* c : live) if (!c->started) { c->started = true; c->Start(*this); }
+    UI::Update(*this, dt);
     if (!inputs) inputs = std::make_shared<InputTracker>();
-    for (auto& e : std::shared_ptr<InputTracker>(inputs)->Step(dt, gameInput)) {
+    for (auto& e : std::shared_ptr<InputTracker>(inputs)->Step(dt, Playing())) {
         if (scripts) Scripts::Input(*this, e);
         for (auto* c : live) if (!c->owner->destroyed) c->OnInput(*this, e);
     }
+    RunTimers(dt);
     for (auto* c : live) if (!c->owner->destroyed) c->Update(*this, dt);
     if (session && session == net) session->End(*this, dt);
     FlushDestroyed();
@@ -224,6 +228,7 @@ Json Scene::SaveObject(const GameObject& o) {
     Json comps = Json::MakeArray();
     for (auto& c : o.components) {
         Json cj = Json::MakeObject();
+        if (auto* m = dynamic_cast<MissingComponent*>(c.get())) { cj = m->data; for (auto& f : cj.obj) if (f.first == "enabled") f.second = Json(m->enabled); comps.arr.push_back(std::move(cj)); continue; }
         cj.Set("type", c->TypeName());
         cj.Set("enabled", c->enabled);
         SaveVisitor v(cj);
@@ -252,7 +257,10 @@ std::unique_ptr<GameObject> Scene::ReadObject(const Json& j, bool keepIds) {
         auto* t = cj.Find("type");
         std::string type = t ? t->str : "";
         Component* c = o->Add(type);
-        if (!c) { LOG_WARN("Unknown component '%s' on '%s' was skipped", type.c_str(), o->name.c_str()); continue; }
+        if (!c) {
+            LOG_WARN("Unknown component '%s' on '%s'. It does nothing, but its values are kept.", type.c_str(), o->name.c_str()); if (type.empty()) continue;
+            auto m = std::make_unique<MissingComponent>(); m->type = type; m->data = cj; m->owner = o.get(); if (auto* f = cj.Find("enabled")) m->enabled = f->BoolOr(true); o->components.push_back(std::move(m)); continue;
+        }
         if (auto* f = cj.Find("enabled")) c->enabled = f->BoolOr(true);
         LoadVisitor v(cj);
         c->Reflect(v);
@@ -262,6 +270,33 @@ std::unique_ptr<GameObject> Scene::ReadObject(const Json& j, bool keepIds) {
         o->children.back()->parent = o.get();
     }
     return o;
+}
+
+GameObject* Scene::SpawnPrefab(const std::string& prefab, const Vec4& position) {
+    std::string text, error; Json j; if (!Assets::SafeName(prefab) || !ReadTextFile(Assets::Root() + "/prefabs/" + prefab + ".prefab4d", text) || !Json::Parse(text, j, error)) { LOG_ERROR("There is no prefab named '%s'", prefab.c_str()); return nullptr; }
+    auto* o = Instantiate(j); o->SetWorldPosition(position); return o;
+}
+
+// ---------------------------------------------------------------- events and timers of C++ components
+
+bool Scene::Alive(uint64_t object, const Component* who) const { if (!who) return true; auto* o = Find(object); if (o && !o->destroyed) for (auto& c : o->components) if (c.get() == who) return true; return false; }
+void Scene::On(const std::string& e, Component* who, Listener call) { native.events["scene/" + e].push_back({ who ? who->owner->id : 0, who, std::move(call) }); }
+void Scene::On(const GameObject& o, const std::string& e, Component* who, Listener call) { native.events[std::to_string(o.id) + "/" + e].push_back({ who ? who->owner->id : 0, who, std::move(call) }); }
+void Scene::Fire(const std::string& e, const Json& a) { Scripts::Fire(*this, "scene/" + e, a); }
+void Scene::Fire(const GameObject& o, const std::string& e, const Json& a) { Scripts::Fire(*this, std::to_string(o.id) + "/" + e, a); }
+void Scene::After(float seconds, Component* who, std::function<void()> call) { native.timers.push_back({ who ? who->owner->id : 0, who, seconds, std::move(call) }); }
+bool Scene::HasListeners(const std::string& key) const { auto it = native.events.find(key); return it != native.events.end() && !it->second.empty(); }
+int Scene::CallListeners(const std::string& key, const Json& a) {
+    auto it = native.events.find(key); if (it == native.events.end()) return 0; if (native.depth >= 20) { LOG_ERROR("The event '%s' keeps firing itself", key.substr(key.find('/') + 1).c_str()); return 0; }
+    auto& list = it->second; list.erase(std::remove_if(list.begin(), list.end(), [&](auto& l) { return !Alive(l.object, l.who); }), list.end());
+    struct Depth { int& d; Depth(int& x) : d(x) { d++; } ~Depth() { d--; } } depth(native.depth); int n = 0; const auto now = list;        // the list may change while it runs
+    for (auto& l : now) if (Alive(l.object, l.who) && (!l.who || l.who->enabled)) { l.call(a); n++; }
+    return n;
+}
+void Scene::RunTimers(float dt) {
+    std::vector<Native::Timer> due; for (auto& t : native.timers) if ((t.left -= dt) <= 0) due.push_back(std::move(t));
+    if (due.empty()) return; native.timers.erase(std::remove_if(native.timers.begin(), native.timers.end(), [](auto& t) { return t.left <= 0; }), native.timers.end());
+    for (auto& t : due) if (Alive(t.object, t.who)) t.call();
 }
 
 GameObject* Scene::Instantiate(const Json& j, GameObject* parent) {
@@ -287,7 +322,7 @@ Json Scene::Save() const {
     return j;
 }
 
-void Scene::Clear() { Audio::StopScene(this, true, 0.05f); roots.clear(); index.clear(); indexStale = true; scripts.reset(); inputs.reset(); env = {}; name = "Untitled"; nextId = firstMade = 1; time = 0; score = 0; globals.clear(); nextScene.clear(); hud.clear(); }
+void Scene::Clear() { Audio::StopScene(this, true, 0.05f); native.events.clear(); native.timers.clear(); roots.clear(); index.clear(); indexStale = true; scripts.reset(); inputs.reset(); env = {}; name = "Untitled"; nextId = firstMade = 1; time = 0; score = 0; globals.clear(); nextScene.clear(); hud.clear(); const float width = ui.width, pixels = ui.pixels; ui = {}; ui.width = width; ui.pixels = pixels; }
 
 void Scene::Load(const Json& j) {
     Clear();

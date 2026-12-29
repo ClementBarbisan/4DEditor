@@ -42,7 +42,7 @@ std::vector<std::string> List();               // relative paths, sorted
 const ScriptInfo& Inspect(const std::string& name);                       // cached until the file changes
 ScriptInfo Check(const std::string& source, const std::string& name);     // syntax and declared properties
 void Fire(Scene& s, const std::string& event, const Json& arguments);      // from outside of scripts; event: "scene/<name>"
-int Send(GameObject& o, const std::string& function, const Json& arguments);      // calls it in every script on o that has it; returns how many
+int Send(Scene& s, GameObject& o, const std::string& function, const Json& arguments);      // calls it in every Lua script on o that has it, and OnMessage of the C++ components; returns how many Lua scripts
 void Input(Scene& s, const InputEvent& e);     // for the functions connected with input.on
 extern const char* const kTemplate;
 }

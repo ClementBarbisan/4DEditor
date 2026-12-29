@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Lets the library with a project's C++ scripts call the engine inside the editor and inside games: lists the engine's functions for the linker. -->
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <UsingTask TaskName="ListFunctions" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup><Objects ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" /><Output ParameterType="System.String" Required="true" /></ParameterGroup>
+    <Task><Using Namespace="System.IO" /><Using Namespace="System.Text" /><Using Namespace="System.Collections.Generic" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        var names = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var item in Objects) {
+            byte[] b = File.ReadAllBytes(item.ItemSpec); if (BitConverter.ToUInt16(b, 0) != 0x8664) { Log.LogError(item.ItemSpec + " has an unexpected format"); return false; }
+            int table = BitConverter.ToInt32(b, 8), count = BitConverter.ToInt32(b, 12), strings = table + count * 18;
+            for (int i = 0; i < count; i++) {
+                int at = table + i * 18, more = b[at + 17]; i += more;
+                if (BitConverter.ToInt16(b, at + 12) <= 0 || BitConverter.ToUInt16(b, at + 14) != 0x20 || b[at + 16] != 2) continue;      // only public functions that are defined here
+                int s = at, e; if (BitConverter.ToInt32(b, at) == 0) { s = strings + BitConverter.ToInt32(b, at + 4); e = s; while (b[e] != 0) e++; } else { e = s; while (e < s + 8 && b[e] != 0) e++; }
+                string n = Encoding.ASCII.GetString(b, s, e - s); if (n.StartsWith("FourDSpace")) { names.Add(n); continue; }
+                int end = n.IndexOf("@@"); if (n[0] != '?' || end < 0 || n.StartsWith("??$") || n.StartsWith("??_") || n.StartsWith("??@") || n.Contains("?A0x") || n.Contains("<lambda") || n.Contains("lua_State")) continue;
+                if (n.Substring(0, end + 2).Contains("@std@@") || n.Substring(0, end + 2).Contains("?$")) continue;      // what the library compiles for itself
+                names.Add(n);
+            }
+        }
+        var text = "EXPORTS\r\n" + string.Join("\r\n", names) + "\r\n"; if (!File.Exists(Output) || File.ReadAllText(Output) != text) File.WriteAllText(Output, text);
+      ]]></Code>
+    </Task>
+  </UsingTask>
+  <Target Name="ListEngineFunctions" AfterTargets="ClCompile" BeforeTargets="Link">
+    <ItemGroup><EngineObject Include="$(IntDir)%(EngineSource.Identity).obj" /></ItemGroup>
+    <ListFunctions Objects="@(EngineObject)" Output="$(IntDir)engine.def" />
+  </Target>
+  <ItemGroup>
+    <EngineSource Include="Scene;Components;Material;Mesh4D;Json;Log;Physics4D;Convex4D;Actions;Input;Animation;Skeleton;Model;Humanoid;Sound;Particles;CustomShader;Script;Results;Net;NetLink;VR;Room;Assets;Behaviours;CppScripts;UI" />
+  </ItemGroup>
+  <ItemDefinitionGroup><Link><ModuleDefinitionFile>$(IntDir)engine.def</ModuleDefinitionFile></Link></ItemDefinitionGroup>
+</Project>

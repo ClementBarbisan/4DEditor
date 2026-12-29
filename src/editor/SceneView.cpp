@@ -338,7 +338,7 @@ void Editor::GameView4(int i, ImVec2 pos, ImVec2 size) {
         if (focus && s.gameInput && !testControl && (ImGui::IsKeyPressed(ImGuiKey_Escape) || !Input::MouseCaptured())) { s.gameInput = false; Input::CaptureMouse(false); }
         if (focus && s.gameInput) ImGui::SetMouseCursor(ImGuiMouseCursor_None);
     }
-    DrawHud(dl, pos, size, s, s.gameInput); const int id = s.net ? s.net->me : 0; const Vec4 c = Net::ColorOf(id ? id : i + 1); const ImU32 color = ImGui::ColorConvertFloat4ToU32(ImVec4(c.x, c.y, c.z, 1));
+    DrawHud(*renderer, dl, pos, size, s, s.gameInput); const int id = s.net ? s.net->me : 0; const Vec4 c = Net::ColorOf(id ? id : i + 1); const ImU32 color = ImGui::ColorConvertFloat4ToU32(ImVec4(c.x, c.y, c.z, 1));
     const std::string text = "Player " + std::to_string(id ? id : i + 1) + (i ? "" : " (host)") + (s.net && s.net->state == NetSession::Ended ? "  not connected" : s.gameInput ? "  Esc releases the mouse" : "  Click to control"); const ImVec2 at = pos + ImVec2(em, size.y - em * 1.8f), n = ImGui::CalcTextSize(text.c_str());
     dl->AddRectFilled(at - ImVec2(6, 2), at + n + ImVec2(6, 3), IM_COL32(0, 0, 0, 130), 4); dl->AddText(at, color, text.c_str()); if (i == testFocus) dl->AddRect(pos, pos + size, color, 0.0f, 2.0f); dl->PopClipRect();
 }
@@ -360,6 +360,7 @@ void Editor::GamePanel() {
     else if (RenderGame(*renderer, gameRT, scene, (int)size.x, (int)size.y)) dl->AddImage((ImTextureID)(intptr_t)gameRT.srv.Get(), pos, pos + size);
     else dl->AddText(pos + size * 0.5f - ImVec2(120, 0), IM_COL32(200, 200, 200, 255), "No active Camera in the scene");
 
+    if (play == Play::Stopped) PlaceUI(pos, size, ImGui::IsItemHovered());
     if (vr) scene.gameInput = play == Play::Playing && VR::Get().focused;
     else if (play == Play::Playing) {
         if (testControl) scene.gameInput = true;
@@ -367,9 +368,9 @@ void Editor::GamePanel() {
         if (ImGui::IsItemClicked() && !scene.gameInput) { scene.gameInput = true; Input::CaptureMouse(true); }
         if (scene.gameInput && !testControl && (ImGui::IsKeyPressed(ImGuiKey_Escape) || !Input::MouseCaptured())) { scene.gameInput = false; Input::CaptureMouse(false); }
         if (scene.gameInput) ImGui::SetMouseCursor(ImGuiMouseCursor_None);
-        DrawHud(dl, pos, size, scene, scene.gameInput);
+        DrawHud(*renderer, dl, pos, size, scene, scene.gameInput);
         const char* t = scene.gameInput ? "Esc releases the mouse" : "Click to control the game";
-        dl->AddText(pos + ImVec2(ImGui::GetFontSize(), size.y - ImGui::GetFontSize() * 1.6f), IM_COL32(255, 255, 255, 190), t);
+        dl->AddText(pos + ImVec2(size.x - ImGui::CalcTextSize(t).x - ImGui::GetFontSize(), size.y - ImGui::GetFontSize() * 1.6f), IM_COL32(255, 255, 255, 190), t);
     }
     ImGui::End();
 }
