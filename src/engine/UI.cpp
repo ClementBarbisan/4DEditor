@@ -18,6 +18,7 @@ REGISTER_COMPONENT(UIBar, "UI");
 REGISTER_COMPONENT(UIButton, "UI");
 REGISTER_COMPONENT(UISlider, "UI");
 REGISTER_COMPONENT(UIToggle, "UI");
+REGISTER_COMPONENT(UIRadar, "UI");
 
 void UIElement::ReflectPlace(Visitor& v) {
     static const char* const names[] = { "Top left", "Top", "Top right", "Left", "Center", "Right", "Bottom left", "Bottom", "Bottom right" };
@@ -30,6 +31,23 @@ void UIBar::Reflect(Visitor& v) { v.Text("Game Value", value); v.Float("Amount",
 void UIButton::Reflect(Visitor& v) { v.Text("Text", text); v.Text("Event", event); v.SceneRef("Open Scene", scene); v.Float("Font Size", size, 0.5f, 4, 400); v.Color("Color", color); v.Color("Text Color", textColor); ReflectPlace(v); }
 void UISlider::Reflect(Visitor& v) { v.Text("Game Value", value); v.Float("Start", start, 0.01f); v.Float("Min", min, 0.01f); v.Float("Max", max, 0.01f); v.Text("Event", event); v.Color("Color", color); ReflectPlace(v); }
 void UIToggle::Reflect(Visitor& v) { v.Text("Text", text); v.Text("Game Value", value); v.Bool("Start", start); v.Text("Event", event); v.Float("Font Size", size, 0.5f, 4, 400); v.Color("Color", color); ReflectPlace(v); }
+void UIRadar::Reflect(Visitor& v) { v.Float("Range W", range, 0.1f, 0.5f, 1000); v.Float("Range Ahead", ahead, 0.1f, 0.5f, 1000); v.Float("Range Sides", sides, 0.1f, 0.1f, 1000); v.LayerRef("Only Layers", layers, true); v.Bool("Names", names); v.Color("Color", color); ReflectPlace(v); }
+std::vector<UIRadar::Mark> UIRadar::Marks(const Scene& s) const {
+    std::vector<Mark> r; Camera* cam = FindGameCamera(s); if (!cam) return r; const Camera4 view = cam->View(); const GameObject* me = cam->owner; while (me->parent) me = me->parent;
+    Vec4 up = Dot(s.env.gravity, s.env.gravity) > 1e-6f ? Normalize(-s.env.gravity) : Axis(1), ana = view.basis.Col(3); if (Dot(up - view.basis.Col(1), up - view.basis.Col(1)) > 3.9f) up = view.basis.Col(1);
+    Vec4 ahead4 = view.basis.Col(2); ahead4 -= up * Dot(ahead4, up); ahead4 -= ana * Dot(ahead4, ana); if (Dot(ahead4, ahead4) < 1e-4f) ahead4 = view.basis.Col(1) - up * Dot(view.basis.Col(1), up); if (Dot(ahead4, ahead4) < 1e-6f) return r; ahead4 = Normalize(ahead4); const Vec4 right = view.basis.Col(0);
+    s.ForEach([&](GameObject& o) {
+        auto* c = o.Get<Collider>(); if (!c || !c->enabled || c->shape == Collider::Terrain || !o.ActiveInHierarchy() || (!layers.empty() && !Collider::Listed(layers, c->layer))) return;
+        const Affine4 at = o.World(); const Vec4 d = at.t - view.pos; Vec4 half = c->size / 2; auto* m = o.Get<MeshRenderer>(); if (c->shape == Collider::Convex && m) if (auto* mesh = GetMesh(m->mesh)) half = mesh->halfExtent * c->size;
+        auto reach = [&](const Vec4& n) { float e = 0, big = 0; for (int i = 0; i < 4; i++) { e += std::fabs(half[i] * Dot(at.m.Col(i), n)); big = std::max(big, Length(at.m.Col(i))); } return c->shape == Collider::Hypersphere ? c->radius * big : e; };
+        const float w = Dot(d, ana), f = Dot(d, ahead4), rw = reach(ana), rf = reach(ahead4); Mark k{ w - rw, w + rw, f - rf, f + rf, 1, m ? m->Look().color : Vec4(0.8f, 0.8f, 0.85f, 1), &o, &o == me || o.IsDescendantOf(me) };
+        if (o.whole || o.WholeSource()) { const auto* x = o.WholeSource(); k.w0 += x->wholeFrom; k.w1 += x->wholeTo; }       // where it is seen, it is
+        if (k.w0 > range || k.w1 < -range || k.f0 > ahead || k.f1 < -ahead || (k.self && cam->owner != &o && cam->owner->IsDescendantOf(&o))) return;
+        const float high = std::max(std::fabs(Dot(d, up)) - reach(up), 0.0f), side = std::max(std::fabs(Dot(d, right)) - reach(right), 0.0f); if (!k.self && k.w0 <= 0 && k.w1 >= 0 && k.f0 <= 0 && k.f1 >= 0 && high > 0) return;       // the ground below, or a ceiling
+        if (k.self && &o == cam->owner) return; k.opacity = 1 - std::max(high, side) / sides; if (k.self) k.opacity = 1; if (k.opacity > 0.02f) r.push_back(k);
+    });
+    std::stable_sort(r.begin(), r.end(), [](const Mark& a, const Mark& b) { return (a.w1 - a.w0) * (a.f1 - a.f0) > (b.w1 - b.w0) * (b.f1 - b.f0); }); return r;      // small ones on top
+}
 
 float UI::Value(const Scene& s, const std::string& n, float otherwise) { if (n == "score") return (float)s.score; if (n == "time") return s.time; auto it = s.globals.find(n); return it == s.globals.end() ? otherwise : it->second; }
 void UI::SetValue(Scene& s, const std::string& n, float v) { if (n == "score") s.score = (int)std::lround(v); else if (!n.empty()) s.globals[n] = v; if (n == "volume") Audio::SetVolume(v); }      // so that a slider for it needs no script

@@ -88,6 +88,7 @@ struct BallLauncher : Component {
 
 // Calls events or functions when an action of Window > Input starts, goes on, completes or is cancelled.
 struct InputEvents : Component {
+    bool RunsPaused() const override { return true; }
     std::string action = "Jump", start, progress, complete, cancel; int call = 0;
     const char* TypeName() const override;
     void Reflect(Visitor& v) override;

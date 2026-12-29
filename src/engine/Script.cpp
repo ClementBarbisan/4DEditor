@@ -1,6 +1,10 @@
+#include "Navigation.h"
+#include "Layers.h"
 #include "Animation.h"
+#include "App.h"
 #include "Humanoid.h"
 #include "Results.h"
+#include "Saves.h"
 #include "Sound.h"
 #include "Model.h"
 #include "Net.h"
@@ -159,6 +163,7 @@ struct FieldVisitor : Visitor {
     void ScriptRef(const char* n, std::string& v) override { Text(n, v); }
     void SoundRef(const char* n, std::string& v) override { if (_stricmp(n, want)) return; if (value && *luaL_checkstring(L, value) && !Sounds::Find(lua_tostring(L, value))) luaL_error(L, "there is no sound named '%s'", lua_tostring(L, value)); Text(n, v); }
     void ClipRef(const char* n, std::string& v, bool model) override { if (_stricmp(n, want)) return; if (value && !model && *luaL_checkstring(L, value) && !Animations::Find(lua_tostring(L, value))) luaL_error(L, "there is no animation named '%s'", lua_tostring(L, value)); Text(n, v); }
+    void StatesRef(const char* n, std::string& v) override { if (_stricmp(n, want)) return; if (value && *luaL_checkstring(L, value) && !StateMachines::Find(lua_tostring(L, value))) luaL_error(L, "there are no animation states named '%s'", lua_tostring(L, value)); Text(n, v); }
     void ShaderRef(const char* n, std::string& v, bool full) override {
         if (_stricmp(n, want)) return;
         if (value && *luaL_checkstring(L, value)) { auto* s = Shaders::Find(lua_tostring(L, value)); if (!s || s->fullscreen != full) luaL_error(L, "there is no %s shader named '%s'", full ? "fullscreen" : "material", lua_tostring(L, value)); }
@@ -175,8 +180,14 @@ struct FieldVisitor : Visitor {
     }
 };
 void SyncShader(Component& c) { if (auto* m = dynamic_cast<Drawable*>(&c)) Shaders::Sync(m->shaderProperties, m->shader); else if (auto* e = dynamic_cast<FullscreenEffect*>(&c)) Shaders::Sync(e->properties, e->shader); }
+// "Collider", or "Collider 2" for the second one on the same object. Null if there is none.
+Component* TryComponent(GameObject& o, const char* type) {
+    std::string t = type; int n = 1; if (const size_t s = t.rfind(' '); s != std::string::npos && s + 1 < t.size() && t.find_first_not_of("0123456789", s + 1) == std::string::npos) { n = atoi(t.c_str() + s + 1); t.resize(s); }
+    t = CurrentTypeName(t.c_str()); for (auto& c : o.components) if (!c->removed && !_stricmp(c->TypeName(), t.c_str()) && --n == 0) return c.get(); return nullptr;
+}
+std::string NameOf(const GameObject& o, const Component& c) { int n = 0; for (auto& x : o.components) { if (!x->removed && !strcmp(x->TypeName(), c.TypeName())) n++; if (x.get() == &c) break; } return n > 1 ? c.TypeName() + (" " + std::to_string(n)) : c.TypeName(); }
 Component& FindComponent(lua_State* L, GameObject& o, const char* type) {
-    for (auto& c : o.components) if (!_stricmp(c->TypeName(), CurrentTypeName(type))) return *c;
+    if (auto* c = TryComponent(o, type)) return *c;
     luaL_error(L, "'%s' has no %s component", o.name.c_str(), type); return *o.components[0];
 }
 
@@ -193,8 +204,10 @@ int ObjPush(lua_State* L) { auto& o = Object(L, 1); auto& rb = Need<Rigidbody>(L
 int ObjEmit(lua_State* L) { auto& o = Object(L, 1); Need<ParticleSystem>(L, o, "ParticleSystem").Emit((int)std::clamp(luaL_checknumber(L, 2), 0.0, 100000.0)); return 0; }
 int ObjStartParticles(lua_State* L) { auto& o = Object(L, 1); auto& p = Need<ParticleSystem>(L, o, "ParticleSystem"); p.started = true; p.Restart(Runtime(L).scene->env, true); return 0; }
 int ObjStopParticles(lua_State* L) { auto& o = Object(L, 1); auto& p = Need<ParticleSystem>(L, o, "ParticleSystem"); p.started = true; p.emitting = false; return 0; }
-int ObjHas(lua_State* L) { auto& o = Object(L, 1); const char* t = CurrentTypeName(luaL_checkstring(L, 2)); bool f = false; for (auto& c : o.components) f |= !_stricmp(c->TypeName(), t); lua_pushboolean(L, f); return 1; }
-int ObjAdd(lua_State* L) { auto& o = Object(L, 1); const char* t = luaL_checkstring(L, 2); if (!o.Add(t)) return luaL_error(L, "there is no component type '%s'", t); return 0; }
+int ObjHas(lua_State* L) { auto& o = Object(L, 1); lua_pushboolean(L, TryComponent(o, luaL_checkstring(L, 2)) != nullptr); return 1; }
+int ObjAdd(lua_State* L) { auto& o = Object(L, 1); const char* t = luaL_checkstring(L, 2); auto* c = o.Add(t); if (!c) return luaL_error(L, "there is no component type '%s'", t); lua_pushstring(L, NameOf(o, *c).c_str()); return 1; }
+int ObjRemove(lua_State* L) { auto& o = Object(L, 1); auto* c = TryComponent(o, luaL_checkstring(L, 2)); if (c) o.Remove(*c); lua_pushboolean(L, c != nullptr); return 1; }
+int ObjComponents(lua_State* L) { auto& o = Object(L, 1); lua_newtable(L); int n = 0; for (auto& c : o.components) if (!c->removed) { lua_pushstring(L, NameOf(o, *c).c_str()); lua_rawseti(L, -2, ++n); } return 1; }
 int ObjGet(lua_State* L) {
     auto& o = Object(L, 1); auto& c = FindComponent(L, o, luaL_checkstring(L, 2)); const char* f = luaL_checkstring(L, 3);
     if (!_stricmp(f, "Enabled")) { lua_pushboolean(L, c.enabled); return 1; }
@@ -230,7 +243,7 @@ Json ToCpp(lua_State* L, int i) {
 int ObjSend(lua_State* L) {     // object:send("open", ...) calls open(...) in every script on that object that defines it
     auto& o = Object(L, 1); const char* f = luaL_checkstring(L, 2); int args = lua_gettop(L) - 2, calls = 0;
     auto& rt = Runtime(L);
-    std::vector<LuaScript*> targets; for (auto& c : o.components) if (auto* s = dynamic_cast<LuaScript*>(c.get())) if (s->env && s->runtime.get() == &rt && !s->failed) targets.push_back(s);
+    std::vector<LuaScript*> targets; for (auto& c : o.components) if (auto* s = dynamic_cast<LuaScript*>(c.get())) if (s->env && !s->removed && s->runtime.get() == &rt && !s->failed) targets.push_back(s);
     for (auto* s : targets) {
         lua_rawgeti(L, LUA_REGISTRYINDEX, s->env); lua_pushstring(L, f); lua_rawget(L, -2); lua_remove(L, -2);
         if (!lua_isfunction(L, -1)) { lua_pop(L, 1); continue; }
@@ -254,7 +267,7 @@ int ObjPlay(lua_State* L) {     // object:play("Walk" [, fade | { fade=, speed=,
         }
         lua_settop(L, top);
     }
-    if (!a) { a = o.Add<Animator>(); a->playOnStart = false; a->loop = Animator::Once; } std::string error;
+    if (!a) { a = o.Add<Animator>(); a->playOnStart = false; a->loop = Animator::Once; } if (!a->started) { a->started = true; a->Start(SceneOf(L)); } std::string error;      // otherwise its start, later in this frame or in the next one, would forget what plays
     if (!a->Play(clip, opt, error)) { std::string all; for (auto& n : a->ModelClips()) all += (all.empty() ? "" : ", ") + n; for (auto& n : Animations::List()) all += (all.empty() ? "" : ", ") + n; return luaL_error(L, "%s; there %s", error.c_str(), all.empty() ? "are none yet" : ("are: " + all).c_str()); }
     return 0;
 }
@@ -263,6 +276,25 @@ int ObjIsPlaying(lua_State* L) { auto* a = Object(L, 1).Get<Animator>(); lua_pus
 int ObjAnimations(lua_State* L) {
     auto& o = Object(L, 1); Animator temp; temp.owner = &o; Animator* a = o.Get<Animator>(); auto all = (a ? a : &temp)->ModelClips(); for (auto& n : Animations::List()) all.push_back(n);
     lua_newtable(L); for (size_t i = 0; i < all.size(); i++) { lua_pushstring(L, all[i].c_str()); lua_rawseti(L, -2, (lua_Integer)i + 1); } return 1;
+}
+
+int ObjSeek(lua_State* L) {     // object:seek("Walk", 1.5)
+    auto* a = Object(L, 1).Get<Animator>(); const char* c = luaL_checkstring(L, 2); const float t = (float)luaL_checknumber(L, 3); lua_pushboolean(L, a && a->Seek(c, t)); return 1;
+}
+int ObjAnimationTime(lua_State* L) { auto* a = Object(L, 1).Get<Animator>(); float t = 0, n = 0; if (!a || !a->At(luaL_optstring(L, 2, ""), t, n)) { lua_pushnil(L); return 1; } lua_pushnumber(L, t); lua_pushnumber(L, n); return 2; }
+
+// Animation states. The Animator can be on the object, or on a part of it such as the model of a player.
+Animator* StatesOf(GameObject& o) { if (auto* a = o.Get<Animator>(); a && !a->states.empty()) return a; for (auto& c : o.children) if (!c->destroyed) if (auto* a = StatesOf(*c)) return a; return nullptr; }
+Animator& NeedStates(lua_State* L) { auto& o = Object(L, 1); auto* a = StatesOf(o); if (!a) luaL_error(L, "'%s' has no Animator with states", o.name.c_str()); if (!a->started) { a->started = true; a->Start(SceneOf(L)); } return *a; }
+int ObjState(lua_State* L) { auto* a = StatesOf(Object(L, 1)); if (a && !a->State().empty()) lua_pushstring(L, a->State().c_str()); else lua_pushnil(L); return 1; }
+int ObjSetState(lua_State* L) { auto& a = NeedStates(L); const char* n = luaL_checkstring(L, 2); const float f = (float)luaL_optnumber(L, 3, a.fade); bool ok; { std::string e; ok = a.Enter(n, std::max(f, 0.0f), e); if (!ok) lua_pushstring(L, e.c_str()); } return ok ? 0 : lua_error(L); }
+int ObjAnimationValue(lua_State* L) {
+    auto& a = NeedStates(L); const char* n = luaL_checkstring(L, 2); auto* m = StateMachines::Find(a.states); const int kind = m ? m->KindOf(n) : -1; if (kind < 0) return luaL_error(L, "the animation states have no value named '%s'", n);
+    if (kind == StateMachine::Number) lua_pushnumber(L, a.Value(n)); else lua_pushboolean(L, a.Value(n) != 0); return 1;
+}
+int ObjSetAnimationValue(lua_State* L) {      // (name [, value]); without a value: on, for triggers
+    auto& a = NeedStates(L); const char* n = luaL_checkstring(L, 2); const float x = lua_isnoneornil(L, 3) ? 1 : lua_isboolean(L, 3) ? (float)lua_toboolean(L, 3) : (float)luaL_checknumber(L, 3);
+    bool ok; { std::string e; ok = a.SetValue(n, x, e); if (!ok) lua_pushstring(L, e.c_str()); } return ok ? 0 : lua_error(L);
 }
 
 // ---------------------------------------------------------------- sounds
@@ -317,11 +349,22 @@ bool Aim(lua_State* L, int i, Vec4& at) { if (lua_isnoneornil(L, i)) return fals
 int ObjBone(lua_State* L) { const int b = Part(L, 2); auto* f = FigureOf(Object(L, 1)); Vec4 at; if (!f || !BonePlace(*f, b, at)) lua_pushnil(L); else Push(L, at); return 1; }
 int ObjLook(lua_State* L) { auto& h = Figure(L); Vec4 at; const bool on = Aim(L, 2, at); h.Aim(h.look, on ? &at : nullptr); return 0; }
 int ObjReach(lua_State* L) { const int b = Part(L, 2); if (b != Human::LeftHand && b != Human::RightHand) return luaL_error(L, "only the Left Hand and the Right Hand can reach for something"); auto& h = Figure(L); Vec4 at; const bool on = Aim(L, 3, at); h.Aim(h.hands[b == Human::RightHand], on ? &at : nullptr); return 0; }
+GameObject* WithBones(GameObject& o) { if (BonesOf(o)) return &o; for (auto& c : o.children) if (!c->destroyed) if (auto* r = WithBones(*c)) return r; return nullptr; }
+int ObjAttach(lua_State* L) {   // object:attach(figure, "Right Hand" [, jump])
+    auto &o = Object(L, 1), &to = Object(L, 2); const char* n = luaL_checkstring(L, 3); auto* m = WithBones(to); if (!m) return luaL_error(L, "neither '%s' nor anything below it has bones", to.name.c_str());
+    auto& s = BonesOf(*m)->skeleton; int b = Human::Find(n); if (b >= 0) b = s.human[b]; if (b < 0) for (size_t i = 0; i < s.bones.size(); i++) if (!_stricmp(s.bones[i].name.c_str(), n)) { b = (int)i; break; }
+    if (b < 0) return luaL_error(L, "'%s' has no bone named '%s'", m->name.c_str(), n); if (!AttachToBone(SceneOf(L), o, *m, b, lua_isnoneornil(L, 4) || lua_toboolean(L, 4))) return luaL_error(L, "'%s' cannot be attached to '%s'", o.name.c_str(), m->name.c_str()); return 0;
+}
+int ObjDetach(lua_State* L) { lua_pushboolean(L, ReleaseFromBone(SceneOf(L), Object(L, 1))); return 1; }
 bool InNet(Scene& s) { return s.net && s.net->state == NetSession::Running; }
 int ObjTouching(lua_State* L); int ObjIsTouching(lua_State* L); int ObjEvent(lua_State* L);
-static const luaL_Reg kMethods[] = { { "move", ObjMove }, { "rotate", ObjRotate }, { "destroy", ObjDestroy }, { "exists", ObjExists }, { "distance_to", ObjDistance }, { "see_whole", ObjSeeWhole }, { "bone", ObjBone }, { "look", ObjLook }, { "reach", ObjReach }, { "push", ObjPush }, { "emit", ObjEmit }, { "start_particles", ObjStartParticles }, { "stop_particles", ObjStopParticles },
-        { "play", ObjPlay }, { "stop_animation", ObjStopAnimation }, { "is_playing", ObjIsPlaying }, { "animations", ObjAnimations }, { "play_sound", ObjPlaySound }, { "stop_sound", ObjStopSound },
-        { "has", ObjHas }, { "add", ObjAdd }, { "get", ObjGet }, { "set", ObjSet }, { "find_child", ObjFindChild }, { "children", ObjChildren }, { "send", ObjSend }, { "touching", ObjTouching }, { "is_touching", ObjIsTouching }, { "event", ObjEvent } };
+Navigator& Guide(lua_State* L) { return Need<Navigator>(L, Object(L, 1), "Navigator"); }
+int ObjGoTo(lua_State* L) { auto& n = Guide(L); if (luaL_testudata(L, 2, "object")) n.GoTo(Object(L, 2)); else n.GoTo(ToVec(L, 2)); return 0; }
+int ObjStopGoing(lua_State* L) { Guide(L).Stop(); return 0; }
+int ObjIsGoing(lua_State* L) { auto* n = Object(L, 1).Get<Navigator>(); lua_pushboolean(L, n && n->Going()); return 1; }
+static const luaL_Reg kMethods[] = { { "move", ObjMove }, { "rotate", ObjRotate }, { "destroy", ObjDestroy }, { "exists", ObjExists }, { "distance_to", ObjDistance }, { "see_whole", ObjSeeWhole }, { "bone", ObjBone }, { "attach", ObjAttach }, { "go_to", ObjGoTo }, { "stop_going", ObjStopGoing }, { "is_going", ObjIsGoing }, { "detach", ObjDetach }, { "look", ObjLook }, { "reach", ObjReach }, { "push", ObjPush }, { "emit", ObjEmit }, { "start_particles", ObjStartParticles }, { "stop_particles", ObjStopParticles },
+        { "play", ObjPlay }, { "stop_animation", ObjStopAnimation }, { "is_playing", ObjIsPlaying }, { "animations", ObjAnimations }, { "seek", ObjSeek }, { "animation_time", ObjAnimationTime }, { "animation_state", ObjState }, { "set_animation_state", ObjSetState }, { "animation_value", ObjAnimationValue }, { "set_animation_value", ObjSetAnimationValue }, { "play_sound", ObjPlaySound }, { "stop_sound", ObjStopSound },
+        { "has", ObjHas }, { "add", ObjAdd }, { "remove", ObjRemove }, { "components", ObjComponents }, { "get", ObjGet }, { "set", ObjSet }, { "find_child", ObjFindChild }, { "children", ObjChildren }, { "send", ObjSend }, { "touching", ObjTouching }, { "is_touching", ObjIsTouching }, { "event", ObjEvent } };
 int ObjIndex(lua_State* L) {
     const char* k = luaL_checkstring(L, 2);
     for (auto& m : kMethods) if (!strcmp(k, m.name)) { lua_pushcfunction(L, m.func); return 1; }
@@ -337,6 +380,7 @@ int ObjIndex(lua_State* L) {
     else if (is("rotation")) { Angles6 a = ToAngles(o.transform.rotation); lua_newtable(L); for (int i = 0; i < 6; i++) { lua_pushnumber(L, a.a[i]); lua_setfield(L, -2, kPlaneNames[i]); } }
     else if (is("parent")) Push(L, o.parent);
     else if (is("velocity")) Push(L, Need<Rigidbody>(L, o, "Rigidbody").velocity);
+    else if (is("spin")) { auto& r = Need<Rigidbody>(L, o, "Rigidbody"); lua_newtable(L); for (int i = 0; i < 6; i++) { lua_pushnumber(L, r.started ? r.angular.b[i] / kDeg : r.startSpin.a[i]); lua_setfield(L, -2, kPlaneNames[i]); } }
     else if (is("grounded")) lua_pushboolean(L, Need<Rigidbody>(L, o, "Rigidbody").grounded);
     else if (is("color")) Push(L, Need<Drawable>(L, o, "MeshRenderer").Look().color);
     else if (is("material")) lua_pushstring(L, Need<Drawable>(L, o, "MeshRenderer").material.c_str());
@@ -357,7 +401,16 @@ int ObjNewIndex(lua_State* L) {
         for (int i = 0; i < 6; i++) { if (lua_getfield(L, 3, kPlaneNames[i]) != LUA_TNIL) a.a[i] = (float)luaL_checknumber(L, -1); lua_pop(L, 1); }
         o.transform.rotation = FromAngles(a);
     }
-    else if (is("velocity")) Need<Rigidbody>(L, o, "Rigidbody").velocity = ToVec(L, 3);
+    else if (is("velocity")) { auto& r = Need<Rigidbody>(L, o, "Rigidbody"); const Vec4 v = ToVec(L, 3); r.velocity = v; if (!r.started) r.startVelocity = v; }      // a body that was just made takes its start values in the next frame
+    else if (is("spin")) {
+        auto& r = Need<Rigidbody>(L, o, "Rigidbody"); luaL_checktype(L, 3, LUA_TTABLE); Angles6 a;
+        for (int i = 0; i < 6; i++) { if (lua_getfield(L, 3, kPlaneNames[i]) != LUA_TNIL) a.a[i] = (float)luaL_checknumber(L, -1); lua_pop(L, 1); }
+        for (int i = 0; i < 6; i++) r.angular.b[i] = a.a[i] * kDeg; if (!r.started) r.startSpin = a;
+    }
+    else if (is("parent")) {
+        GameObject* p = lua_isnil(L, 3) ? nullptr : &Object(L, 3); auto& s = SceneOf(L); if (p && InNet(s) && s.net->NetIdOf(o)) return luaL_error(L, "'%s' is shared with other players, so it cannot have a parent", o.name.c_str());
+        if (p == &o || (p && p->IsDescendantOf(&o))) return luaL_error(L, "'%s' cannot be below itself", o.name.c_str()); if (p != o.parent) s.Reparent(o, p);
+    }
     else if (is("color")) { Vec4 c = ToVec(L, 3); auto& m = Need<Drawable>(L, o, "MeshRenderer"); m.MakeUnique(); m.color = c; }
     else if (is("material")) { const char* n = luaL_optstring(L, 3, ""); if (*n && !Materials::Find(n)) return luaL_error(L, "there is no material named '%s'", n); Need<Drawable>(L, o, "MeshRenderer").material = n; }
     else if (is("mesh")) { const char* m = luaL_checkstring(L, 3); if (!GetMesh(m)) return luaL_error(L, "there is no mesh named '%s'", m); Need<MeshRenderer>(L, o, "MeshRenderer").mesh = m; }
@@ -379,13 +432,14 @@ void ReadOptions(lua_State* L, int i, QueryFilter& f, float* radius, Mat4* rotat
             else for (lua_Integer n = 1; lua_rawgeti(L, v, n) != LUA_TNIL; n++) { if (auto* o = TryObject(L, lua_gettop(L))) f.ignore.push_back(o); lua_settop(L, v); }
         }
         else if (k == "triggers") f.triggers = lua_toboolean(L, v);
+        else if (k == "layers") f.layers = luaL_checkstring(L, v); else if (k == "not_layers") f.notLayers = luaL_checkstring(L, v);
         else if (k == "radius" && radius) *radius = std::max(0.0f, (float)luaL_checknumber(L, v));
         else if (k == "rotation" && rotation) {
             luaL_checktype(L, v, LUA_TTABLE); Angles6 a;
             for (int p = 0; p < 6; p++) { if (lua_getfield(L, v, kPlaneNames[p]) != LUA_TNIL) a.a[p] = (float)luaL_checknumber(L, -1); lua_settop(L, v); }
             *rotation = FromAngles(a);
         }
-        else luaL_error(L, "unknown option '%s'; this function knows ignore, triggers%s%s", k.c_str(), radius ? ", radius" : "", rotation ? ", rotation" : "");
+        else luaL_error(L, "unknown option '%s'; this function knows ignore, triggers, layers, not_layers%s%s", k.c_str(), radius ? ", radius" : "", rotation ? ", rotation" : "");
     }
     lua_settop(L, top);
 }
@@ -409,6 +463,23 @@ int PhysOverlapSphere(lua_State* L) { Vec4 c = ToVec(L, 1); float r = (float)lua
 int PhysOverlapBox(lua_State* L) { Vec4 c = ToVec(L, 1), s = ScaleArg(L, 2); QueryFilter f; Mat4 r; ReadOptions(L, 3, f, nullptr, &r); PushList(L, OverlapBox(SceneOf(L), c, s, r, f)); return 1; }
 int ObjTouching(lua_State* L) { auto& o = Object(L, 1); Need<Collider>(L, o, "Collider"); PushList(L, Touching(SceneOf(L), o)); return 1; }
 int ObjIsTouching(lua_State* L) { auto &a = Object(L, 1), &b = Object(L, 2); Need<Collider>(L, a, "Collider"); Need<Collider>(L, b, "Collider"); lua_pushboolean(L, AreTouching(SceneOf(L), a, b)); return 1; }
+
+int PhysLayersCollide(lua_State* L) {           // (a, b [, on]): whether two collision layers collide; changes it until the game ends
+    const char *a = luaL_checkstring(L, 1), *b = luaL_checkstring(L, 2); if (!lua_isnoneornil(L, 3)) Layers::Set(a, b, lua_toboolean(L, 3)); lua_pushboolean(L, Layers::Collide(a, b)); return 1;
+}
+int PhysPath(lua_State* L) {                    // (from, to [, options]): list of places, and whether it leads all the way
+    Vec4 from, to; if (!Aim(L, 1, from) || !Aim(L, 2, to)) return luaL_error(L, "say from where to where: two objects or places"); PathOptions o; for (int i : { 1, 2 }) if (luaL_testudata(L, i, "object")) { auto& x = Object(L, i); o.ignore.push_back(&x); if (i == 1) o.as = x.Get<Collider>(); }
+    if (!lua_isnoneornil(L, 3)) {
+        luaL_checktype(L, 3, LUA_TTABLE); lua_settop(L, 3);
+        for (lua_pushnil(L); lua_next(L, 3); lua_settop(L, 4)) {
+            const std::string k = lua_type(L, 4) == LUA_TSTRING ? lua_tostring(L, 4) : "?"; auto number = [&](float low) { return std::max(low, (float)luaL_checknumber(L, 5)); };
+            if (k == "radius") o.radius = number(0.01f); else if (k == "height") o.height = number(0.02f); else if (k == "step") o.step = number(0); else if (k == "cell") o.cell = number(0.1f); else if (k == "fly") o.fly = lua_toboolean(L, 5); else if (k == "along_w") o.alongW = lua_toboolean(L, 5);
+            else if (k == "ignore") { if (!lua_istable(L, 5)) { if (auto* x = TryObject(L, 5)) o.ignore.push_back(x); } else for (lua_Integer n = 1; lua_rawgeti(L, 5, n) != LUA_TNIL; n++) { if (auto* x = TryObject(L, 6)) o.ignore.push_back(x); lua_settop(L, 5); } }
+            else return luaL_error(L, "unknown option '%s'; physics.path knows radius, height, step, cell, fly, along_w, ignore", k.c_str());
+        }
+    }
+    const Path p = FindPath(SceneOf(L), from, to, o); lua_newtable(L); for (size_t i = 0; i < p.points.size(); i++) { Push(L, p.points[i]); lua_rawseti(L, -2, (lua_Integer)i + 1); } lua_pushboolean(L, p.complete); return 2;
+}
 
 // ---------------------------------------------------------------- events
 using EventRef = std::shared_ptr<ScriptEvent>;
@@ -444,7 +515,7 @@ int EventFire(lua_State* L) {                   // event:fire(...) or event(...)
     std::vector<int> ids; for (auto& l : e->listeners) ids.push_back(l.id);        // the list may change while it runs
     for (int id : ids) {
         auto it = std::find_if(e->listeners.begin(), e->listeners.end(), [&](auto& l) { return l.id == id; });
-        if (it == e->listeners.end() || it->owner->failed || it->owner->owner->destroyed) continue;
+        if (it == e->listeners.end() || it->owner->failed || it->owner->removed || it->owner->owner->destroyed) continue;
         LuaScript* c = it->owner; luaL_checkstack(L, args + 4, "too many arguments"); lua_rawgeti(L, LUA_REGISTRYINDEX, it->function);
         if (it->once) Remove(L, *e, id);
         for (int i = 0; i < args; i++) lua_pushvalue(L, 2 + i);
@@ -536,6 +607,9 @@ int SceneFindAll(lua_State* L) { std::string n = luaL_checkstring(L, 1); std::ve
 int SceneLoad(lua_State* L) { SceneOf(L).LoadScene(luaL_checkstring(L, 1)); return 0; }
 int SceneTime(lua_State* L) { lua_pushnumber(L, SceneOf(L).time); return 1; }
 int SceneName(lua_State* L) { lua_pushstring(L, SceneOf(L).name.c_str()); return 1; }
+int SceneGet(lua_State* L) { const char* f = luaL_checkstring(L, 1); FieldVisitor v(L, f, 0); SceneOf(L).env.Reflect(v); return v.found ? 1 : luaL_error(L, "scenes have no setting '%s'", f); }
+int SceneSet(lua_State* L) { const char* f = luaL_checkstring(L, 1); luaL_checkany(L, 2); FieldVisitor v(L, f, 2); SceneOf(L).env.Reflect(v); return v.found ? 0 : luaL_error(L, "scenes have no setting '%s'", f); }
+int SceneLabel(lua_State* L) { lua_settop(L, 3); const char* t = luaL_tolstring(L, 1, nullptr); Vec4 at; if (!Aim(L, 2, at)) return luaL_error(L, "say where the text belongs: an object or a place"); SceneOf(L).labels.push_back({ at, t, lua_isnoneornil(L, 3) ? Vec4(1, 1, 1, 1) : ToVec(L, 3) }); return 0; }
 int SceneSpawn(lua_State* L) {
     Scene& s = SceneOf(L); luaL_checktype(L, 1, LUA_TTABLE); lua_settop(L, 1);
     auto field = [&](const char* k) { lua_settop(L, 1); return lua_getfield(L, 1, k) != LUA_TNIL; };
@@ -627,6 +701,48 @@ int InputOn(lua_State* L) {
     lua_settop(L, 1); return 1;
 }
 int InputMouse(lua_State* L) { float x = 0, y = 0; if (SceneOf(L).Playing()) Input::MouseDelta(x, y); lua_pushnumber(L, x); lua_pushnumber(L, y); return 2; }
+// Materials that objects share. What a script changes lasts until the game ends.
+int MaterialList(lua_State* L) { lua_newtable(L); int n = 0; for (auto& x : Materials::List()) { lua_pushstring(L, x.c_str()); lua_rawseti(L, -2, ++n); } return 1; }
+int MaterialField(lua_State* L, bool set) {
+    const char *n = luaL_checkstring(L, 1), *f = luaL_checkstring(L, 2); Surface* s = set ? Materials::Change(n) : Materials::Find(n); if (!s) return luaL_error(L, "there is no material named '%s'", n);
+    Shaders::Sync(s->shaderProperties, s->shader); FieldVisitor v(L, f, set ? 3 : 0); if (set) luaL_checkany(L, 3); s->Reflect(v); return !v.found ? luaL_error(L, "materials have no field '%s'", f) : set ? 0 : 1;
+}
+int MaterialGet(lua_State* L) { return MaterialField(L, false); }
+int MaterialSet(lua_State* L) { return MaterialField(L, true); }
+
+// Saved games. Lists and tables with names, numbers, texts, true or false, and vec4.
+Json ToSaved(lua_State* L, int i, int depth) {
+    i = lua_absindex(L, i); luaL_checkstack(L, 8, "too much to save"); if (depth > 32) luaL_error(L, "this table is nested too deeply to be saved, or contains itself");
+    switch (lua_type(L, i)) {
+    case LUA_TBOOLEAN: return Json((bool)lua_toboolean(L, i)); case LUA_TNUMBER: { const double n = lua_tonumber(L, i); if (!std::isfinite(n)) luaL_error(L, "this number is not finite and cannot be saved"); return Json(n); }
+    case LUA_TSTRING: { size_t n; const char* t = lua_tolstring(L, i, &n); return Json(std::string(t, n)); }
+    case LUA_TTABLE: {
+        const size_t n = lua_rawlen(L, i); Json r = n ? Json::MakeArray() : Json::MakeObject(); for (size_t k = 1; k <= n; k++) { lua_rawgeti(L, i, (lua_Integer)k); if (lua_isnil(L, -1)) luaL_error(L, "a list that is saved cannot have gaps"); r.arr.push_back(ToSaved(L, -1, depth + 1)); lua_pop(L, 1); }
+        for (lua_pushnil(L); lua_next(L, i); lua_pop(L, 1)) if (lua_type(L, -2) == LUA_TSTRING && !n) r.Set(lua_tostring(L, -2), ToSaved(L, -1, depth + 1)); else if (!n || !lua_isinteger(L, -2) || lua_tointeger(L, -2) < 1 || (size_t)lua_tointeger(L, -2) > n) luaL_error(L, "a table that is saved is a list, or has names as keys, not both");
+        return r;
+    }
+    default: if (luaL_testudata(L, i, "vec4")) { const Vec4 v = ToVec(L, i); Json r = Json::MakeObject(), a = Json::MakeArray(); for (int k = 0; k < 4; k++) a.arr.push_back(v[k]); r.Set("v", a); return r; }
+    }
+    if (luaL_testudata(L, i, "object")) luaL_error(L, "objects cannot be saved; save what you need to know about them, such as name and position"); luaL_error(L, "a %s cannot be saved", luaL_typename(L, i)); return Json();
+}
+void PushSaved(lua_State* L, const Json& j) {
+    luaL_checkstack(L, 8, "too much was saved");
+    if (j.type == Json::Array) { lua_newtable(L); for (size_t i = 0; i < j.arr.size(); i++) { PushSaved(L, j.arr[i]); lua_rawseti(L, -2, (lua_Integer)i + 1); } return; } auto* v = j.Find("v");
+    if (j.type != Json::Object || (j.obj.size() == 1 && v && v->type == Json::Array && v->arr.size() == 4)) { PushJson(L, j); return; } lua_newtable(L); for (auto& f : j.obj) { PushSaved(L, f.second); lua_setfield(L, -2, f.first.c_str()); }
+}
+const char* SaveName(lua_State* L) { const char* n = luaL_checkstring(L, 1); if (!Saves::GoodName(n)) luaL_error(L, "'%s' cannot be the name of a saved game. Use letters, digits, spaces, - and _", n); return n; }
+int SaveWrite(lua_State* L) { const char* n = SaveName(L); luaL_checkany(L, 2); if (lua_isnil(L, 2)) return luaL_error(L, "there is nothing to save; saves.delete removes a saved game"); std::string e; const bool ok = Saves::Write(n, ToSaved(L, 2, 0), e); return Answer(L, ok, e); }
+int SaveRead(lua_State* L) { Json j; std::string e; if (Saves::Read(SaveName(L), j, e)) { PushSaved(L, j); return 1; } lua_pushnil(L); if (e.empty()) return 1; lua_pushstring(L, e.c_str()); return 2; }
+int SaveList(lua_State* L) { lua_newtable(L); int n = 0; for (auto& x : Saves::List()) { lua_pushstring(L, x.c_str()); lua_rawseti(L, -2, ++n); } return 1; }
+int SaveDelete(lua_State* L) { lua_pushboolean(L, Saves::Delete(SaveName(L))); return 1; }
+
+// The program itself.
+int AppQuit(lua_State*) { App::Quit(); return 0; }
+int AppPause(lua_State* L) { auto& s = SceneOf(L); if (!lua_isnoneornil(L, 1)) s.paused = lua_toboolean(L, 1); lua_pushboolean(L, s.Stopped()); return 1; }
+int AppSpeed(lua_State* L) { auto& s = SceneOf(L); if (!lua_isnoneornil(L, 1)) { const double v = luaL_checknumber(L, 1); if (!(v >= 0 && v <= 10)) return luaL_error(L, "the speed is a number from 0 to 10; 1 is normal"); s.speed = (float)v; } lua_pushnumber(L, s.speed); return 1; }
+int AppTime(lua_State* L) { lua_pushnumber(L, SceneOf(L).clock); return 1; }
+int AppFullscreen(lua_State* L) { if (!lua_isnoneornil(L, 1)) App::SetFullscreen(lua_toboolean(L, 1)); lua_pushboolean(L, App::Fullscreen()); return 1; }
+int AppSize(lua_State* L) { if (!lua_isnoneornil(L, 1)) App::SetWindow((int)std::clamp(luaL_checknumber(L, 1), 1.0, 1e5), (int)std::clamp(luaL_checknumber(L, 2), 1.0, 1e5)); auto& u = SceneOf(L).ui; int w = 0, h = 0; App::Size(w, h); if (!w) { h = (int)std::lround(u.pixels); w = (int)std::lround(u.width * u.pixels / 1080); } lua_pushinteger(L, w); lua_pushinteger(L, h); return 2; }
 int GameIndex(lua_State* L) {   // game.score and any other game.name = number, kept when scenes change
     Scene& s = SceneOf(L); std::string k = luaL_checkstring(L, 2);
     if (k == "score") { lua_pushinteger(L, s.score); return 1; }
@@ -725,7 +841,7 @@ ScriptRuntime::ScriptRuntime(Scene* s) : scene(s) {
 
     static const luaL_Reg vec[] = { { "__add", VecAdd }, { "__sub", VecSub }, { "__mul", VecMul }, { "__div", VecDiv }, { "__unm", VecNeg }, { "__eq", VecEq }, { "__tostring", VecStr }, { "__index", VecIndex }, { "__newindex", VecNewIndex }, { nullptr, nullptr } };
     static const luaL_Reg obj[] = { { "__index", ObjIndex }, { "__newindex", ObjNewIndex }, { "__eq", ObjEq }, { "__tostring", ObjStr }, { nullptr, nullptr } };
-    static const luaL_Reg sc[] = { { "find", SceneFind }, { "find_all", SceneFindAll }, { "load", SceneLoad }, { "spawn", SceneSpawn }, { "spawn_prefab", SceneSpawnPrefab }, { "time", SceneTime }, { "name", SceneName }, { nullptr, nullptr } };
+    static const luaL_Reg sc[] = { { "find", SceneFind }, { "find_all", SceneFindAll }, { "load", SceneLoad }, { "spawn", SceneSpawn }, { "spawn_prefab", SceneSpawnPrefab }, { "time", SceneTime }, { "get", SceneGet }, { "set", SceneSet }, { "label", SceneLabel }, { "name", SceneName }, { nullptr, nullptr } };
     static const luaL_Reg in[] = { { "down", InputDown }, { "pressed", InputPressed }, { "mouse", InputMouse }, { "value", InputValue }, { "label", InputLabel }, { "bindings", InputBindings }, { "bind", InputBind }, { "any", InputAny }, { "w_mode", InputWMode }, { "on", InputOn }, { nullptr, nullptr } };
     static const luaL_Reg vr[] = { { "active", VrActive }, { "head", VrHead }, { "hand", VrHand }, { "aim", VrAim }, { "trigger", VrTrigger }, { "grip", VrGrip }, { "stick", VrStick }, { "button", VrButton }, { "vibrate", VrVibrate }, { "is_bare", VrBare }, { "passthrough", VrPassthrough }, { "room", VrRoom }, { "scan_room", VrScan }, { "pinch", VrPinch }, { "finger", VrFinger }, { nullptr, nullptr } };
     luaL_newlib(L, vr); lua_setglobal(L, "vr");
@@ -733,7 +849,7 @@ ScriptRuntime::ScriptRuntime(Scene* s) : scene(s) {
     auto meta = [&](const char* n, const luaL_Reg* f) { luaL_newmetatable(L, n); luaL_setfuncs(L, f, 0); lua_pushboolean(L, 0); lua_setfield(L, -2, "__metatable"); };
     static const luaL_Reg ev[] = { { "__index", EventIndex }, { "__call", EventFire }, { "__eq", EventEq }, { "__tostring", EventStr }, { "__gc", EventGc }, { nullptr, nullptr } };
     static const luaL_Reg cn[] = { { "__gc", ConnectionGc }, { "disconnect", Disconnect }, { nullptr, nullptr } };
-    static const luaL_Reg ph[] = { { "raycast", PhysRaycast }, { "raycast_all", PhysRaycastAll }, { "overlap_sphere", PhysOverlapSphere }, { "overlap_box", PhysOverlapBox }, { nullptr, nullptr } };
+    static const luaL_Reg ph[] = { { "raycast", PhysRaycast }, { "raycast_all", PhysRaycastAll }, { "overlap_sphere", PhysOverlapSphere }, { "overlap_box", PhysOverlapBox }, { "path", PhysPath }, { "layers_collide", PhysLayersCollide }, { nullptr, nullptr } };
     static const luaL_Reg sn[] = { { "play", SoundPlay }, { "stop_all", SoundStopAll }, { "volume", SoundVolume }, { "list", SoundList }, { nullptr, nullptr } }, sh[] = { { "__index", SoundIndex }, { "__newindex", SoundNewIndex }, { nullptr, nullptr } };
     static const luaL_Reg ui[] = { { "is_open", UiOpen }, { "focus", UiFocus }, { nullptr, nullptr } }; luaL_newlib(L, ui); lua_setglobal(L, "ui");
     luaL_newlib(L, sn); lua_setglobal(L, "sound"); meta("sound", sh); lua_pop(L, 1);
@@ -741,6 +857,9 @@ ScriptRuntime::ScriptRuntime(Scene* s) : scene(s) {
     static const luaL_Reg rs[] = { { "new", ResultsNew }, { "add", ResultsAdd }, { "folder", ResultsFolder }, { nullptr, nullptr } }; luaL_newlib(L, rs); lua_setglobal(L, "results");
     static const luaL_Reg nt[] = { { "host", NetHost }, { "join", NetJoin }, { "leave", NetLeave }, { "state", NetState }, { "active", NetActive }, { "is_host", NetIsHost }, { "me", NetMe }, { "players", NetPlayers }, { "player", NetPlayer }, { "send", NetSend }, { "send_to", NetSendTo },
         { "on", NetOn }, { "on_change", NetOnChange }, { "set", NetSet }, { "get", NetGet }, { "share", NetShare }, { "take", NetTake }, { "owner", NetOwner }, { nullptr, nullptr } }; luaL_newlib(L, nt); lua_setglobal(L, "net");
+    static const luaL_Reg ap[] = { { "quit", AppQuit }, { "pause", AppPause }, { "speed", AppSpeed }, { "time", AppTime }, { "fullscreen", AppFullscreen }, { "size", AppSize }, { nullptr, nullptr } }; luaL_newlib(L, ap); lua_setglobal(L, "app");
+    static const luaL_Reg sv[] = { { "write", SaveWrite }, { "read", SaveRead }, { "list", SaveList }, { "delete", SaveDelete }, { nullptr, nullptr } }; luaL_newlib(L, sv); lua_setglobal(L, "saves");
+    static const luaL_Reg mt[] = { { "list", MaterialList }, { "get", MaterialGet }, { "set", MaterialSet }, { nullptr, nullptr } }; luaL_newlib(L, mt); lua_setglobal(L, "materials");
     luaL_newlib(L, ph); lua_setglobal(L, "physics"); lua_register(L, "event", EventNew);
     meta("vec4", vec); meta("object", obj); lua_pop(L, 2);
     luaL_newlib(L, sc); lua_setglobal(L, "scene"); luaL_newlib(L, in); lua_setglobal(L, "input");
@@ -753,7 +872,7 @@ ScriptRuntime::ScriptRuntime(Scene* s) : scene(s) {
 
 std::vector<std::string> Scripts::Names() {
     ScriptRuntime rt(nullptr); lua_State* L = rt.L; std::vector<std::string> r; for (auto& m : kMethods) r.push_back(std::string("object:") + m.name);
-    for (const char* f : { "name", "active", "position", "local_position", "rotation", "scale", "right", "up", "forward", "ana", "parent", "velocity", "grounded", "color", "material", "mesh", "visible", "mine" }) r.push_back(std::string("object.") + f);
+    for (const char* f : { "name", "active", "position", "local_position", "rotation", "scale", "right", "up", "forward", "ana", "parent", "velocity", "spin", "grounded", "color", "material", "mesh", "visible", "mine" }) r.push_back(std::string("object.") + f);
     const std::set<std::string> usual = { "_G", "math", "string", "table", "coroutine", "utf8" }; lua_State* plain = luaL_newstate(); luaL_requiref(plain, "_G", luaopen_base, 1); lua_settop(plain, 0);
     lua_pushglobaltable(L); for (lua_pushnil(L); lua_next(L, 1); lua_settop(L, 2)) {
         const std::string n = lua_tostring(L, 2); const bool own = lua_getglobal(plain, n.c_str()) == LUA_TNIL || n == "print"; lua_settop(plain, 0); if (!own || usual.count(n)) continue; const size_t before = r.size();

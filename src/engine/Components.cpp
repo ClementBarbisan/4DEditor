@@ -1,6 +1,8 @@
 #include "Components.h"
+#include "Layers.h"
 #include "Convex4D.h"
 #include "CustomShader.h"
+#include <cstring>
 
 REGISTER_COMPONENT(FullscreenEffect, "Rendering");
 REGISTER_COMPONENT(MeshRenderer, "Rendering");
@@ -8,6 +10,7 @@ REGISTER_COMPONENT(Camera, "Rendering");
 REGISTER_COMPONENT(Light, "Rendering");
 REGISTER_COMPONENT(Collider, "Physics");
 REGISTER_COMPONENT(Rigidbody, "Physics");
+REGISTER_COMPONENT(Joint, "Physics");
 
 void MeshRenderer::Reflect(Visitor& v) {
     v.MeshRef("Mesh", mesh);
@@ -34,6 +37,28 @@ void Collider::Reflect(Visitor& v) {
     v.Float("Friction", friction, 0.01f, 0, 2);
     v.Float("Bounciness", bounciness, 0.01f, 0, 1);
     v.Bool("Is Trigger", isTrigger);
+    v.LayerRef("Layer", layer, false); v.LayerRef("Passes Through", passes, true);
+}
+bool Collider::Listed(const std::string& list, const std::string& layer) {
+    const char* want = layer.empty() ? "Default" : layer.c_str(); const size_t n = strlen(want);
+    for (size_t p = 0; p < list.size();) {
+        size_t e = std::min(list.find(',', p), list.size()), a = p, b = e; while (a < b && list[a] == ' ') a++; while (b > a && list[b - 1] == ' ') b--;
+        if (b - a == n && !_stricmp(list.substr(a, n).c_str(), want)) return true; p = e + 1;
+    }
+    return false;
+}
+bool Collider::Passes(const Collider& o) const { return !Layers::Collide(layer, o.layer) || (!passes.empty() && Listed(passes, o.layer)) || (!o.passes.empty() && Listed(o.passes, layer)); }
+void Joint::Reflect(Visitor& v) {
+    static const char* const kinds[] = { "Hinge", "Ball", "Slider", "Fixed", "Rope", "Spring" }; static const char* const axes[] = { "X", "Y", "Z", "W" }; const bool all = !v.Interactive(), line = kind == Rope || kind == Spring, moves = kind == Hinge || kind == Slider;
+    v.Enum("Kind", kind, kinds, 6); v.ObjectRef("Connected To", to); v.Vector("Anchor", anchor, 0.01f); if (all || line) v.Vector("Anchor There", anchorThere, 0.01f);
+    if (all || kind == Hinge) v.Enum("Plane", plane, kPlaneNames, 6); if (all || kind == Slider) v.Enum("Axis", axis, axes, 4);
+    if (all || moves) { v.Float("Min", min, 0.5f); v.Float("Max", max, 0.5f); v.Float("Motor Speed", motorSpeed, 0.5f); v.Float("Motor Force", motorForce, 0.5f, 0, 1000000); }
+    if (all || line) { v.Float("Length", length, 0.02f, 0, 10000); v.Float("Thickness", thickness, 0.005f, 0, 100); v.Color("Color", color); } if (all || kind == Spring) { v.Float("Stiffness", stiffness, 0.5f, 0, 1000000); v.Float("Damping", damping, 0.05f, 0, 100000); }
+    v.Float("Break Force", breakForce, 1, 0, 10000000); v.Bool("Collide", collide);
+}
+bool Joint::Ends(const Scene& s, Vec4& a, Vec4& b) const {
+    b = owner->World().Point(anchor); const GameObject* g = ready ? other ? s.Find(other) : nullptr : s.FindNear(*owner, to); if (!g && (ready ? other != 0 : !to.empty())) return false;
+    if (kind == Rope || kind == Spring) a = g ? g->World().Point(anchorThere) : anchorThere; else a = !ready ? b : g ? g->World().t + g->WorldRotation() * there : there; return true;
 }
 void Rigidbody::Reflect(Visitor& v) {
     v.Float("Mass", mass, 0.05f, 0.001f, 100000);

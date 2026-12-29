@@ -24,6 +24,8 @@ struct Surface {
 namespace Materials {
 std::vector<std::string> List();               // names without extension, sorted
 Surface* Find(const std::string& name);        // nullptr if missing or damaged; edits show up at once but are not saved
+Surface* Change(const std::string& name);      // the same for a running game: Restore undoes the changes when it ends
+void Restore();
 bool Save(const std::string& name);            // writes the current state
 std::string Text(const Surface& s);
 bool SetText(const std::string& name, const std::string& text);   // replaces the current state, for undo

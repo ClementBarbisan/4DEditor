@@ -2,7 +2,7 @@
   "format": "4DSpace model",
   "version": 1,
   "source": "made by the editor",
-  "shape": "Rounded",
+  "shape": "Body",
   "thickness": 0.5,
   "twist": 0,
   "materials": [

@@ -7,7 +7,9 @@
 #include "../engine/CppScripts.h"
 #include "../engine/Input.h"
 #include "../engine/Log.h"
+#include "../engine/App.h"
 #include "../engine/Results.h"
+#include "../engine/Saves.h"
 #include "../engine/Sound.h"
 #include "../engine/VR.h"
 #include "../vr/Session.h"
@@ -90,7 +92,7 @@ static int Run(const std::vector<std::string>& args) {
 
     if ((vr || simulated) && !VRSession::Start(nullptr, simulated, error)) LOG_ERROR("VR could not start, the game runs in its window: %s", error.c_str()); error.clear();
     if (!Vk::Ready() && !Vk::Start(true, nullptr, error)) return Fatal("Vulkan could not start: " + error, automated); Screen screen; if (!screen.Init(hwnd, error)) return Fatal(error, automated);
-    Results::SetFolder(root + "/Results", Results::DocumentsFolder(title)); static Player game; game.hosts = hosts; game.join = join; game.name = name; if (std::error_code ec; fs::exists(fs::u8path(root + "/Scripts.dll"), ec) && !CppScripts::Load(root + "/Scripts.dll", error)) return Fatal("The scripts of this game could not be loaded: " + error, automated); if (!game.Init(root, error)) return Fatal(error, automated); ImGui_ImplWin32_Init(hwnd); ImGui::GetStyle().ScaleAllSizes(dpi); ImGui::GetStyle().FontScaleDpi = dpi; if (automated || !keys.empty()) { Input::Simulate(keys); Input::SimulateMouse(mx, my); }
+    Results::SetFolder(root + "/Results", Results::DocumentsFolder(title)); Saves::SetFolder(automated ? root + "/Saves" : Saves::GameFolder(title)); static Player game; game.hosts = hosts; game.join = join; game.name = name; if (std::error_code ec; fs::exists(fs::u8path(root + "/Scripts.dll"), ec) && !CppScripts::Load(root + "/Scripts.dll", error)) return Fatal("The scripts of this game could not be loaded: " + error, automated); if (!game.Init(root, error)) return Fatal(error, automated); ImGui_ImplWin32_Init(hwnd); ImGui::GetStyle().ScaleAllSizes(dpi); ImGui::GetStyle().FontScaleDpi = dpi; if (automated || !keys.empty()) { Input::Simulate(keys); Input::SimulateMouse(mx, my); }
     if (!automated) Audio::Open(); else if (!record.empty()) Audio::Record(&recorded);
     if (!automated) { ShowWindow(hwnd, SW_SHOWNORMAL); UpdateWindow(hwnd); } screen.Fit(!automated && !VR::Active()); RenderTarget window; auto last = std::chrono::steady_clock::now(); int frame = 0, result = 0; bool running = true, quit = false; double spent = 0; int counted = 0;
     bool controls = false; if (!automated) Actions::SetUserFile(Actions::UserFile(title));
@@ -101,14 +103,14 @@ static int Run(const std::vector<std::string>& args) {
         const bool inVr = VR::Active(); auto& headset = VR::Get(); auto* vp = ImGui::GetMainViewport();
         if (inVr) { if (headset.menu && !game.menuHeld) game.menu = !game.menu; game.menuHeld = headset.menu; if (game.menu && headset.hands[1].primary) game.menu = false; if (game.menu && headset.hands[0].primary) game.Restart(); }
         else if (!automated) { if (!game.menu && !Input::MouseCaptured() && GetForegroundWindow() == hwnd) Input::CaptureMouse(true); if (!controls && (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || Input::Pressed(Key::PadStart))) { game.menu = !game.menu; Input::CaptureMouse(!game.menu); } }
-        if (!game.menu) ImGui::SetMouseCursor(ImGuiMouseCursor_None); game.Update(dt, inVr ? headset.focused : automated || Input::MouseCaptured()); RenderTarget* out = &game.target;
+        if (!game.menu) ImGui::SetMouseCursor(ImGuiMouseCursor_None); App::Tick(hwnd); game.Update(dt, inVr ? headset.focused : automated || Input::MouseCaptured()); RenderTarget* out = &game.target;
         if (inVr) RenderVR(game.renderer, game.scene, game.menu ? VR::PauseText() : ""); if (inVr || !visible || !RenderGame(game.renderer, game.target, game.scene, screen.w, screen.h)) { if (!window.srv || window.width != std::max(screen.w, 8) || window.height != std::max(screen.h, 8)) { Renderer::Free(window); Renderer::MakeFlat(window, std::max(screen.w, 8), std::max(screen.h, 8)); } Mirror(window); out = &window; }
         if (!inVr) DrawHud(game.renderer, ImGui::GetBackgroundDrawList(), vp->Pos, vp->Size, game.scene, !game.menu);
         if (!game.menu) controls = false; if (game.menu && !ControlsPage(controls)) {
             ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f)); ImGui::Begin("Paused", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings); const ImVec2 b(ImGui::GetFontSize() * 12, ImGui::GetFontSize() * 2.2f);
             if (ImGui::Button("Resume", b)) game.menu = false; ImGui::BeginDisabled(game.Online() && !game.scene.net->IsHost()); if (ImGui::Button("Restart", b)) game.Restart(); ImGui::EndDisabled(); if (ImGui::Button("Controls", b)) controls = true; if (NetMenu(game.scene, b)) game.menu = false; if (ImGui::Button("Quit", b)) quit = true; ImGui::End();
         }
-        ImGui::Render(); Renderer::BeginFlat(*out, nullptr); ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), Vk::Commands()); Renderer::EndFlat(); FinishVR(game.renderer);
+        quit |= App::Quitting(); ImGui::Render(); Renderer::BeginFlat(*out, nullptr); ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), Vk::Commands()); Renderer::EndFlat(); FinishVR(game.renderer);
         if (automated && ++frame >= frames) {
             if (!shot.empty()) { Image im; im.width = out->width; im.height = out->height; if (!Vk::Read(out->resolved.image, im.width, im.height, im.rgba) || !SavePngFile(shot, im)) { LOG_ERROR("Could not write %s", shot.c_str()); result = 1; } }
             printf("state: scene %s, score %d, players %d, drawn %d, %.2f ms per frame, %s\n", game.scene.name.c_str(), game.scene.score, game.Online() ? (int)game.scene.net->players.size() : 1, game.renderer.stats.drawn, counted ? spent / counted : 0, Vk::Problem().empty() ? "no problem" : Vk::Problem().c_str()); if (!Vk::Problem().empty()) result = 1;

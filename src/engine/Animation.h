@@ -3,6 +3,7 @@
 #pragma once
 #include "Model.h"
 #include "Scene.h"
+#include "States.h"
 #include <map>
 
 struct AnimationClip {
@@ -39,7 +40,7 @@ GameObject* ChildByPath(GameObject& o, const std::string& path);  // "" is the o
 
 struct Animator : Component {
     enum { Once, Loop, PingPong };
-    std::string modelClip, objectClip; float speed = 1, fade = 0.25f, delayW = 0; int loop = Loop; bool playOnStart = true, relative = false, inPlace = false;
+    std::string modelClip, objectClip, states; float speed = 1, fade = 0.25f, delayW = 0; int loop = Loop; bool playOnStart = true, relative = false, inPlace = false;
     const char* TypeName() const override;
     void Reflect(Visitor& v) override;
     void Start(Scene&) override;
@@ -53,8 +54,16 @@ struct Animator : Component {
     bool Play(const std::string& clip, const Options& o, std::string& error);
     void Stop(const std::string& clip = "");                      // everything stays as it is at that moment
     bool Playing(const std::string& clip = "") const;
+    bool Seek(const std::string& clip, float seconds);            // jumps there, playing or not; false if that clip was not started
+    bool At(const std::string& clip, float& seconds, float& length) const;     // where it is
     std::vector<std::string> ModelClips() const;                  // of the models on this object and its children; humanoids can use those of others too
     static float ClipTime(const Layer& l, float length);          // where in the clip a layer is
+    // Animation states, see States.h. They decide what plays when `states` is set; a clip from Play goes before them until it ends.
+    // A change is told with on_state(new, before) to the scripts on this object, and to those on the one that moves it.
+    struct Running { std::string state; std::map<std::string, float> values; std::vector<std::pair<std::string, std::string>> changes; float time = 0, played = 0, air = 0; bool known = false, yielded = false; Vec4 last, velocity; } run;
+    const std::string& State() const { return run.state; } bool Enter(const std::string& state, float fade, std::string& error);
+    float Value(const std::string& name) const; bool SetValue(const std::string& name, float value, std::string& error);       // switches and triggers: 1 or 0
+    GameObject* Mover() const; void RunStates(Scene& scene, float dt);
     void ApplyObject(); void Show(const std::string& clip, bool model, float time);                   // Show: for the editor, one moment of one clip
 };
 

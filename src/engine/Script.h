@@ -18,6 +18,7 @@ struct LuaScript : Component {
     void OnCollisionExit(Scene&, GameObject& other) override;
     void OnAnimationEnd(Scene&, const std::string& clip) override;
     void OnInput(Scene&, const InputEvent& e) override;
+    bool RunsPaused() const override { return true; }
     ~LuaScript() override;
 
     // Matches `properties` with what the script declares now, keeping values that still fit.

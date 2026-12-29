@@ -88,6 +88,7 @@ struct RefVisitor : Visitor {
     void Enum(const char*, int&, const char* const*, int) override {}
     void Text(const char*, std::string&) override {}
     void SoundRef(const char*, std::string& v) override { if (!v.empty()) refs.sounds.push_back(v); }
+    void StatesRef(const char*, std::string& v) override { if (!v.empty()) refs.states.push_back(v); }
     void ClipRef(const char*, std::string& v, bool model) override { if (v.empty()) return; if (!model) refs.animations.push_back(v); else if (const size_t at = v.rfind('/'); at != std::string::npos && v.compare(0, 9, "Humanoid/")) refs.meshes.push_back(v.substr(0, at)); }      // "Robot/Dance" belongs to the model Robot
     void MeshRef(const char*, std::string& v) override { if (!v.empty()) refs.meshes.push_back(v); }
     void ScriptRef(const char*, std::string& v) override { shader.clear(); if (!v.empty()) refs.scripts.push_back(v); }
@@ -171,15 +172,22 @@ GameObject* Scene::Find(const std::string& n) const {
     return r ? r : inactive;
 }
 
+void GameObject::Remove(Component& c) { c.removed = true; c.enabled = false; if (auto* a = dynamic_cast<AudioSource*>(&c)) Audio::Stop(a->voice, 0.05f); }
 static bool Flush(std::vector<std::unique_ptr<GameObject>>& list) {
     size_t before = list.size();
     list.erase(std::remove_if(list.begin(), list.end(), [](auto& o) { return o->destroyed; }), list.end());
     bool removed = list.size() != before;
-    for (auto& o : list) removed |= Flush(o->children);
+    for (auto& o : list) { auto& c = o->components; if (std::any_of(c.begin(), c.end(), [](auto& x) { return x->removed; })) c.erase(std::remove_if(c.begin(), c.end(), [](auto& x) { return x->removed; }), c.end()); removed |= Flush(o->children); }
     return removed;
 }
 void Scene::FlushDestroyed() { if (Flush(roots)) indexStale = true; }
 
+GameObject* Scene::FindNear(const GameObject& from, const std::string& name) const {
+    std::function<GameObject*(const GameObject&)> below = [&](const GameObject& o) -> GameObject* { for (auto& c : o.children) if (!c->destroyed && c->name == name && c.get() != &from) return c.get(); for (auto& c : o.children) if (auto* r = below(*c)) return r; return nullptr; };
+    if (name.empty()) return nullptr;
+    if (auto* r = below(from)) return r; for (auto* p = from.parent; p; p = p->parent) { if (p->name == name && !p->destroyed) return p; if (auto* r = below(*p)) return r; }
+    GameObject* r = nullptr; ForEach([&](GameObject& o) { if (!r && &o != &from && !o.destroyed && o.name == name) r = &o; }); return r;
+}
 bool Scene::Reparent(GameObject& o, GameObject* np) {
     if (np == &o || np == o.parent || (np && np->IsDescendantOf(&o))) return false;
     Affine4 world = o.World(); Mat4 rot = o.WorldRotation();
@@ -194,31 +202,35 @@ bool Scene::Reparent(GameObject& o, GameObject* np) {
     return true;
 }
 
-void Scene::Update(float dt) {
-    hold = false;
-    time += dt;
+static bool Online(const Scene& s) { return s.net && s.net->state != NetSession::Ended; }       // the others would not wait
+bool Scene::Stopped() const { return (paused || speed <= 0) && !Online(*this); }
+float Scene::Scaled(float dt) const { return Online(*this) ? dt : Stopped() ? 0 : dt * std::clamp(speed, 0.0f, 10.0f); }
+void Scene::Update(float real) {
+    hold = false; const bool stopped = Stopped(); const float dt = Scaled(real);
+    time += dt; clock += real;
     hud.clear(); labels.clear();
-    const auto session = net; if (session) session->Begin(*this, dt);
+    const auto session = net; if (session) session->Begin(*this, real);
     std::vector<Component*> live;
     ForEach([&](GameObject& o) { if (o.ActiveInHierarchy()) for (auto& c : o.components) if (c->enabled) live.push_back(c.get()); });
     for (auto* c : live) if (!c->started) { c->started = true; c->Start(*this); }
-    UI::Update(*this, dt);
+    UI::Update(*this, real);
     if (!inputs) inputs = std::make_shared<InputTracker>();
-    for (auto& e : std::shared_ptr<InputTracker>(inputs)->Step(dt, Playing())) {
+    for (auto& e : std::shared_ptr<InputTracker>(inputs)->Step(real, Playing())) {
         if (scripts) Scripts::Input(*this, e);
-        for (auto* c : live) if (!c->owner->destroyed) c->OnInput(*this, e);
+        for (auto* c : live) if (!c->owner->destroyed && !c->removed && (!stopped || c->RunsPaused())) c->OnInput(*this, e);
     }
     RunTimers(dt);
-    for (auto* c : live) if (!c->owner->destroyed) c->Update(*this, dt);
-    if (session && session == net) session->End(*this, dt);
+    for (auto* c : live) if (!c->owner->destroyed && !c->removed && (!stopped || c->RunsPaused())) c->Update(*this, dt);
+    if (session && session == net) session->End(*this, real);
     FlushDestroyed();
     PoseModels(*this);
-    PlaySounds(*this);
+    Audio::Hold(this, Stopped()); PlaySounds(*this);
 }
 
 Json Scene::SaveObject(const GameObject& o) {
     Json j = Json::MakeObject();
     j.Set("id", (double)o.id);
+    if (!o.prefab.empty()) j.Set("prefab", o.prefab); if (o.part) j.Set("part", (double)o.part);
     j.Set("name", o.name);
     j.Set("active", o.active);
     j.Set("position", ToJson(o.transform.position));
@@ -226,7 +238,7 @@ Json Scene::SaveObject(const GameObject& o) {
     j.Set("scale", ToJson(o.transform.scale));
     if (o.whole) { Json r = Json::MakeArray(); r.arr.push_back((double)o.wholeFrom); r.arr.push_back((double)o.wholeTo); j.Set("seenWhole", std::move(r)); }
     Json comps = Json::MakeArray();
-    for (auto& c : o.components) {
+    for (auto& c : o.components) if (!c->removed) {
         Json cj = Json::MakeObject();
         if (auto* m = dynamic_cast<MissingComponent*>(c.get())) { cj = m->data; for (auto& f : cj.obj) if (f.first == "enabled") f.second = Json(m->enabled); comps.arr.push_back(std::move(cj)); continue; }
         cj.Set("type", c->TypeName());
@@ -246,6 +258,7 @@ std::unique_ptr<GameObject> Scene::ReadObject(const Json& j, bool keepIds) {
     auto o = std::make_unique<GameObject>();
     if (auto* f = j.Find("id"); keepIds && f && f->num >= 1) { o->id = (uint64_t)f->num; nextId = std::max(nextId, o->id + 1); }
     else o->id = nextId++;
+    if (auto* f = j.Find("prefab")) o->prefab = f->StringOr(""); if (auto* f = j.Find("part"); f && f->num >= 1) o->part = (uint64_t)f->num;
     if (auto* f = j.Find("name")) o->name = f->StringOr("GameObject");
     if (auto* f = j.Find("active")) o->active = f->BoolOr(true);
     FromJson(j.Find("position"), o->transform.position);
@@ -279,7 +292,7 @@ GameObject* Scene::SpawnPrefab(const std::string& prefab, const Vec4& position) 
 
 // ---------------------------------------------------------------- events and timers of C++ components
 
-bool Scene::Alive(uint64_t object, const Component* who) const { if (!who) return true; auto* o = Find(object); if (o && !o->destroyed) for (auto& c : o->components) if (c.get() == who) return true; return false; }
+bool Scene::Alive(uint64_t object, const Component* who) const { if (!who) return true; auto* o = Find(object); if (o && !o->destroyed) for (auto& c : o->components) if (c.get() == who) return !c->removed; return false; }
 void Scene::On(const std::string& e, Component* who, Listener call) { native.events["scene/" + e].push_back({ who ? who->owner->id : 0, who, std::move(call) }); }
 void Scene::On(const GameObject& o, const std::string& e, Component* who, Listener call) { native.events[std::to_string(o.id) + "/" + e].push_back({ who ? who->owner->id : 0, who, std::move(call) }); }
 void Scene::Fire(const std::string& e, const Json& a) { Scripts::Fire(*this, "scene/" + e, a); }
@@ -322,7 +335,7 @@ Json Scene::Save() const {
     return j;
 }
 
-void Scene::Clear() { Audio::StopScene(this, true, 0.05f); native.events.clear(); native.timers.clear(); roots.clear(); index.clear(); indexStale = true; scripts.reset(); inputs.reset(); env = {}; name = "Untitled"; nextId = firstMade = 1; time = 0; score = 0; globals.clear(); nextScene.clear(); hud.clear(); const float width = ui.width, pixels = ui.pixels; ui = {}; ui.width = width; ui.pixels = pixels; }
+void Scene::Clear() { Audio::Hold(this, false); Audio::StopScene(this, true, 0.05f); paused = false; speed = 1; clock = 0; native.events.clear(); native.timers.clear(); roots.clear(); index.clear(); indexStale = true; scripts.reset(); inputs.reset(); env = {}; name = "Untitled"; nextId = firstMade = 1; time = 0; score = 0; globals.clear(); nextScene.clear(); hud.clear(); const float width = ui.width, pixels = ui.pixels; ui = {}; ui.width = width; ui.pixels = pixels; }
 
 void Scene::Load(const Json& j) {
     Clear();

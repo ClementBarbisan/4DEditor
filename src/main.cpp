@@ -1,9 +1,12 @@
 // Entry point. Starts the editor, or a built game when game.json sits next to the executable.
 #include <windows.h>
 #include "editor/ModelImport.h"
+#include "engine/Layers.h"
 #include "editor/Editor.h"
 #include "engine/Net.h"
+#include "engine/App.h"
 #include "engine/Results.h"
+#include "engine/Saves.h"
 #include "game/Behaviours.h"
 #include "editor/Platform.h"
 #include "editor/Reference.h"
@@ -82,7 +85,7 @@ struct Game {
         scene.SwitchTo(j); scene.file = name; physics.Reset(); return true;
     }
     bool Online() const { return scene.net && scene.net->state != NetSession::Ended; }
-    void Restart() { if (Online() && !scene.net->IsHost()) { menu = false; return; } Audio::StopAll(); scene.Clear(); Load(start); menu = false; }
+    void Restart() { if (Online() && !scene.net->IsHost()) { menu = false; return; } Audio::StopAll(); Materials::Restore(); scene.Clear(); Load(start); menu = false; }
     void Frame(Renderer& r, float dt, bool automated) {
         ImGuiViewport* vp = ImGui::GetMainViewport();
         const bool vr = VR::Active(); auto& headset = VR::Get();
@@ -160,7 +163,7 @@ static int Run(const std::vector<std::string>& args) {
         else if (a == "--script") st.script = next();
         else if (a == "--material") st.material = next(); else if (a == "--sound") record = next();
         else if (a == "--project") project = next(); else if (a == "--samples") samples = true; else if (a == "--projects") welcome = true;
-        else if (a == "--import") st.import = next(); else if (a == "--animation") st.animation = next(); else if (a == "--rig") st.rig = next(); else if (a == "--code") st.code = next(); else if (a == "--rebuild") st.rebuild = true; else if (a == "--drop") g_dropped.push_back(next());
+        else if (a == "--import") st.import = next(); else if (a == "--animation") st.animation = next(); else if (a == "--rig") st.rig = next(); else if (a == "--code") st.code = next(); else if (a == "--recovery") st.recovery = true; else if (a == "--rebuild") st.rebuild = true; else if (a == "--drop") g_dropped.push_back(next());
         else if (a == "--build") st.buildTo = next(); else if (a == "--platform") st.platform = next(); else if (a == "--graphics") st.graphics = next();
         else if (a.rfind("--", 0) != 0) st.scene = a;
         else { LOG_ERROR("Unknown option %s", a.c_str()); return 2; }
@@ -235,7 +238,7 @@ static int Run(const std::vector<std::string>& args) {
     if (sim || automated) { Input::Simulate(keys); Input::SimulateMouse(mx, my); }
     Editor editor; Game game; ProjectWindow choose; choose.home = home; bool ready = isGame;
     auto begin = [&](const std::string& folder) { ready = true; if (!automated) Projects::Remember(home, folder); editor.Init(&renderer, folder, home, st); };
-    if (isGame) { game.folder = (exeDir / "scenes").u8string(); game.start = startScene; Assets::SetRoot(exeDir.u8string()); Actions::LoadProject(); if (!automated) Actions::SetUserFile(Actions::UserFile(title)); Results::SetFolder(exeDir.generic_u8string() + "/Results", Results::DocumentsFolder(title));
+    if (isGame) { game.folder = (exeDir / "scenes").u8string(); game.start = startScene; Assets::SetRoot(exeDir.u8string()); Actions::LoadProject(); Layers::LoadProject(); if (!automated) Actions::SetUserFile(Actions::UserFile(title)); Results::SetFolder(exeDir.generic_u8string() + "/Results", Results::DocumentsFolder(title)); Saves::SetFolder(automated ? exeDir.generic_u8string() + "/Saves" : Saves::GameFolder(title));
         if (std::string e; (st.vr || st.vrSimulated) && !VRSession::Start(g_dev.Get(), g_ctx.Get(), st.vrSimulated, e)) LOG_ERROR("VR could not start, the game runs in its window: %s", e.c_str());
         if (std::string e, dll = (exeDir / "Scripts.dll").u8string(); fs::exists(exeDir / "Scripts.dll", ec) && !CppScripts::Load(dll, e)) return Fatal(("The scripts of this game could not be loaded: " + e).c_str());
         if (!game.Load(startScene)) return Fatal("The first scene is missing or damaged.");
@@ -261,7 +264,7 @@ static int Run(const std::vector<std::string>& args) {
         ImGui_ImplDX11_NewFrame(); ImGui_ImplWin32_NewFrame();
         if (!script.empty()) PlayScript(script, frame);
         ImGui::NewFrame();
-        if (isGame) { game.Frame(renderer, dt, automated); running = !game.quit; }
+        if (isGame) { App::Tick(hwnd); game.Frame(renderer, dt, automated); running = !game.quit && !App::Quitting(); }
         else if (!ready) { g_dropped.clear(); choose.Screen(); if (!choose.chosen.empty()) begin(choose.chosen); }
         else {
             if (!g_dropped.empty()) { editor.ImportFiles(g_dropped); g_dropped.clear(); }

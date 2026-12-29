@@ -43,6 +43,7 @@ void Surface::Reflect(Visitor& v) {
 namespace {
 struct Entry { Surface surface; bool ok = false; fs::file_time_type time{}; };
 std::map<std::string, Entry>& Cache() { static std::map<std::string, Entry> c; return c; }
+std::map<std::string, Surface>& Before() { static std::map<std::string, Surface> b; return b; }
 std::string s_cachedRoot;
 fs::path FileOf(const std::string& n) { return fs::u8path(Assets::Root() + "/materials/" + n + ".mat4d"); }
 bool Parse(const std::string& text, Surface& out) {
@@ -59,16 +60,18 @@ void Load(const std::string& name, Entry& e) {
 std::vector<std::string> Materials::List() { return Assets::List("materials", { ".mat4d" }, false); }
 Surface* Materials::Find(const std::string& name) {
     if (!Assets::SafeName(name)) return nullptr;
-    if (s_cachedRoot != Assets::Root()) { Cache().clear(); s_cachedRoot = Assets::Root(); }
+    if (s_cachedRoot != Assets::Root()) { Cache().clear(); Before().clear(); s_cachedRoot = Assets::Root(); }
     auto it = Cache().find(name);
     if (it == Cache().end()) { it = Cache().emplace(name, Entry()).first; Load(name, it->second); }
     return it->second.ok ? &it->second.surface : nullptr;
 }
+Surface* Materials::Change(const std::string& name) { Surface* s = Find(name); if (s) Before().emplace(name, *s); return s; }
+void Materials::Restore() { for (auto& b : Before()) if (auto it = Cache().find(b.first); it != Cache().end() && it->second.ok) it->second.surface = b.second; Before().clear(); }
 std::string Materials::Text(const Surface& s) { Surface c = s; return WriteFields([&](Visitor& v) { c.Reflect(v); }).Dump(); }
 bool Materials::Save(const std::string& name) {
     Surface* s = Find(name); if (!s) return false;
     if (!WriteTextFile(FileOf(name).u8string(), Text(*s))) { LOG_ERROR("Could not write material '%s'", name.c_str()); return false; }
-    std::error_code ec; Cache()[name].time = fs::last_write_time(FileOf(name), ec); return true;
+    std::error_code ec; Cache()[name].time = fs::last_write_time(FileOf(name), ec); Before().erase(name); return true;
 }
 bool Materials::SetText(const std::string& name, const std::string& text) { Surface* s = Find(name); return s && Parse(text, *s); }
 bool Materials::Create(const std::string& name, const Surface& s) {
@@ -79,7 +82,7 @@ bool Materials::Create(const std::string& name, const Surface& s) {
 void Materials::Refresh() {
     for (auto& e : Cache()) {
         std::error_code ec; auto t = fs::last_write_time(FileOf(e.first), ec); if (ec) t = {};
-        if (t != e.second.time) Load(e.first, e.second);
+        if (t != e.second.time) { Load(e.first, e.second); Before().erase(e.first); }
     }
 }
 const Surface& Materials::Missing() { static const Surface s = [] { Surface m; m.color = m.emissive = { 1, 0, 0.8f, 1 }; m.emission = 0.5f; return m; }(); return s; }

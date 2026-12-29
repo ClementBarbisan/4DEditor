@@ -94,6 +94,8 @@ struct Turret : Behaviour {
 SCRIPT(Turret)
 ```
 
+`object->Remove(*light)` takes a component away at the end of the frame, and `scene.Reparent(object, &other)` puts an object below another one. An object can have several components of a kind: go through `object->components`.
+
 Keep the `id` of an object from one frame to the next, not a pointer: objects can disappear. `scene.SpawnPrefab("Enemy", place)` makes a copy of a prefab.
 
 ## Input
@@ -156,6 +158,53 @@ struct Pusher : Behaviour {
 SCRIPT(Pusher)
 ```
 
+### Finding a way, layers and joints
+
+```cpp
+#include "4DSpace.h"
+
+struct Guard : Behaviour {
+    void Start(Scene& scene) override {
+        owner->Get<Collider>()->layer = "Enemy"; owner->Get<Collider>()->passes = "Enemy";     // they walk through each other
+        if (auto* navigator = Get<Navigator>()) if (auto* player = scene.Find(std::string("Player"))) navigator->GoTo(*player);
+    }
+    void OnMessage(Scene& scene, const std::string& name, const Json&) override {
+        if (name == "on_arrive") LOG_INFO("Got you");
+        if (name == "on_no_path") LOG_INFO("There is no way");
+    }
+    void Update(Scene& scene, float dt) override {
+        QueryFilter walls; walls.ignore = { owner }; walls.notLayers = "Enemy"; RayHit hit;
+        if (Raycast(scene, Position(), Forward(), 2, hit, 0, walls)) LOG_INFO("%s is ahead", hit.object->name.c_str());
+        Path way = FindPath(scene, Position(), Vec4(0, 1, 0, 5));          // takes up to a few milliseconds, or much longer when there is no way: not in every frame
+        if (way.complete && way.points.size() > 2) LOG_INFO("The first corner is at W %.1f", way.points[1].w);
+        enabled = false;
+    }
+};
+SCRIPT(Guard)
+```
+
+`owner->Add<Joint>()` ties the object to the one named in `to`; `kind`, `anchor`, `plane`, `motorSpeed` and the others are the fields of the Inspector. `joint->at` tells how far it has turned or moved, `joint->force` how strongly it is pulled. When it breaks, `OnMessage` gets `on_joint_break`.
+
+The table of Window > Collision Layers is `Layers::Collide(a, b)` and, until the game ends, `Layers::Set(a, b, false)`.
+
+### Animation states
+
+```cpp
+#include "4DSpace.h"
+
+struct Fighter : Behaviour {
+    void Update(Scene& scene, float dt) override {
+        auto* animator = Get<Animator>(); std::string error; if (!animator || animator->states.empty()) return;
+        if (Input::Pressed(Key::F) && !animator->SetValue("Hit", 1, error)) LOG_WARN("%s", error.c_str());       // 1 also sets off a trigger
+        if (animator->State() == "Fall" && animator->Value("Climb") < -20) animator->Enter("Panic", 0.2f, error);
+    }
+    void OnMessage(Scene& scene, const std::string& name, const Json& arguments) override {
+        if (name == "on_state") LOG_INFO("Now %s, before %s", arguments.arr[0].str.c_str(), arguments.arr[1].str.c_str());
+    }
+};
+SCRIPT(Fighter)
+```
+
 ## Interface, sounds and scenes
 
 | Code | What it does |
@@ -165,6 +214,41 @@ SCRIPT(Pusher)
 | `Get<AudioSource>()->Play(scene)` | Plays the sound of an AudioSource |
 | `scene.LoadScene("Level 2")` | Goes to another scene |
 | `LOG_INFO("%d", n)`, `LOG_ERROR(...)` | Writes to the Console |
+
+| `scene.labels.push_back({ place, "text", Vec4(1, 1, 1, 1) })` | Text at a place in the scene, for this frame |
+| `scene.env.gravity`, `scene.env.fogDensity`, ... | The settings of the scene |
+| `if (auto* m = Materials::Change("Lava")) m->emission = 5;` | Changes a material for all objects that use it, until the game ends |
+| `Get<Animator>()->Seek("Open", 1.5f)` | Jumps to a moment of an animation; `At` tells where it is |
+| `AttachToBone(scene, *owner, figure, bone, true)`, `ReleaseFromBone(scene, *owner)` | Moves with a bone of a model, and lets go |
+| `Get<Rigidbody>()->angular` | How fast it turns, in radians per second for each plane |
+
+## Pausing, saving and quitting
+
+```cpp
+#include "4DSpace.h"
+
+struct PauseMenu : Behaviour {
+    void Update(Scene& scene, float dt) override {                          // goes on while the game is paused, with dt 0
+        if (Input::Pressed(Key::Tab)) scene.paused = !scene.paused;
+        scene.speed = Input::Down(Key::B) ? 0.3f : 1;                       // slow motion
+    }
+    void OnMessage(Scene& scene, const std::string& name, const Json& a) override {
+        std::string error; Json saved = Json::MakeObject();
+        if (name == "save") {
+            saved.Set("score", scene.score); saved.Set("place", ToValue(Position()));       // saves.read("Slot 1").place is a vec4 in Lua
+            if (!Saves::Write("Slot 1", saved, error)) LOG_ERROR("%s", error.c_str());
+        }
+        if (name == "load" && Saves::Read("Slot 1", saved, error)) {
+            if (auto* score = saved.Find("score")) scene.score = (int)score->FloatOr(0);
+            if (auto* place = saved.Find("place")) SetPosition(ToVector(*place));
+        }
+        if (name == "quit") App::Quit();
+    }
+};
+SCRIPT(PauseMenu)
+```
+
+`App::SetFullscreen(true)` and `App::SetWindow(1280, 720)` change the window of a finished game. While the game is paused, only scripts and the interface are updated. `scene.clock` counts the seconds without regard to pauses. A script that should wait too returns false: `bool RunsPaused() const override { return false; }`.
 
 The headers of the engine list everything else. In Visual Studio, F12 on a name leads there.
 

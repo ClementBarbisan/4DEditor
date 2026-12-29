@@ -10,6 +10,8 @@
 struct QueryFilter {
     std::vector<const GameObject*> ignore;     // together with everything below them
     bool triggers = false;                     // also report trigger colliders
+    std::string layers, notLayers;             // names of collision layers with commas between them: only these, all but these
+    const Collider* as = nullptr;              // leaves out what this one passes through
 };
 struct RayHit { GameObject* object = nullptr; Vec4 point, normal; float distance = 0; };
 // Hits along a line, nearest first, at most one per object. With a radius, a ball is swept instead of a point.
@@ -21,6 +23,19 @@ std::vector<GameObject*> OverlapBox(const Scene& scene, const Vec4& centre, cons
 // Objects whose collider touches this one, triggers included. A gap of up to a centimetre counts as touching.
 std::vector<GameObject*> Touching(const Scene& scene, const GameObject& o);
 bool AreTouching(const Scene& scene, const GameObject& a, const GameObject& b);
+
+// The solid things of a scene as they are now, for many questions in a row, such as those of the search for a way.
+class CollisionSpace {
+public:
+    CollisionSpace(const Scene& scene, const QueryFilter& filter = {}, bool moving = false);       // moving: also what physics moves
+    ~CollisionSpace();
+    void Around(const Vec4& centre, float reach);          // the next questions are about places within reach of this one only, which is much faster
+    bool Clear(const Vec4& p, float radius) const;         // whether a ball fits there
+    bool Free(const Vec4& from, const Vec4& to, float radius) const;       // whether it can move there in a straight line
+    bool Below(const Vec4& from, const Vec4& down, float distance, RayHit& hit) const;
+private:
+    struct Data; std::unique_ptr<Data> d;
+};
 
 class Physics4D {
 public:

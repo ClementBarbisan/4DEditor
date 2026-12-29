@@ -455,6 +455,6 @@ bool MakeMannequin(std::string& name, std::string& error) {
     Raw r; r.Material("Body"); r.Material("Visor"); r.materials[0].color = { 0.93f, 0.72f, 0.42f, 1 }; r.materials[0].roughness = 0.55f; r.materials[1].color = { 0.12f, 0.16f, 0.24f, 1 }; r.materials[1].roughness = 0.2f;
     Joints j; MannequinShape(r.points, r.looks, j); r.uvs.assign(r.points.size(), {}); Vec4 lo = r.points[0], hi = lo; for (auto& p : r.points) for (int i = 0; i < 3; i++) { lo[i] = std::min(lo[i], p[i]); hi[i] = std::max(hi[i], p[i]); }
     const Vec4 middle = (lo + hi) * 0.5f; const float size = std::max({ hi.x - lo.x, hi.y - lo.y, hi.z - lo.z }); for (auto& p : j) { p = (p - middle) * (1 / size); p.w = 0; }
-    ModelOptions o; o.maxTriangles = 1500; o.thickness = 0.5f; std::string notes; name = "Mannequin"; if (!Finish("Mannequin", r, o, name, notes, error)) return false;
+    ModelOptions o; o.shape = Model::Body; o.maxTriangles = 1500; o.thickness = 0.5f; std::string notes; name = "Mannequin"; if (!Finish("Mannequin", r, o, name, notes, error)) return false;
     Model m = *Models::Find(name); m.source = "made by the editor"; if (!MakeRig(m, j, error)) return false; return Models::Write(name, m, error);
 }

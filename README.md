@@ -51,6 +51,22 @@ use the keys in the same places; the hints on screen show the labels of your own
 View modes: **3D Slice** (what an inhabitant sees), **4D Projection** (wireframes with perspective along W), or both.
 Ghost outlines show nearby objects outside the slice: blue towards -W (kata), orange towards +W (ana).
 
+### Unsaved work
+
+Changes to a scene, scripts and shader graphs that are not saved are also kept in `Recovery` in the project, a few seconds after each change and whenever you press Play. If the editor crashes or a script never ends,
+the next start offers them: **Recover** opens them, and nothing is written to your files until you save. **Later** asks again next time, **Delete** goes on with what was saved last.
+
+### Prefabs and their copies
+
+Right-click an object and choose **Save as Prefab**, then drag the prefab from the Project panel into scenes. Copies are blue in the Hierarchy and follow the prefab. The Inspector shows for each one:
+
+- **Changes**: what is different here, such as `Arm: Light/Intensity`. Each one can be taken back by itself. What is different stays when the prefab changes; everything else follows.
+- **Apply**: puts the differences of this copy into the prefab. All other copies follow, also in scenes that are closed (they catch up when they are opened or built). Undo does not take this back, since the prefab is a file of its own.
+- **Revert**: makes this copy like the prefab again.
+- **Unlink**: makes it an ordinary object.
+
+The name and place of a copy are always its own. Prefabs can contain copies of other prefabs. Copies made before this feature are ordinary objects. Moving a part below another part is not passed on to copies.
+
 ## Sample scenes
 
 They are in every project made **with the example scenes**; the originals are in `samples`.
@@ -173,21 +189,37 @@ To make your own door, copy *Door To The Night* and change what is below *World*
 An object is normally cut by your slice: away from its W it shrinks and vanishes. Tick **Seen Whole** below its Transform and set **from W** and **to W**: while you are between these two, you see the object as it is at its middle, complete.
 Outside of them it is cut as usual. **Here** sets the range around where you look. Colliders do the same, so what you see is what you touch. In scripts: `self:see_whole(-2, 2)`, and `self:see_whole(nil)` to end it.
 
+## Layers, joints and finding the way
+
+**Layers**: give colliders a *Layer* such as `Enemy`, and list in *Passes Through* what they should not collide with. Rays and overlaps of scripts can ask for certain layers only.
+
+**Window > Collision Layers** has a table for the whole project: uncheck a pair, and those two layers pass through each other, for example `Enemy` with `Enemy`. It is kept in `assets/layers.json` and is part of built games.
+*Passes Through* of a single collider comes on top of that. Scripts can change the table while the game runs with `physics.layers_collide("Player", "Ghost", false)`.
+
+**Joints**: add a **Joint** to an object with a Rigidbody and name the object it is *Connected To*. **Create > Joined Objects** has a door, a weight on a rope and a chain to start from. A hinge turns in one of the six planes:
+in *XZ* it is a normal door, in *XW* one that swings out of the world you see. A slider along W is a lift into another slice. Motors, limits and a breaking force are in the Inspector. The Scene view shows the joints of the selected objects in green.
+
+**Finding the way**: add a **Navigator** and name its *Target*. It walks around walls, and past them along W where they end there. Turn off *Along W* for characters that should stay in their slice. The Scene view shows the way of the selected object in yellow.
+Searching where there is no way takes longest, up to about 0.2 seconds on a fast computer and more on a Quest or in a browser, so it happens less and less often. A larger *Cell Size* makes it faster.
+
+**W Radar**: **Create > UI > W Radar** shows the player what lies along W: kata on the left, ana on the right, ahead at the top.
+
 ## 3D models
 
 Drop an `.fbx`, `.glb`, `.gltf`, `.obj` or `.stl` file onto the window, or use **Import 3D Model** in the Project panel. A 3D model has no size along W, so you choose how it continues there:
 
 | Along W | What you see when you move through W |
 |---|---|
-| Rounded | It shrinks slowly, then quickly, as a hypersphere does. |
-| Tapered | It shrinks evenly to a point. |
+| Body | It keeps its size and place while its limbs get thinner, until they disappear. Thin ones, such as hands, go first. This is the usual choice, best for figures, animals and plants. |
+| Rounded | The whole model shrinks towards its middle, slowly, then quickly, as a hypersphere does. |
+| Tapered | The whole model shrinks towards its middle, evenly to a point. |
 | Straight | It stays the same, then vanishes at once, as a tesseract does. |
 
 - **Thickness** is the size along W; the longest side of the model becomes 1. **Twist** turns the model on the way from one end to the other.
 - Materials, colors and base color pictures come along. Each material becomes an object of its own under the model. Bones and animations of `.fbx`, `.glb` and `.gltf` files come along too, see *Animations*. Normal maps, shape keys (morph targets) and compressed (Draco, Meshopt) files do not.
 - Large models are simplified to **Most triangles**. Collisions use up to **Collision parts** convex pieces, so holes and hollows stay open.
 - Only Straight models stand firmly when they can fall. The others are round along W too, and roll over in that direction.
-- The result is a file in `assets/models`. Double-click it to change its way along W later. In scripts: `scene.spawn{ mesh = "chair" }`.
+- The result is a file in `assets/models`. Double-click it to change its way along W later. Models from before *Body* existed keep the way that they have. In scripts: `scene.spawn{ mesh = "chair" }`.
 - FBX files can be binary or text, from version 7.0 on (2011). Pictures may be inside the file or next to it.
 - Other formats, such as `.blend` or `.dae`: open them in Blender and export FBX or glTF (`.glb`).
 
@@ -211,6 +243,19 @@ set the value of a key and how it goes on: Smooth, Linear or Step. What the pane
 
 Scripts use `self:play("Walk")`, `self:play("Open", { loop = false, speed = 2, fade = 0.3 })`, `self:stop_animation()`, `self:is_playing()`, and get
 `function on_animation_end(clip)` when an animation that plays once is over. Clips are files in `assets/animations`.
+
+### Animation states
+
+States choose which animation plays, without a script. Select an object with an Animator, open **Window > Animation States** and press **New**. For a humanoid you get standing, walking, running and falling, ready to use; for other models a state for each of their animations.
+
+- **States** are boxes, each with one animation. Right-click the background to add one. The green one is where it starts.
+- **Ways** are arrows. Drag from the dot of one box to another. The way is taken when all of its rules are true, such as *Speed above 0.5*. *Wait For* 100 % waits until the animation is over, for example after a hit. *Fade* is how long the two are blended.
+- **Any State** has ways that can be taken from everywhere.
+- **Values** are what rules look at. *Speed*, *Climb*, *Speed W*, *On Ground* and *Time* are measured. Add your own numbers, switches and triggers, and set them in a script: `self:set_animation_value("Jump")`.
+- *Times* multiplies the speed of an animation with a value, so that feet go as fast as the ground.
+
+While the game runs, the panel shows the present state of the selected object, and you can change its values there. An animation that a script starts with `play` goes first; the states go on when it is over.
+In multiplayer, every device works out the states of all figures from how they move. Your own values are not sent to the others. A state plays one animation; mixing several by a value, such as leaning while running, is not possible yet.
 
 ## Humanoids
 
@@ -392,8 +437,32 @@ Tick **Reference** in the Script panel for everything scripts can do, and click 
 - A script with an error stops and reports the file and line. A script stuck in an endless loop is stopped too.
 - `physics.raycast`, `physics.overlap_sphere`, `physics.overlap_box` and `self:touching()` test the world around an object.
 - `event("name")` is an event every script can reach; `object:event("name")` belongs to one object. `:connect(f)` listens, `:fire(...)` calls everyone.
-- Scripts have no access to files or the system, except for results (below).
+- Scripts have no access to files or the system, except for saved games and results (below).
 - Scripts are plain files in `assets/scripts`, so another text editor works as well.
+
+### Pausing, saving and quitting
+
+```lua
+-- on the menu's object, which is always active; "Window" below it holds the buttons
+function update(dt)                              -- goes on while the game is paused, with dt 0
+    if input.pressed("Tab") then
+        app.pause(not app.pause())
+        self:find_child("Window").active = app.pause()
+    end
+end
+
+function save() saves.write("Slot 1", { level = scene.name(), score = game.score }) end
+function load()
+    local saved = saves.read("Slot 1")           -- nil if there is none
+    if saved then game.score = saved.score; scene.load(saved.level) end
+end
+function quit() app.quit() end                   -- a button calls these with scene.find("Menu"):send("quit")
+```
+
+- `app.pause` holds bodies, animations, particles, players, timers and sounds. Scripts and the interface go on. `app.speed(0.3)` is slow motion. A game with others ignores both.
+- `app.fullscreen(true)` and `app.size(1280, 720)` change the window of a built game.
+- Saved games hold numbers, texts, true or false, vec4 and tables of them. The editor keeps them in `Saves` in the project, games for Windows in `%LOCALAPPDATA%/4DSpace Games/<title>/Saves`, the web in the browser, and the Quest with the app.
+- `app.quit()` closes the game. In the editor it stops playing. A web page cannot close itself and shows its start again.
 
 ### Saving results
 
@@ -505,7 +574,7 @@ Add `REGISTER_COMPONENT(Bobber, "Scripts");` to `Behaviours.cpp`, rebuild, and i
 
 ## Tests
 
-`4DSpace.exe --selftest [math|mesh|physics|convex|rest|query|player|input|vr|shader|graph|anim|sound|glsl|particles|script|scene|human|whole|doors|net|net2|net3|hits1..hits4|models1..models3]` runs the checks. The `hits` groups throw every shape at every other one, at thin walls and onto terrain. Redirect the output to a file to read it.
+`4DSpace.exe --selftest [math|mesh|physics|convex|rest|query|player|input|vr|shader|graph|anim|sound|glsl|particles|script|scene|human|whole|doors|ui|cpp|control|joints|paths|prefabs|layers|states|net|net2|net3|hits1..hits4|models1..models3]` runs the checks. The `hits` groups throw every shape at every other one, at thin walls and onto terrain. Redirect the output to a file to read it.
 `--selftest sounddevice` opens the real sound output and plays silence. Automated runs make no sound; `--sound out.wav` writes down what they would have played.
 Automated runs use the project given with `--project`, the one that the scene belongs to, or the one next to the editor.
 For automated screenshots: `4DSpace.exe --shot out.png --frames 60 [--play] [--select Name] [--input "10:m 700 300;12:d;14:u"]`.

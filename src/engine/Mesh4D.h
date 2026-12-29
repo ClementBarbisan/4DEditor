@@ -25,6 +25,7 @@ struct Mesh4D {
     std::vector<ConvexPiece> pieces;   // shapes that are not in the table of exact formulas; together they fill the object
     bool hasMass = false; Vec4 centroid, moment;   // of the pieces, for models; see ConvexShape
     bool closed = true;           // false for the terrain sheet
+    const Mesh4D* rest = nullptr;    // of shapes that move: the resting one, which has the same tetrahedra
     uint64_t version = 0;         // shapes that move get a new, unique number whenever they change; others keep 0
 };
 

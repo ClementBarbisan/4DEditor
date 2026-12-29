@@ -57,6 +57,18 @@ void DrawUI(Renderer& r, ImDrawList* dl, ImVec2 pos, ImVec2 size, const Scene& s
         const bool lit = pointer && (u.keys ? u.focus == id : u.over == id), pressed = pointer && u.held == id; const float light = pressed ? -0.08f : lit ? 0.12f : 0;
         if (auto* e = dynamic_cast<UIPanel*>(p.element)) dl->AddRectFilled(a, b, Shade(e->color, o), std::min(e->rounding * k, std::min(h, b.x - a.x) / 2));
         else if (auto* e = dynamic_cast<UIText*>(p.element)) write(UI::Fill(scene, e->text), e->size, e->color, o, a, b, e->align / 2.0f, 0.5f, e->shadow);
+        else if (auto* e = dynamic_cast<UIRadar*>(p.element)) {
+            const ImU32 line = Shade(Vec4(1, 1, 1, 0.16f), o), kata = Shade(Vec4(0.4f, 0.62f, 1, 1), o), ana = Shade(Vec4(1, 0.65f, 0.3f, 1), o); const float text = 22 * k, low = b.y - text * 1.3f, sx = (b.x - a.x) / 2 / e->range, sy = (low - a.y) / 2 / e->ahead; const ImVec2 c(m.x, (a.y + low) / 2);
+            dl->AddRectFilled(a, b, Shade(e->color, o * 0.85f), 12 * k); dl->PushClipRect(ImVec2(a.x + 3 * k, a.y + 3 * k), ImVec2(b.x - 3 * k, low), true);
+            const float gap = std::max(1.0f, std::ceil(e->range / 8)); for (float w = gap; w < e->range; w += gap) for (float s : { -w, w }) dl->AddLine(ImVec2(c.x + s * sx, a.y), ImVec2(c.x + s * sx, low), line); dl->AddLine(ImVec2(a.x, c.y), ImVec2(b.x, c.y), line);
+            for (auto& q : e->Marks(scene)) {
+                const float least = 3 * k; const ImVec2 mid(c.x + (q.w0 + q.w1) / 2 * sx, c.y - (q.f0 + q.f1) / 2 * sy), half(std::max((q.w1 - q.w0) / 2 * sx, least), std::max((q.f1 - q.f0) / 2 * sy, least)); const bool here = q.w0 <= 0 && q.w1 >= 0; const ImVec2 u(mid.x - half.x, mid.y - half.y), v(mid.x + half.x, mid.y + half.y);
+                dl->AddRectFilled(u, v, Shade(q.color, o * q.opacity * 0.8f), 3 * k); dl->AddRect(u, v, here ? Shade(Vec4(1, 1, 1, 1), o * q.opacity) : Shade(q.w0 > 0 ? Vec4(1, 0.65f, 0.3f, 1) : Vec4(0.4f, 0.62f, 1, 1), o * q.opacity), 3 * k, std::max(1.5f * k, 1.0f));
+                if (e->names) write(q.object->name, 18, Vec4(1, 1, 1, 1), o * q.opacity, ImVec2(mid.x - 200 * k, v.y), ImVec2(mid.x + 200 * k, v.y + 20 * k), 0.5f, 0, true);
+            }
+            dl->AddLine(ImVec2(c.x, a.y), ImVec2(c.x, low), Shade(Vec4(1, 1, 1, 0.65f), o), std::max(2 * k, 1.0f)); const float s = 9 * k; dl->AddTriangleFilled(ImVec2(c.x, c.y - s), ImVec2(c.x + s * 0.8f, c.y + s * 0.8f), ImVec2(c.x - s * 0.8f, c.y + s * 0.8f), Shade(Vec4(1, 1, 1, 1), o)); dl->PopClipRect();
+            dl->AddText(font, text, ImVec2(a.x + 10 * k, low), kata, "kata"); const float wide = font->CalcTextSizeA(text, FLT_MAX, 0, "ana").x; dl->AddText(font, text, ImVec2(b.x - 10 * k - wide, low), ana, "ana"); char at[32]; Camera* cam = FindGameCamera(scene); snprintf(at, sizeof at, "W %.1f", cam ? cam->owner->World().t.w : 0); write(at, 22, Vec4(1, 1, 1, 1), o, ImVec2(a.x, low), ImVec2(b.x, low + text), 0.5f, 0, false);
+        }
         else if (auto* e = dynamic_cast<UIImage*>(p.element)) {
             float shape = 1; const ImTextureID t = e->texture.empty() ? ImTextureID() : Picture(r, e->texture, shape); if (!t) { dl->AddRect(a, b, Shade(e->color, o * 0.5f)); continue; }
             ImVec2 c = a, d = b; if (e->keepShape && h > 0) { float w = b.x - a.x, t2 = h; if (w / t2 > shape) w = t2 * shape; else t2 = w / shape; c = ImVec2(m.x - w / 2, m.y - t2 / 2); d = ImVec2(m.x + w / 2, m.y + t2 / 2); } dl->AddImage(t, c, d, ImVec2(0, 0), ImVec2(1, 1), Shade(e->color, o));

@@ -73,6 +73,7 @@ private:
 struct BoneAttachment : Component {
     int bone = Human::RightHand; std::string other;     // other: the name of any bone, also of models that are no humanoids; it goes first
     int Find(const Skeleton& s) const; const char* TypeName() const override; void Reflect(Visitor& v) override; void Start(Scene&) override;
+    bool fell = false, pushed = false;                  // what AttachToBone switched off, for ReleaseFromBone
     Affine4 home; bool ready = false;                   // home: its place in the model at rest
 };
 // Puts a humanoid into a player, whose ball-shaped body is 1 high: feet on the ground, face forward.
@@ -82,4 +83,5 @@ const Model* BonesOf(const GameObject& o);              // the model on this obj
 std::vector<Affine4> BonePlaces(const GameObject& o);   // of all bones now, in the world
 // Makes o a child of the model that follows a bone. It stays where it is, or jumps to the bone. Bodies stop falling, and colliders stop pushing.
 bool AttachToBone(Scene& s, GameObject& o, GameObject& model, int bone, bool jump); void DetachFromBone(GameObject& o);
+bool ReleaseFromBone(Scene& s, GameObject& o);          // while a game runs: it stays where it is, without a parent, and falls and collides as before
 bool BonePlace(GameObject& figure, int bone, Vec4& at); // where it is now, in the world

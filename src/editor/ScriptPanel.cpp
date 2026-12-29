@@ -34,7 +34,7 @@ fs::path PathOf(const std::string& name) { return fs::u8path(FileOf(name)); }
 std::vector<std::string> AllFiles() { auto r = Scripts::List(); for (auto& n : Shaders::List()) r.push_back(Shaders::FileName(n)); return r; }   // graphs included
 
 const char* const kKeywords[] = { "and", "break", "do", "else", "elseif", "end", "false", "for", "function", "goto", "if", "in", "local", "nil", "not", "or", "repeat", "return", "then", "true", "until", "while" };
-const char* const kEngine[] = { "self", "scene", "input", "physics", "event", "sound", "ui", "game", "vec4", "hud", "after", "log", "print", "properties", "math", "string", "table", "start", "update", "on_collision", "on_collision_end", "on_animation_end", "on_input" };
+const char* const kEngine[] = { "self", "scene", "input", "physics", "event", "sound", "ui", "game", "vec4", "hud", "after", "log", "print", "properties", "math", "string", "table", "start", "update", "on_collision", "on_collision_end", "on_animation_end", "on_state", "on_input", "on_arrive", "on_no_path", "on_joint_break" };
 const char* const kHlslWords[] = { "bool", "break", "color", "const", "continue", "do", "else", "false", "float", "float2", "float3", "float3x3", "float4", "float4x4", "for", "if", "in", "inout", "int", "int2", "int3", "int4", "out", "property", "range", "return", "static", "struct", "texture", "Texture2D", "true", "uint", "vector", "void", "while" };
 const char* const kHlslEngine[] = { "SurfaceInfo", "ScreenInfo", "surface", "fullscreen", "time", "Noise", "Fbm", "Hash", "SampleSurface", "ScreenColor", "ScreenDepth", "ScreenStencil", "ScreenWorld", "ScreenRay", "ToLinear", "ToScreen", "SkyColor", "gScreen", "gCamPos" };
 template <size_t N> bool In(const char* const (&list)[N], const std::string& w) { for (auto* k : list) if (w == k) return true; return false; }
@@ -103,6 +103,13 @@ const Ref kReference[] = {
     { "Physics", "for _, hit in ipairs(physics.raycast_all(from, direction, 20)) do\nend\n", "Everything along a line, nearest first." },
     { "Physics", "for _, object in ipairs(physics.overlap_sphere(self.position, 3, { ignore = self })) do\nend\n", "The objects with a collider inside or touching a hypersphere. Options: ignore, triggers." },
     { "Physics", "physics.overlap_box(center, vec4(2, 2, 2, 2), { rotation = { XW = 45 } })", "The same for a box, given by its edge lengths. Options: rotation, ignore, triggers." },
+    { "Physics", "physics.raycast(self.position, self.forward, 20, { layers = \"Enemy, Wall\" })", "Hits only these collision layers. not_layers leaves some out. Both work for overlaps too." },
+    { "Physics", "self:set(\"Collider\", \"Passes Through\", \"Player\")", "Lets it pass through colliders on this layer. The layer of a collider is its field Layer." },
+    { "Physics", "local way, complete = physics.path(self, scene.find(\"Player\"))", "A way around walls, also along W: a list of places. complete is false if there is none to the end. Options: radius, height, step, cell, fly, along_w, ignore." },
+    { "Physics", "self:go_to(scene.find(\"Player\"))", "Needs a Navigator. Also takes a place. self:stop_going() ends it, on_arrive() tells when it is there." },
+    { "Physics", "physics.layers_collide(\"Player\", \"Ghost\", false)", "Two layers no longer collide, until the game ends. Without the last argument it only tells. The project's table is in Window > Collision Layers." },
+    { "Physics", "local rope = self:add(\"Joint\")\nself:set(rope, \"Kind\", \"Rope\")\nself:set(rope, \"Connected To\", \"Hook\")\n", "Ties this object to another one. self:remove(rope) lets go. Other kinds: Hinge, Ball, Slider, Fixed, Spring." },
+    { "Physics", "self:set(\"Joint\", \"Motor Speed\", -90)", "Turns a hinge the other way, if its Motor Force is above 0." },
     { "Physics", "self:is_touching(other)", "Whether the colliders of two objects touch right now, triggers included." },
     { "Physics", "self:touching()", "The list of all objects that touch this one right now." },
     { "Script events", "local opened = event(\"door_opened\")", "An event that every script in the scene reaches by its name. Keep it in a variable, or pass it to other scripts." },
@@ -115,6 +122,15 @@ const Ref kReference[] = {
     { "Scene", "scene.spawn_prefab(\"Name\", vec4(0, 1, 0, 0))", "Creates a copy of a prefab from the project." },
     { "Scene", "scene.load(\"Islands\")", "Switches to another scene. Include it in the build. In a game with others, everyone goes there." },
     { "Scene", "scene.time()", "Seconds since the scene started." },
+    { "Scene", "scene.set(\"Gravity\", vec4(0, -2, 0, 0))", "Changes a setting of the scene: Gravity, Fog Density, Ambient, Sky Top, Sky Horizon, Ground or Passthrough. scene.get reads it." },
+    { "Scene", "scene.label(\"Here\", self)", "Shows a text at an object or place for this frame. A color can follow." },
+    { "Scene", "materials.set(\"Name\", \"Emission\", 5)", "Changes a material for all objects that use it, until the game ends. materials.get reads a field." },
+    { "Program", "app.pause(true)", "The game stands still; scripts and the interface go on with dt 0. app.pause(false) ends it, app.pause() tells whether it is paused." },
+    { "Program", "app.speed(0.3)", "Slow motion. 1 is normal." },
+    { "Program", "app.quit()", "Ends the game. In the editor it stops playing." },
+    { "Program", "app.fullscreen(not app.fullscreen())", "Fills the screen or goes back to a window, in built games. app.size(1280, 720) changes the window." },
+    { "Program", "saves.write(\"Slot 1\", { level = scene.name(), score = game.score, place = self.position })", "Keeps values after the game is closed. Returns false and the reason if that failed." },
+    { "Program", "local saved = saves.read(\"Slot 1\")\nif saved then\n    game.score = saved.score\nend\n", "Reads them again, or nil. saves.list() names all, saves.delete(\"Slot 1\") removes one." },
     { "Results", "local file = results.new(\"Scores.csv\")\nresults.add(file, \"name,score\")\n", "Text files for people to read later: .csv, .txt or .json. new adds the date and time to the name, so that nothing is overwritten. add writes one line." },
     { "Results", "results.folder()", "Where the files are: Results in the project, or next to a built game. A game on the web offers them as a download." },
     { "Input", "input.down(\"Space\")", "True while an action or a key is held. Actions are the names in Window > Input, such as Jump. Keys: letters, 0 to 9, F1 to F12, Space, Shift, Ctrl, Enter, Up, MouseLeft, MouseMiddle, WheelUp, PadA, PadLB, VRX and so on. Letters go by position (W is Z on AZERTY)." },
@@ -155,6 +171,11 @@ const Ref kReference[] = {
     { "VR", "vr.vibrate(\"right\", 0.5, 0.1)", "Shakes a controller: strength 0 to 1, then seconds." },
     { "This object", "self:start_particles()", "Starts the object's Particle System again. self:stop_particles() lets the last ones fade away." },
     { "Events", "function on_animation_end(clip)\nend\n", "An animation that plays once has reached its end. clip is its name." },
+    { "Events", "function on_state(state, before)\nend\n", "The animation states went on to another state." },
+    { "Events", "self:set_animation_value(\"Jump\")", "Sets off a trigger of the animation states. For numbers and switches, add the value: self:set_animation_value(\"Angry\", true)." },
+    { "Events", "if self:animation_state() == \"Attack\" then\nend\n", "The present animation state. self:set_animation_state(\"Attack\") goes there at once." },
+    { "Events", "function on_arrive()\nend\n", "The Navigator of this object has reached its target. on_no_path() is called when there is no way." },
+    { "Events", "function on_joint_break()\nend\n", "A Joint of this object broke." },
     { "This object", "self:play(\"Walk\", 0.3)", "Plays an animation of the 3D model or of the project, here fading in for 0.3 seconds. Calling it again while it plays changes nothing." },
     { "This object", "self:play(\"Open\", { loop = false, speed = 2, restart = true })", "The same with options: fade, speed (negative plays backwards), loop (true, false or \"pingpong\"), restart." },
     { "This object", "self:stop_animation()", "Everything stays as it is at that moment. With a name: only that animation." },
@@ -166,6 +187,11 @@ const Ref kReference[] = {
     { "Sounds", "self:stop_sound(0.5)", "Stops all sounds of the object, here fading out for half a second." },
     { "Sounds", "local music = sound.play(\"Music\", { loop = true })\nmusic.volume = 0.5\nmusic:stop(2)", "What play returns can be changed later: volume, pitch, position. music.time is where it is, music:is_playing() whether it still plays." },
     { "Sounds", "sound.volume(0.5)", "The volume of everything; without a number: what it is now. sound.stop_all() stops every sound, sound.list() names them." },
+    { "This object", "self:remove(\"Light\")", "Removes a component. self:components() lists them; a second one of a kind is called \"Light 2\"." },
+    { "This object", "self.parent = other", "Puts the object below another one; nil moves it to the top. It stays where it is." },
+    { "This object", "self:attach(scene.find(\"Player\"), \"Right Hand\")", "Moves along with a bone of a model. self:detach() lets go." },
+    { "This object", "self.spin = { XZ = 90 }", "How fast its Rigidbody turns, in degrees per second for each plane." },
+    { "This object", "self:seek(\"Open\", 1.5)", "Jumps to a moment of an animation. local now, length = self:animation_time(\"Open\") tells where it is." },
     { "This object", "self:emit(20)", "Sends out this many particles at once." },
     { "This object", "self:set(\"MeshRenderer\", \"speed\", 3)", "Also changes a property of the object's shader, by its name in the shader. self:get reads it." },
     { "Input", "local x, y = input.mouse()", "Mouse movement in this frame." },
@@ -245,6 +271,8 @@ Editor::~Editor() = default;
 bool Editor::AnyScriptModified() const { if (AnyGraphModified()) return true; for (auto& s : scripts) if (s->Modified()) return true; return false; }
 bool Editor::SaveAllScripts() { bool ok = true; for (auto& s : scripts) if (s->Modified()) ok &= SaveScript(*s); return SaveAllGraphs() && ok; }
 
+void Editor::ReadUnsaved(Recovered& r) const { for (auto& s : scripts) if (s->Modified()) r.scripts.push_back({ s->name, s->text }); for (auto& g : UnsavedGraphs()) r.graphs.push_back(g); }
+void Editor::OpenUnsaved(const Recovered& r) { for (auto& [n, text] : r.scripts) { OpenScriptFile(n); for (auto& s : scripts) if (s->name == n) { s->text = text; s->indexed = false; s->info = CheckCode(n, text); } } for (auto& g : r.graphs) OpenUnsavedGraph(g.first, g.second); }
 void Editor::OpenScriptFile(const std::string& name, int line) {
     if (Shaders::IsGraph(name)) { OpenGraphFile(name.substr(0, name.size() - 8)); return; }
     OpenScript* s = nullptr; for (auto& o : scripts) if (o->name == name) s = o.get();

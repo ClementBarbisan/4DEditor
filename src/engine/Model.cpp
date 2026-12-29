@@ -8,6 +8,7 @@
 #include "Components.h"
 #include "Scene.h"
 #include <cstring>
+#include <functional>
 #include <map>
 #include <unordered_map>
 
@@ -18,24 +19,25 @@ std::vector<Run> Runs(const Model& m, int steps) {
     const float T = std::max(m.thickness, 0.001f) / 2, turn = m.twist * kDeg; std::vector<Run> r;
     auto twist = [&](Station s) { s.a = turn * s.w / (2 * T); s.da = turn * s.dw / (2 * T); return s; };
     const int extra = std::max(1, (int)std::ceil(std::fabs(m.twist) / (steps > 5 ? 15.0f : 40.0f)));
-    if (m.shape == Model::Rounded) { Run a; const int n = (std::max(steps, extra) + 1) / 2 * 2; for (int i = 0; i <= n; i++) { const float t = (float(i) / n - 0.5f) * kPi; a.push_back(twist({ T * std::sin(t), i == 0 || i == n ? 0 : std::cos(t), 0, T * std::cos(t), -std::sin(t), 0 })); } r.push_back(a); }
+    if (m.shape == Model::Rounded || m.shape == Model::Body) { Run a; const int n = (std::max(steps, extra) + 1) / 2 * 2; for (int i = 0; i <= n; i++) { const float t = (float(i) / n - 0.5f) * kPi; a.push_back(twist({ T * std::sin(t), i == 0 || i == n ? 0 : std::cos(t), 0, T * std::cos(t), -std::sin(t), 0 })); } r.push_back(a); }
     else if (m.shape == Model::Tapered) for (int h = 0; h < 2; h++) { Run a; const int n = std::max(1, (extra + 1) / 2); for (int i = 0; i <= n; i++) { const float t = (h ? 0.0f : -1.0f) + float(i) / n; a.push_back(twist({ T * t, h ? 1 - t : 1 + t, 0, T, h ? -1.0f : 1.0f, 0 })); } r.push_back(a); }
     else { Run a; for (int i = 0; i <= extra; i++) a.push_back(twist({ T * (2.0f * i / extra - 1), 1, 0, T, 0, 0 })); r.push_back(a); }
     return r;
 }
 Vec4 Turned(const Vec4& p, float a) { const float c = std::cos(a), s = std::sin(a); return { p.x * c + p.z * s, p.y, p.z * c - p.x * s, p.w }; }
-Vec4 At(const Station& s, const Vec4& p) { Vec4 q = Turned(p, s.a) * s.s; q.w = s.w; return q; }
-Vec4 NormalAt(const Station& s, const Vec4& p, const Vec4& n) {
-    const Vec4 m = Turned(n, s.a), q = Turned(p, s.a), speed = q * s.ds + Vec4(q.z, 0, -q.x, 0) * (s.s * s.da); Vec4 r = m * s.dw; r.w = -Dot(m, speed);
+// core: where the point goes as its surroundings shrink. reach: how much of the way along W they go.
+Vec4 At(const Station& s, const Vec4& p, const Vec4& core = {}, float reach = 1) { Vec4 q = Turned(core + (p - core) * s.s, s.a); q.w = s.w * reach; return q; }
+Vec4 NormalAt(const Station& s, const Vec4& p, const Vec4& n, const Vec4& core = {}, float reach = 1) {
+    const Vec4 m = Turned(n, s.a), q = Turned(core + (p - core) * s.s, s.a), speed = Turned(p - core, s.a) * s.ds + Vec4(q.z, 0, -q.x, 0) * s.da; Vec4 r = m * (s.dw * reach); r.w = -Dot(m, speed);
     return Dot(r, r) < 1e-12f ? m : Normalize(r);
 }
 Vec4 Cross3(const Vec4& a, const Vec4& b) { return { a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x, 0 }; }
 
 struct Mass { double v = 0, first[4] = {}, second[4] = {}; };
 // A convex part of the 3D shape, taken along W: the hull of a few cross-sections.
-bool Extrude(const std::vector<Vec4>& hull, const std::vector<Run>& runs, ConvexPiece& out, Mass& mass) {
+bool Extrude(const std::vector<Vec4>& hull, const std::vector<Run>& runs, ConvexPiece& out, Mass& mass, const std::vector<Vec4>& cores, const std::vector<float>& reaches) {      // cores, reaches: per corner for a Body, else empty
     std::vector<std::array<double, 4>> p; std::vector<Vec4> v;
-    for (auto& r : runs) for (auto& s : r) for (size_t i = 0; i < (s.s <= 0 ? 1 : hull.size()); i++) { const Vec4 q = At(s, hull[i]); bool twice = false; for (auto& o : v) twice |= Dot(o - q, o - q) < 1e-10f; if (twice) continue; v.push_back(q); p.push_back({ q.x, q.y, q.z, q.w }); }
+    for (auto& r : runs) for (auto& s : r) for (size_t i = 0; i < (s.s <= 0 && cores.empty() ? 1 : hull.size()); i++) { const Vec4 q = cores.empty() ? At(s, hull[i]) : At(s, hull[i], cores[i], reaches[i]); bool twice = false; for (auto& o : v) twice |= Dot(o - q, o - q) < 1e-10f; if (twice) continue; v.push_back(q); p.push_back({ q.x, q.y, q.z, q.w }); }
     ConvexHull<4> h; if (!h.Make(p)) return false; std::vector<int> cell(h.facets.size(), -1), place(v.size(), -1);
     double size = 0; for (auto& q : p) for (double x : q) size = std::max(size, 2 * std::fabs(x));
     for (size_t i = 0; i < h.facets.size(); i++) {
@@ -59,6 +61,38 @@ Vec4 Model::GridPoint(int i, int j, int k) const {
     const int at[] = { i, j, k }; Vec4 p; for (int a = 0; a < 3; a++) p[a] = low[a] - (high[a] - low[a]) * 0.02f - 0.002f + ((high[a] - low[a]) * 1.04f + 0.004f) * at[a] / (grid - 1); return p;
 }
 void Model::Measure() { low = high = points.empty() ? Vec4() : points[0]; for (auto& p : points) for (int a = 0; a < 3; a++) { low[a] = std::min(low[a], p[a]); high[a] = std::max(high[a], p[a]); } }
+// The middle of the limb below each point. Rays into the body measure how thick it is there: the straight one is right for walls and
+// sharp corners, the slanted ones keep the end of a limb from looking all the way through it.
+void Model::FindCores() {
+    const size_t count = triangles.size() / 3, n = points.size(); std::vector<Vec4> flat(count), normal(n); std::vector<std::vector<uint32_t>> at(n);
+    for (size_t t = 0; t < count; t++) { const Vec4 &a = points[triangles[t * 3]], c = Cross3(points[triangles[t * 3 + 1]] - a, points[triangles[t * 3 + 2]] - a); flat[t] = Dot(c, c) > 1e-24f ? Normalize(c) : Vec4(); for (int k = 0; k < 3; k++) { const Vec4 &p = points[triangles[t * 3 + k]], u = points[triangles[t * 3 + (k + 1) % 3]] - p, v = points[triangles[t * 3 + (k + 2) % 3]] - p; const float l = Length(u) * Length(v); if (l > 1e-20f) normal[triangles[t * 3 + k]] += flat[t] * std::acos(std::clamp(Dot(u, v) / l, -1.0f, 1.0f)); at[triangles[t * 3 + k]].push_back((uint32_t)t); } }
+    // Boxes in boxes, so that a ray only meets the triangles near it.
+    struct Box { Vec4 low, high; uint32_t from, to; int next = -1; }; std::vector<Box> tree; std::vector<uint32_t> order(count); for (size_t i = 0; i < count; i++) order[i] = (uint32_t)i;
+    std::function<int(uint32_t, uint32_t)> grow = [&](uint32_t from, uint32_t to) {
+        const int me = (int)tree.size(); Box b; b.low = { 1e9f, 1e9f, 1e9f, 0 }; b.high = { -1e9f, -1e9f, -1e9f, 0 }; b.from = from; b.to = to; for (uint32_t i = from; i < to; i++) for (int k = 0; k < 3; k++) for (int a = 0; a < 3; a++) { const float x = points[triangles[order[i] * 3 + k]][a]; b.low[a] = std::min(b.low[a], x); b.high[a] = std::max(b.high[a], x); }
+        tree.push_back(b); if (to - from <= 4) return me; int axis = 0; for (int a = 1; a < 3; a++) if (b.high[a] - b.low[a] > b.high[axis] - b.low[axis]) axis = a;
+        auto place = [&](uint32_t t) { return points[triangles[t * 3]][axis] + points[triangles[t * 3 + 1]][axis] + points[triangles[t * 3 + 2]][axis]; }; const uint32_t mid = (from + to) / 2; std::nth_element(order.begin() + from, order.begin() + mid, order.begin() + to, [&](uint32_t x, uint32_t y) { return place(x) < place(y); });
+        grow(from, mid); const int second = grow(mid, to); tree[me].next = second; return me;
+    }; if (count) grow(0, (uint32_t)count);
+    auto way = [&](const Vec4& o, const Vec4& d) {           // to where the ray leaves the body
+        float best = 1e9f; std::vector<int> open{ 0 }; while (!open.empty()) {
+            const Box& b = tree[open.back()]; const int me = open.back(); open.pop_back(); float in = 0, out = best; for (int a = 0; a < 3; a++) { const float v = std::fabs(d[a]) < 1e-9f ? 1e-9f : d[a], x = (b.low[a] - 1e-5f - o[a]) / v, y = (b.high[a] + 1e-5f - o[a]) / v; in = std::max(in, std::min(x, y)); out = std::min(out, std::max(x, y)); } if (in > out) continue;
+            if (b.next >= 0) { open.push_back(b.next); open.push_back(me + 1); continue; }
+            for (uint32_t i = b.from; i < b.to; i++) { const uint32_t t = order[i]; const float down = Dot(flat[t], d); if (down < 1e-4f) continue; const Vec4 *q[3]; for (int k = 0; k < 3; k++) q[k] = &points[triangles[t * 3 + k]]; const float l = Dot(flat[t], *q[0] - o) / down; if (l < 1e-4f || l >= best) continue; const Vec4 x = o + d * l; bool inside = true; for (int k = 0; k < 3; k++) inside &= Dot(Cross3(*q[(k + 1) % 3] - *q[k], x - *q[k]), flat[t]) >= -1e-9f; if (inside) best = l; }
+        } return best; };
+    std::vector<float> r(n, -1.0f); for (size_t i = 0; i < n; i++) {
+        if (Dot(normal[i], normal[i]) < 1e-24f || at[i].empty()) continue; const Vec4 down = -(normal[i] = Normalize(normal[i])), u = Normalize(Cross3(down, std::fabs(down.x) < 0.7f ? Axis(0) : Axis(1))), v = Cross3(down, u); float best = 1e9f;
+        for (int k = 0; k < 13; k++) { const float a = (k ? k < 5 ? 20 : 40 : 0) * kDeg, b = k * (k < 5 ? 90 : 45) * kDeg; const Vec4 d = down * std::cos(a) + (u * std::cos(b) + v * std::sin(b)) * std::sin(a); bool in = true; if (k) for (uint32_t t : at[i]) in &= Dot(d, flat[t]) < -0.05f; if (in) best = std::min(best, way(points[i], d) / (2 * std::cos(a))); }
+        if (best < 1e8f) r[i] = best;
+    }
+    std::vector<float> known; for (float x : r) if (x >= 0) known.push_back(x); float usual = 0.02f; if (!known.empty()) { std::nth_element(known.begin(), known.begin() + known.size() / 2, known.end()); usual = known[known.size() / 2]; } for (float& x : r) if (x < 0) x = usual;       // open surfaces have no inside
+    for (int round = 0; round < 2; round++) { auto old = r; std::vector<float> sum(n), parts(n); for (size_t i = 0; i < triangles.size(); i++) { const uint32_t a = triangles[i], b = triangles[i - i % 3 + (i + 1) % 3]; sum[a] += old[b]; sum[b] += old[a]; parts[a]++; parts[b]++; } for (size_t i = 0; i < n; i++) if (parts[i] > 0) r[i] = (old[i] + sum[i] / parts[i]) / 2; }
+    cores.resize(n); for (size_t i = 0; i < n; i++) cores[i] = points[i] - normal[i] * (Dot(normal[i], normal[i]) > 0.5f ? r[i] : 0.0f);
+}
+// Limbs that are thinner in 3D are thinner along W as well, but not in proportion: hands would be gone at once.
+std::vector<float> Model::Reaches() const {
+    std::vector<float> r(cores.size()); for (size_t i = 0; i < r.size(); i++) r[i] = Length(points[i] - cores[i]); if (r.empty()) return r; auto sorted = r; auto thick = sorted.begin() + sorted.size() * 9 / 10; std::nth_element(sorted.begin(), thick, sorted.end()); const float most = std::max(*thick, 1e-6f); for (float& x : r) x = std::clamp(std::sqrt(x / most), 0.5f, 1.0f); return r;
+}
 Mesh4D Model::Build(int only, ModelRig* rig) const {
     if (rig && !Moves()) rig = nullptr;
     Mesh4D m; const size_t count = triangles.size() / 3; auto tri = [&](size_t t, int k) -> const Vec4& { return points[triangles[t * 3 + k]]; };
@@ -73,17 +107,18 @@ Mesh4D Model::Build(int only, ModelRig* rig) const {
         for (uint32_t c : known[p]) if (Dot(corners[c].n, n) > 0.9999f && Dot(corners[c].uv - uv, corners[c].uv - uv) < 1e-12f) { found = (int)c; break; }
         if (found < 0) { found = (int)corners.size(); corners.push_back({ p, n, uv }); known[p].push_back(found); } index[i] = found;
     }
+    const bool body = shape == Body && cores.size() == points.size(); const auto reaches = body ? Reaches() : std::vector<float>(); auto core = [&](uint32_t p) { return body ? cores[p] : Vec4(); }; auto reach = [&](uint32_t p) { return body ? reaches[p] : 1.0f; };
     const auto runs = Runs(*this, count > 1500 ? 6 : 8);
     // For models that move: the corner and station that each vertex and outline came from.
     std::map<const Station*, uint32_t> stationOf; auto follow = [&](std::vector<ModelRig::From>& to, const Station& s, uint32_t corner) { auto f = stationOf.emplace(&s, (uint32_t)rig->stations.size()); if (f.second) rig->stations.push_back(s); to.push_back({ f.first->second, corner }); };
-    if (rig) { *rig = {}; rig->thickness = thickness; rig->surface = (uint32_t)corners.size(); for (auto& c : corners) rig->corners.push_back({ points[c.point], c.n, weights[c.point] }); }
+    if (rig) { *rig = {}; rig->thickness = thickness; rig->body = body; rig->surface = (uint32_t)corners.size(); for (auto& c : corners) rig->corners.push_back({ points[c.point], c.n, weights[c.point], core(c.point), reach(c.point) }); }
     for (auto& r : runs) {
         const uint32_t base = (uint32_t)m.verts.size(), n = (uint32_t)corners.size();
-        for (auto& s : r) for (auto& c : corners) { Vertex4 v; v.p = At(s, points[c.point]); v.n = NormalAt(s, points[c.point], c.n); v.t = c.uv; m.verts.push_back(v); if (rig) follow(rig->verts, s, uint32_t(&c - corners.data())); }
+        for (auto& s : r) for (auto& c : corners) { Vertex4 v; v.p = At(s, points[c.point], core(c.point), reach(c.point)); v.n = NormalAt(s, points[c.point], c.n, core(c.point), reach(c.point)); v.t = c.uv; m.verts.push_back(v); if (rig) follow(rig->verts, s, uint32_t(&c - corners.data())); }
         for (size_t k = 0; k + 1 < r.size(); k++) for (size_t t = 0; t < count; t++) {
             if ((only >= 0 && looks[t] != only) || Dot(flat[t], flat[t]) < 1e-20f) continue;
             uint32_t c[3] = { index[t * 3], index[t * 3 + 1], index[t * 3 + 2] }; std::sort(c, c + 3, [&](uint32_t a, uint32_t b) { return corners[a].point < corners[b].point; });      // neighbours then divide their common side alike
-            uint32_t a[3], b[3]; for (int i = 0; i < 3; i++) { a[i] = base + (uint32_t)k * n + c[i]; b[i] = a[i] + n; } const bool from = r[k].s <= 0, to = r[k + 1].s <= 0;
+            uint32_t a[3], b[3]; for (int i = 0; i < 3; i++) { a[i] = base + (uint32_t)k * n + c[i]; b[i] = a[i] + n; } const bool from = r[k].s <= 0 && !body, to = r[k + 1].s <= 0 && !body;      // a body does not end in one point
             if (!from) m.tets.insert(m.tets.end(), { a[0], a[1], a[2], b[2] }); if (!from && !to) m.tets.insert(m.tets.end(), { a[0], a[1], b[1], b[2] }); if (!to) m.tets.insert(m.tets.end(), { a[0], b[0], b[1], b[2] });
         }
     }
@@ -107,21 +142,22 @@ Mesh4D Model::Build(int only, ModelRig* rig) const {
     std::map<std::pair<uint32_t, uint32_t>, std::vector<uint32_t>> sides; for (size_t i = 0; i < triangles.size(); i++) { uint32_t a = triangles[i], b = triangles[i - i % 3 + (i + 1) % 3]; if (a != b) sides[{ std::min(a, b), std::max(a, b) }].push_back((uint32_t)(i / 3)); }
     std::vector<std::pair<uint32_t, uint32_t>> sharp; bool closed = count > 0;
     for (auto& s : sides) { closed &= s.second.size() % 2 == 0; if (only >= 0 && looks[s.second[0]] != only) continue; if (s.second.size() != 2 || Dot(flat[s.second[0]], flat[s.second[1]]) < 0.85f * Length(flat[s.second[0]]) * Length(flat[s.second[1]])) sharp.push_back(s.first); }
-    struct Line { Vec4 a, b; Skeleton::Weight wa, wb; }; auto weight = [&](uint32_t p) { return rig ? weights[p] : Skeleton::Weight(); }; std::vector<Line> lines3; const size_t skip = sharp.size() / 600 + 1; for (size_t i = 0; i < sharp.size(); i += skip) lines3.push_back({ points[sharp[i].first], points[sharp[i].second], weight(sharp[i].first), weight(sharp[i].second) });
+    struct Line { Vec4 a, b; Skeleton::Weight wa, wb; Vec4 ca, cb; float ra = 1, rb = 1; }; auto weight = [&](uint32_t p) { return rig ? weights[p] : Skeleton::Weight(); }; std::vector<Line> lines3; const size_t skip = sharp.size() / 600 + 1; for (size_t i = 0; i < sharp.size(); i += skip) lines3.push_back({ points[sharp[i].first], points[sharp[i].second], weight(sharp[i].first), weight(sharp[i].second), core(sharp[i].first), core(sharp[i].second), reach(sharp[i].first), reach(sharp[i].second) });
     if (sharp.size() < 12) for (size_t t = 0; t < count; t++) for (int axis = 0; axis < 3; axis++) {       // smooth models: where three planes through the middle cut them
-        if (only >= 0 && looks[t] != only) continue; Vec4 q[2]; Skeleton::Weight w[2]; int n = 0; for (int k = 0; k < 3; k++) { const Vec4 &a = tri(t, k), &b = tri(t, (k + 1) % 3); const float d = a[axis] - 1e-4f, e = b[axis] - 1e-4f; if ((d < 0) != (e < 0) && n < 2) { w[n] = Skeleton::Merge(weight(triangles[t * 3 + k]), weight(triangles[t * 3 + (k + 1) % 3]), d / (d - e)); q[n++] = Lerp(a, b, d / (d - e)); } } if (n == 2) lines3.push_back({ q[0], q[1], w[0], w[1] });
+        if (only >= 0 && looks[t] != only) continue; Vec4 q[2], in[2]; float far[2] = { 1, 1 }; Skeleton::Weight w[2]; int n = 0; for (int k = 0; k < 3; k++) { const Vec4 &a = tri(t, k), &b = tri(t, (k + 1) % 3); const float d = a[axis] - 1e-4f, e = b[axis] - 1e-4f; if ((d < 0) != (e < 0) && n < 2) { w[n] = Skeleton::Merge(weight(triangles[t * 3 + k]), weight(triangles[t * 3 + (k + 1) % 3]), d / (d - e)); const uint32_t i = triangles[t * 3 + k], j = triangles[t * 3 + (k + 1) % 3]; in[n] = Lerp(core(i), core(j), d / (d - e)); far[n] = reach(i) + (reach(j) - reach(i)) * d / (d - e); q[n++] = Lerp(a, b, d / (d - e)); } } if (n == 2) lines3.push_back({ q[0], q[1], w[0], w[1], in[0], in[1], far[0], far[1] });
     }
     std::vector<const Station*> rings; for (float want : { -0.7f, 0.0f, 0.7f }) { const Station* best = nullptr; for (auto& r : runs) for (auto& s : r) if (s.s > 0.3f && (!best || std::fabs(s.w - want * thickness / 2) < std::fabs(best->w - want * thickness / 2))) best = &s; if (best && (rings.empty() || rings.back()->w < best->w - 1e-5f)) rings.push_back(best); }
-    auto draw = [&](const Station& s, const Vec4& p, uint32_t corner) { m.edges.push_back(At(s, p)); if (rig) follow(rig->edges, s, corner); };
-    const uint32_t first = rig ? (uint32_t)rig->corners.size() : 0; if (rig) for (auto& l : lines3) { rig->corners.push_back({ l.a, {}, l.wa }); rig->corners.push_back({ l.b, {}, l.wb }); }
-    for (auto* s : rings) for (size_t i = 0; i < lines3.size(); i++) { draw(*s, lines3[i].a, first + (uint32_t)i * 2); draw(*s, lines3[i].b, first + (uint32_t)i * 2 + 1); }
-    const size_t lines = std::max<size_t>(1, sharp.size() / 12); for (size_t i = 0; i < sharp.size(); i += lines) { const uint32_t p = sharp[i].first, corner = rig ? (uint32_t)rig->corners.size() : 0; if (rig) rig->corners.push_back({ points[p], {}, weights[p] }); for (auto& r : runs) for (size_t k = 0; k + 1 < r.size(); k++) { draw(r[k], points[p], corner); draw(r[k + 1], points[p], corner); } }
+    auto draw = [&](const Station& s, const Vec4& p, uint32_t corner, const Vec4& in, float far) { m.edges.push_back(At(s, p, in, far)); if (rig) follow(rig->edges, s, corner); };
+    const uint32_t first = rig ? (uint32_t)rig->corners.size() : 0; if (rig) for (auto& l : lines3) { rig->corners.push_back({ l.a, {}, l.wa, l.ca, l.ra }); rig->corners.push_back({ l.b, {}, l.wb, l.cb, l.rb }); }
+    for (auto* s : rings) for (size_t i = 0; i < lines3.size(); i++) { draw(*s, lines3[i].a, first + (uint32_t)i * 2, lines3[i].ca, lines3[i].ra); draw(*s, lines3[i].b, first + (uint32_t)i * 2 + 1, lines3[i].cb, lines3[i].rb); }
+    const size_t lines = std::max<size_t>(1, sharp.size() / 12); for (size_t i = 0; i < sharp.size(); i += lines) { const uint32_t p = sharp[i].first, corner = rig ? (uint32_t)rig->corners.size() : 0; if (rig) rig->corners.push_back({ points[p], {}, weights[p], core(p), reach(p) }); for (auto& r : runs) for (size_t k = 0; k + 1 < r.size(); k++) { draw(r[k], points[p], corner, core(p), reach(p)); draw(r[k + 1], points[p], corner, core(p), reach(p)); } }
     // For collisions. A part that contains the middle of the model stays convex along W. Others move towards the middle as they shrink, so each stretch gets its own.
     Mass mass; const auto few = Runs(*this, 4);
     for (auto& h : hulls) {
-        std::vector<std::array<double, 3>> p; for (auto& v : h) p.push_back({ v.x, v.y, v.z }); ConvexHull<3> flat3; if (!flat3.Make(p)) continue; bool whole = twist == 0; for (auto& f : flat3.facets) whole &= f.d > -1e-4 || shape == Straight;
+        std::vector<std::array<double, 3>> p; for (auto& v : h) p.push_back({ v.x, v.y, v.z }); ConvexHull<3> flat3; if (!flat3.Make(p)) continue; bool whole = twist == 0; for (auto& f : flat3.facets) whole &= f.d > -1e-4 || shape == Straight || body;
+        std::vector<Vec4> middle; std::vector<float> far; if (body) { for (auto& v : h) { size_t best = 0; float d = 1e30f; for (size_t i = 0; i < points.size(); i++) if (const Vec4 q = points[i] - v; Dot(q, q) < d) { d = Dot(q, q); best = i; } middle.push_back(v + cores[best] - points[best]); far.push_back(reaches[best]); } }
         std::vector<std::vector<Run>> stretches; if (whole) stretches.push_back(few); else for (auto& r : few) for (size_t k = 0; k + 1 < r.size(); k++) stretches.push_back({ { r[k], r[k + 1] } });
-        for (auto& s : stretches) { ConvexPiece c; if (Extrude(h, s, c, mass)) m.pieces.push_back(std::move(c)); }
+        for (auto& s : stretches) { ConvexPiece c; if (Extrude(h, s, c, mass, middle, far)) m.pieces.push_back(std::move(c)); }
     }
     if (mass.v > 1e-12) { m.hasMass = true; for (int i = 0; i < 4; i++) { m.centroid[i] = (float)(mass.first[i] / mass.v); if (std::fabs(m.centroid[i]) < 1e-4f) m.centroid[i] = 0; m.moment[i] = std::max((float)(mass.second[i] / mass.v) - m.centroid[i] * m.centroid[i], 1e-6f); } }
     // Vertices that no tetrahedron uses would only cost memory, and make the bounds too large.
@@ -132,7 +168,7 @@ Mesh4D Model::Build(int only, ModelRig* rig) const {
 
 void ModelRig::Apply(const std::vector<std::vector<Affine4>>& joints, Mesh4D& out) const {
     static uint64_t versions = 0; out.version = ++versions; const size_t n = corners.size(); const bool one = joints.size() < stations.size();
-    std::vector<Vec4> p(one ? n : n * stations.size()), normal(p.size()), centre(one ? 1 : stations.size());
+    std::vector<Vec4> p(one ? n : n * stations.size()), normal(p.size()), centre(one ? 1 : stations.size()), core(body ? p.size() : 0);
     for (size_t k = 0; k < centre.size(); k++) {
         // Bones move the 3D points. The ends along W shrink towards the middle of the model, wherever that went.
         Affine4 mixed; Mat4 turn; const Skeleton::Weight* before = nullptr; Vec4 sum;
@@ -141,21 +177,22 @@ void ModelRig::Apply(const std::vector<std::vector<Affine4>>& joints, Mesh4D& ou
                 before = &c.weight; mixed = Skeleton::Mix(joints[k], c.weight); const Vec4 a = mixed.m.Col(0), b = mixed.m.Col(1), d = mixed.m.Col(2);     // normals: right also where bones stretch
                 turn.SetCol(0, Cross3(b, d)); turn.SetCol(1, Cross3(d, a)); turn.SetCol(2, Cross3(a, b)); turn.SetCol(3, { 0, 0, 0, 1 });
             }
-            p[k * n + i] = mixed.Point(c.p); normal[k * n + i] = c.n.w != 0 ? c.n : Normalize(turn * c.n); if (i < surface) sum += p[k * n + i] - c.p;
+            p[k * n + i] = mixed.Point(c.p); if (body) core[k * n + i] = mixed.Point(c.core); normal[k * n + i] = c.n.w != 0 ? c.n : Normalize(turn * c.n); if (i < surface) sum += p[k * n + i] - c.p;
         }
         centre[k] = sum / (float)std::max(surface, 1u);
     }
     auto place = [&](const From& f, const Vec4*& q) { const size_t k = one ? 0 : f.station; q = &p[k * n + f.corner]; return centre[k]; };
+    auto inner = [&](const Vec4* q, const Vec4& c) { return body ? core[q - p.data()] - c : Vec4(); };
     out.radius = 0; out.halfExtent = {};
     for (size_t i = 0; i < verts.size(); i++) {
         const Vec4* q; const Vec4 c = place(verts[i], q); auto& s = stations[verts[i].station]; auto& v = out.verts[i]; const Vec4 at = *q - c, d = normal[q - p.data()];
-        v.p = At(s, at); v.n = d.w != 0 ? d : NormalAt(s, at, d); v.p.x += c.x; v.p.y += c.y; v.p.z += c.z; out.radius = std::max(out.radius, Dot(v.p, v.p)); for (int k = 0; k < 4; k++) out.halfExtent[k] = std::max(out.halfExtent[k], std::fabs(v.p[k]));
+        const Vec4 in = inner(q, c); const float far = corners[verts[i].corner].reach; v.p = At(s, at, in, far); v.n = d.w != 0 ? d : NormalAt(s, at, d, in, far); v.p.x += c.x; v.p.y += c.y; v.p.z += c.z; out.radius = std::max(out.radius, Dot(v.p, v.p)); for (int k = 0; k < 4; k++) out.halfExtent[k] = std::max(out.halfExtent[k], std::fabs(v.p[k]));
     }
     out.radius = std::sqrt(out.radius);
-    for (size_t i = 0; i < edges.size(); i++) { const Vec4* q; const Vec4 c = place(edges[i], q); Vec4 v = At(stations[edges[i].station], *q - c); v.x += c.x; v.y += c.y; v.z += c.z; out.edges[i] = v; }
+    for (size_t i = 0; i < edges.size(); i++) { const Vec4* q; const Vec4 c = place(edges[i], q); Vec4 v = At(stations[edges[i].station], *q - c, inner(q, c), corners[edges[i].corner].reach); v.x += c.x; v.y += c.y; v.z += c.z; out.edges[i] = v; }
 }
 
-static const char* const kShapes[] = { "Rounded", "Tapered", "Straight" };
+static const char* const kShapes[] = { "Rounded", "Tapered", "Straight", "Body" };
 Json Model::Save() const {
     auto list = [](size_t n, auto value) { Json j = Json::MakeArray(); for (size_t i = 0; i < n; i++) j.arr.push_back(Json(std::round(value(i) * 1e5) / 1e5)); return j; };
     auto places = [&](const std::vector<Vec4>& v) { return list(v.size() * 3, [&](size_t i) { return (double)v[i / 3][i % 3]; }); };
@@ -163,6 +200,7 @@ Json Model::Save() const {
     Json mats = Json::MakeArray(); for (auto& l : materials) { Json k = Json::MakeObject(); k.Set("name", l.name); k.Set("texture", l.texture); k.Set("color", list(4, [&](size_t i) { return (double)l.color[(int)i]; })); k.Set("emissive", list(4, [&](size_t i) { return (double)l.emissive[(int)i]; })); k.Set("roughness", (double)l.roughness); k.Set("blend", (double)l.blend); mats.arr.push_back(k); }
     j.Set("materials", mats); j.Set("points", places(points)); j.Set("triangles", list(triangles.size(), [&](size_t i) { return (double)triangles[i]; })); j.Set("looks", list(looks.size(), [&](size_t i) { return (double)looks[i]; }));
     j.Set("uvs", list(uvs.size() * 2, [&](size_t i) { return (double)uvs[i / 2][i % 2]; })); Json h = Json::MakeArray(); for (auto& p : hulls) h.arr.push_back(places(p)); j.Set("hulls", h); j.Set("grid", (double)grid); j.Set("depth", list(depth.size(), [&](size_t i) { return (double)depth[i]; }));
+    if (shape == Body && cores.size() == points.size()) j.Set("cores", places(cores));
     if (Moves()) { j.Set("skeleton", skeleton.Save()); j.Set("weightJoints", list(weights.size() * 4, [&](size_t i) { return (double)weights[i / 4].joint[i % 4]; })); j.Set("weights", list(weights.size() * 4, [&](size_t i) { return (double)weights[i / 4].part[i % 4]; })); }
     return j;
 }
@@ -170,13 +208,13 @@ bool Model::Load(const Json& j, std::string& error) {
     auto fail = [&](const char* why) { error = why; return false; }; auto text = [&](const Json& o, const char* n) { auto* f = o.Find(n); return f ? f->StringOr("") : std::string(); }; auto number = [&](const Json& o, const char* n, float d) { auto* f = o.Find(n); return f ? (float)f->FloatOr(d) : d; };
     auto numbers = [&](const Json& o, const char* n) { std::vector<float> r; if (auto* f = o.Find(n)) for (auto& x : f->arr) r.push_back((float)x.FloatOr(0)); return r; };
     auto places = [](const std::vector<float>& v) { std::vector<Vec4> r(v.size() / 3); for (size_t i = 0; i < r.size(); i++) r[i] = { v[i * 3], v[i * 3 + 1], v[i * 3 + 2], 0 }; return r; };
-    if (text(j, "format") != "4DSpace model") return fail("this is not a 4D model"); source = text(j, "source"); for (int i = 0; i < 3; i++) if (text(j, "shape") == kShapes[i]) shape = i; thickness = std::clamp(number(j, "thickness", 0.6f), 0.001f, 100.0f); twist = std::clamp(number(j, "twist", 0), -1440.0f, 1440.0f);
+    if (text(j, "format") != "4DSpace model") return fail("this is not a 4D model"); source = text(j, "source"); for (int i = 0; i < 4; i++) if (text(j, "shape") == kShapes[i]) shape = i; thickness = std::clamp(number(j, "thickness", 0.6f), 0.001f, 100.0f); twist = std::clamp(number(j, "twist", 0), -1440.0f, 1440.0f);
     points = places(numbers(j, "points")); if (auto* t = j.Find("triangles")) for (auto& x : t->arr) { const double i = x.type == Json::Number ? x.num : -1; if (!(i >= 0 && i < (double)points.size())) return fail("a triangle has a corner that does not exist"); triangles.push_back((uint32_t)i); } if (triangles.empty() || triangles.size() % 3) return fail("it has no triangles");
     auto uv = numbers(j, "uvs"); if (uv.size() == triangles.size() * 2) for (size_t i = 0; i < uv.size(); i += 2) uvs.push_back({ uv[i], uv[i + 1], 0, 0 });
     if (auto* m = j.Find("materials")) for (auto& k : m->arr) { Look l; l.name = text(k, "name"); l.texture = text(k, "texture"); auto c = numbers(k, "color"), e = numbers(k, "emissive"); for (int i = 0; i < 4; i++) { if (c.size() == 4) l.color[i] = c[i]; if (e.size() == 4) l.emissive[i] = e[i]; } l.roughness = number(k, "roughness", 0.6f); l.blend = std::clamp((int)number(k, "blend", 0), 0, 3); materials.push_back(l); }
     if (materials.empty()) materials.emplace_back(); for (float x : numbers(j, "looks")) looks.push_back(std::clamp((int)x, 0, (int)materials.size() - 1)); looks.resize(triangles.size() / 3);
     if (auto* h = j.Find("hulls")) for (auto& p : h->arr) { std::vector<float> v; for (auto& x : p.arr) v.push_back((float)x.FloatOr(0)); hulls.push_back(places(v)); }
-    grid = std::clamp((int)number(j, "grid", 0), 0, 64); depth = numbers(j, "depth"); Measure();
+    grid = std::clamp((int)number(j, "grid", 0), 0, 64); depth = numbers(j, "depth"); Measure(); if (shape == Body) { cores = places(numbers(j, "cores")); if (cores.size() != points.size()) FindCores(); }
     if (auto* s = j.Find("skeleton")) {
         if (!skeleton.Load(*s, error)) return false; const auto a = numbers(j, "weightJoints"), b = numbers(j, "weights"); if (a.size() != points.size() * 4 || b.size() != a.size()) return fail("the weights of its bones are damaged");
         for (size_t i = 0; i < points.size(); i++) { Skeleton::Weight w; float sum = 0; for (int k = 0; k < 4; k++) if (const float x = b[i * 4 + k], n = a[i * 4 + k]; x > 0) { if (!(n >= 0 && n < (float)skeleton.joints.size())) return fail("a point follows a bone that does not exist"); w.joint[k] = (int)n; w.part[k] = x; sum += x; } if (sum > 0) for (float& x : w.part) x /= sum; weights.push_back(w); }
@@ -206,7 +244,7 @@ const Mesh4D* Models::Mesh(const std::string& name) {
 }
 const ModelRig* Models::Rig(const std::string& name) { if (!Mesh(name)) return nullptr; auto i = rigs.find(name); return i == rigs.end() ? nullptr : i->second.get(); }
 void Models::Forget() { for (auto& m : meshes) ForgetConvex(m.first); Human::Forget(); models.clear(); meshes.clear(); rigs.clear(); }
-bool Models::Write(const std::string& name, const Model& m, std::string& error) { if (!Assets::SafeName(name) || name.find('#') != std::string::npos) { error = "'" + name + "' cannot be used as a name"; return false; } if (!WriteTextFile(PathOf(name), m.Save().Dump())) { error = "could not write " + PathOf(name); return false; } Forget(); return true; }
+bool Models::Write(const std::string& name, const Model& given, std::string& error) { Model m = given; if (m.shape == Model::Body && m.cores.size() != m.points.size()) m.FindCores(); if (!Assets::SafeName(name) || name.find('#') != std::string::npos) { error = "'" + name + "' cannot be used as a name"; return false; } if (!WriteTextFile(PathOf(name), m.Save().Dump())) { error = "could not write " + PathOf(name); return false; } Forget(); return true; }
 void Models::Dress(Surface& s, const Model::Look& l) { s.color = l.color; s.texture = l.texture; s.textureSize = 1; s.roughness = l.roughness; s.emissive = l.emissive; s.emission = l.emissive.x + l.emissive.y + l.emissive.z > 0 ? 1.0f : 0.0f; s.blend = l.blend; s.opacity = l.blend ? l.color.w : 1; }
 GameObject* Models::Place(Scene& scene, const std::string& name, GameObject* parent, bool solid) {
     const Model* m = Find(name); if (!m) return nullptr; const std::string plain = Plain(name); GameObject* o = nullptr;

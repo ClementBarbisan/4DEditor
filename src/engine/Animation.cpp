@@ -127,7 +127,7 @@ GameObject* ChildByPath(GameObject& o, const std::string& path) {
 REGISTER_COMPONENT(Animator, "Animation");
 void Animator::Reflect(Visitor& v) {
     static const char* const loops[] = { "Once", "Loop", "Ping-Pong" };
-    v.ClipRef("Model Clip", modelClip, true); v.ClipRef("Object Clip", objectClip, false); v.Enum("Repeat", loop, loops, 3); v.Float("Speed", speed, 0.02f); v.Float("Fade", fade, 0.01f, 0, 10);
+    v.StatesRef("States", states); const bool all = !v.Interactive() || states.empty(); if (all) { v.ClipRef("Model Clip", modelClip, true); v.ClipRef("Object Clip", objectClip, false); v.Enum("Repeat", loop, loops, 3); } v.Float("Speed", speed, 0.02f); v.Float("Fade", fade, 0.01f, 0, 10);
     v.Float("W Delay", delayW, 0.01f, -10, 10); v.Bool("Relative Position", relative); v.Bool("Walk In Place", inPlace); v.Bool("Play On Start", playOnStart);
 }
 static void ForModels(const GameObject& o, const std::function<void(const Model&)>& f) {
@@ -150,13 +150,17 @@ bool Animator::Play(const std::string& clip, const Options& o, std::string& erro
 }
 void Animator::Stop(const std::string& clip) { for (auto* c : { &body, &object }) for (auto& l : c->layers) if (clip.empty() || l.clip == clip) l.playing = false; }
 bool Animator::Playing(const std::string& clip) const { for (auto* c : { &body, &object }) if (!c->layers.empty() && c->layers.back().playing && (clip.empty() || c->layers.back().clip == clip)) return true; return false; }
+static Animator::Layer* Newest(Animator& a, const std::string& clip) { for (auto* c : { &a.body, &a.object }) for (size_t i = c->layers.size(); i-- > 0;) if (clip.empty() || c->layers[i].clip == clip) return &c->layers[i]; return nullptr; }
+bool Animator::Seek(const std::string& clip, float t) { auto* l = Newest(*this, clip); if (!l) return false; l->time = std::clamp(t, 0.0f, l->length); if (!object.layers.empty()) ApplyObject(); return true; }
+bool Animator::At(const std::string& clip, float& t, float& length) const { auto* l = Newest(const_cast<Animator&>(*this), clip); if (!l) return false; t = ClipTime(*l, l->length); length = l->length; return true; }
 void Animator::Start(Scene&) {
-    body = object = {}; bones.clear(); if (!playOnStart) return; Options o; o.fade = 0;
+    body = object = {}; run = {}; bones.clear(); if (!playOnStart) return; Options o; o.fade = 0;
+    if (!states.empty()) { std::string e; auto* m = StateMachines::Find(states); if (!m) LOG_ERROR("Animator on '%s': there are no animation states named '%s'", owner->name.c_str(), states.c_str()); else if (!m->start.empty()) Enter(m->start, 0, e); if (!object.layers.empty()) ApplyObject(); return; }
     for (auto* n : { &modelClip, &objectClip }) if (std::string e; !n->empty() && !Play(*n, o, e)) LOG_ERROR("Animator on '%s': %s", owner->name.c_str(), e.c_str());
     if (!object.layers.empty()) ApplyObject();
 }
 void Animator::Update(Scene& scene, float dt) {
-    std::vector<std::string> ended;
+    if (!states.empty() && !(run.state.empty() && !playOnStart)) RunStates(scene, dt); std::vector<std::string> ended;
     for (auto* c : { &body, &object }) {
         for (auto& l : c->layers) {
             l.age += dt; if (!l.playing) continue; l.time += dt * speed * l.speed;
@@ -167,6 +171,10 @@ void Animator::Update(Scene& scene, float dt) {
     }
     if (!object.layers.empty()) ApplyObject();
     if (!ended.empty()) for (size_t i = 0; i < owner->components.size(); i++) for (auto& n : ended) if (!owner->destroyed && owner->components[i]->enabled) owner->components[i]->OnAnimationEnd(scene, n);
+    if (!run.changes.empty()) {       // last, since a script can do anything, also with this Animator
+        const auto changes = std::move(run.changes); run.changes.clear(); GameObject *self = owner, *top = Mover();
+        for (auto& c : changes) { Json a = Json::MakeArray(); a.arr = { c.first, c.second }; Scripts::Send(scene, *self, "on_state", a); if (top != self && !top->destroyed) Scripts::Send(scene, *top, "on_state", a); if (self->destroyed) break; }
+    }
 }
 void Animator::ApplyObject() {
     struct Value { const AnimationClip::Track* track; float v[6]; }; std::map<std::string, Value> now;
@@ -220,7 +228,7 @@ void PoseModels(Scene& scene) {
                         joints.push_back(m->skeleton.Matrices(pose));
                     }
                 }
-                if (!r->posed || r->posedFrom != rest) { r->posed = std::make_shared<Mesh4D>(); auto& q = *r->posed; q.name = rest->name; q.verts = rest->verts; q.tets = rest->tets; q.edges = rest->edges; q.closed = rest->closed; r->posedFrom = rest; }
+                if (!r->posed || r->posedFrom != rest) { r->posed = std::make_shared<Mesh4D>(); auto& q = *r->posed; q.name = rest->name; q.verts = rest->verts; q.tets = rest->tets; q.edges = rest->edges; q.closed = rest->closed; q.rest = rest; r->posedFrom = rest; }
                 rig->Apply(joints, *r->posed); r->posedKey = p->key;
             }
         }

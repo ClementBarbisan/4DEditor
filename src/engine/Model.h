@@ -11,24 +11,28 @@ struct GameObject; class Scene;
 struct Station { float w, s, a, dw, ds, da; };   // place along W, scale and turn there, and how fast they change
 // Remembers how each vertex of a built model came from its 3D points, so that the 4D shape can follow the bones.
 struct ModelRig {
-    struct Corner { Vec4 p, n; Skeleton::Weight weight; }; struct From { uint32_t station, corner; };
+    struct Corner { Vec4 p, n; Skeleton::Weight weight; Vec4 core; float reach = 1; }; struct From { uint32_t station, corner; };
     std::vector<Station> stations; std::vector<Corner> corners; std::vector<From> verts, edges; uint32_t surface = 0;    // surface: that many corners lie on the model, others close its ends or draw its outline
-    float thickness = 1;
+    float thickness = 1; bool body = false;    // body: shrinks towards the cores, see Model
     // One list of matrices for the whole model, or one per station when the movement travels along W.
     void Apply(const std::vector<std::vector<Affine4>>& joints, Mesh4D& out) const;
 };
 struct Model {
-    enum { Rounded, Tapered, Straight };       // shrinks like a hypersphere, evenly to a point, or not at all
+    // Along W it shrinks towards its middle like a hypersphere, evenly to a point, or not at all. A Body keeps its size and place: every
+    // limb gets thinner around its own middle, and thin ones end sooner.
+    enum { Rounded, Tapered, Straight, Body };
     struct Look { std::string name, texture; Vec4 color{ 1, 1, 1, 1 }, emissive{ 0, 0, 0, 1 }; float roughness = 0.6f; int blend = 0; };
     std::string source; int shape = Rounded; float thickness = 0.6f, twist = 0;     // thickness: along W, the longest side of the model is 1; twist: degrees around Y from one end to the other
     std::vector<Vec4> points, uvs;             // 3D positions around the middle; one uv per corner of each triangle, or none
     std::vector<uint32_t> triangles; std::vector<int> looks; std::vector<Look> materials;    // looks: which material, per triangle
     std::vector<std::vector<Vec4>> hulls;      // convex parts of the 3D shape
     int grid = 0; std::vector<float> depth;    // signed distance to the surface on a grid around the model, to close straight ends
+    std::vector<Vec4> cores;                   // for a Body: the middle of the limb below each point
     Vec4 low, high;
     Skeleton skeleton; std::vector<Skeleton::Weight> weights;    // per point; empty for models that cannot move
 
-    void Measure(); Vec4 GridPoint(int i, int j, int k) const;
+    void Measure(); void FindCores(); std::vector<float> Reaches() const;     // how far along W the body goes at each point; 1: the whole thickness
+    Vec4 GridPoint(int i, int j, int k) const;
     Json Save() const; bool Load(const Json& j, std::string& error);
     Mesh4D Build(int material = -1, ModelRig* rig = nullptr) const;     // -1: everything
     bool Moves() const { return !skeleton.joints.empty() && weights.size() == points.size(); }

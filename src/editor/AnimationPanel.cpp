@@ -3,6 +3,7 @@
 // so that saving, undo and Play never see the preview.
 #define IMGUI_DEFINE_MATH_OPERATORS
 #include "Editor.h"
+#include "../engine/Prefabs.h"
 #include "../engine/Animation.h"
 #include "../engine/Components.h"
 #include "../engine/Log.h"
@@ -34,7 +35,7 @@ void Editor::PutOriginals(bool swap) {         // swap: the values of the previe
     if (!swap) originals.clear();
 }
 // The scene as it is saved: without what the preview shows.
-std::string Editor::SceneText() { if (originals.empty()) return scene.Save().Dump(); PutOriginals(true); std::string s = scene.Save().Dump(); PutOriginals(true); return s; }
+std::string Editor::SceneText() { auto text = [&] { Json j = scene.Save(); Prefabs::Mark(j); return j.Dump(); }; if (originals.empty()) return text(); PutOriginals(true); std::string s = text(); PutOriginals(true); return s; }
 void Editor::HideAnimation() {
     CommitAnimation(); PutOriginals(false); seen.clear(); anim.playing = anim.record = anim.shown = false;
     if (auto* o = scene.Find(anim.object)) if (auto* a = o->Get<Animator>(); a && play == Play::Stopped) a->body = a->object = {};

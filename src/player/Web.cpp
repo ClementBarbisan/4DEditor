@@ -1,6 +1,7 @@
 // A game in a browser, drawn with WebGL 2.
 #include "Player.h"
 #include "../engine/Actions.h"
+#include "../engine/App.h"
 #include "../engine/Input.h"
 #include "../engine/Log.h"
 #include "../engine/Pads.h"
@@ -47,6 +48,7 @@ static EM_BOOL OnButton(int type, const EmscriptenMouseEvent* e, void*) {
 static EM_BOOL OnWheel(int, const EmscriptenWheelEvent* e, void*) {
     if (!playing && !controls) return false; const float n = std::clamp((float)-e->deltaY / (e->deltaMode ? 3 : 100), -5.0f, 5.0f); Input::AddWheel(n); if (controls) ImGui::GetIO().AddMouseWheelEvent(0, n); return true;
 }
+EM_JS(void, ShowStart, (), { if (window.gameStart) window.gameStart(); });
 static bool Numbers(const char* id, unsigned& vendor, unsigned& product) {      // "... Vendor: 054c Product: 0ce6)" or "054c-0ce6-..."
     const char* v = strstr(id, "Vendor: "), *p = strstr(id, "Product: "); if (v && p) return sscanf(v + 8, "%4x", &vendor) == 1 && sscanf(p + 9, "%4x", &product) == 1; return sscanf(id, "%4x-%4x-", &vendor, &product) == 2;
 }
@@ -70,7 +72,10 @@ static void Frame() {
     double cw, ch, now = emscripten_get_now(); float dt = last ? (float)((now - last) / 1000) : 1 / 60.0f; last = now; double ratio = std::min(emscripten_get_device_pixel_ratio(), 2.0);
     emscripten_get_element_css_size("#canvas", &cw, &ch); int w = std::max(16, (int)(cw * ratio)), h = std::max(16, (int)(ch * ratio)), ow, oh; emscripten_get_canvas_element_size("#canvas", &ow, &oh); if (ow != w || oh != h) emscripten_set_canvas_element_size("#canvas", w, h);
     ImGuiIO& io = ImGui::GetIO(); io.DisplaySize = ImVec2((float)cw, (float)ch); io.DisplayFramebufferScale = ImVec2((float)w / std::max((float)cw, 1.0f), (float)h / std::max((float)ch, 1.0f)); io.DeltaTime = std::max(dt, 0.0001f);
-    ReadPads(); Input::NewFrame(nullptr); ImGui_ImplOpenGL3_NewFrame(); ImGui::NewFrame(); game->menu = !playing && game->scene.time > 0.5f; game->Update(dt, playing);
+    ReadPads(); Input::NewFrame(nullptr); ImGui_ImplOpenGL3_NewFrame(); ImGui::NewFrame(); game->menu = !playing && game->scene.clock > 0.5f; game->Update(dt, playing);
+    if (App::Quitting()) {      // a page cannot close itself, so it shows its start again
+        App::Reset(); App::SetFullscreen(false); Net::Leave(game->scene); emscripten_exit_pointerlock(); unlocked = false; SetPlaying(false); game->Restart(); ShowStart();
+    }
     if (RenderGame(game->renderer, game->target, game->scene, w, h)) Renderer::Copy(game->target.srv, 0, w, h, true);
     DrawHud(game->renderer, ImGui::GetBackgroundDrawList(), ImVec2(0, 0), io.DisplaySize, game->scene, playing); if (controls) { ControlsPage(controls); if (!controls) ShowState(0, ""); } ImGui::Render(); glBindFramebuffer(GL_FRAMEBUFFER, 0); ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
     cost += (emscripten_get_now() - now - cost) * 0.1;

@@ -41,6 +41,13 @@ struct UIToggle : UIElement {
     bool Now(const Scene& s) const; const char* TypeName() const override; void Reflect(Visitor& v) override;
 };
 
+// A map of what is near the viewer: along W from left (kata) to right (ana), and ahead from bottom to top.
+struct UIRadar : UIElement {
+    float range = 6, ahead = 12, sides = 5; std::string layers; Vec4 color{ 0.05f, 0.06f, 0.1f, 1 }; bool names = false; UIRadar() { anchor = BottomRight; x = y = -30; width = 380; height = 300; opacity = 0.9f; }     // sides: things further up, down, left or right than this are not shown
+    struct Mark { float w0, w1, f0, f1, opacity; Vec4 color; const GameObject* object; bool self; };        // from kata to ana, from behind to ahead, in units from the viewer
+    std::vector<Mark> Marks(const Scene& s) const; const char* TypeName() const override; void Reflect(Visitor& v) override;
+};
+
 namespace UI {
 struct Placed { UIElement* element; UIRect rect; float opacity; };
 std::vector<Placed> Layout(const Scene& s, float width);        // what is visible, in the order in which it is drawn

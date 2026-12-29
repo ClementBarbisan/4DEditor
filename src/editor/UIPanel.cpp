@@ -40,6 +40,7 @@ void Editor::UIMenu(GameObject* parent, const std::function<void(GameObject*)>& 
     if (ImGui::MenuItem("Bar")) { auto* o = make("Bar", parent); Element<UIBar>(o, middle, 0, 0); done(o); }
     if (ImGui::MenuItem("Slider")) { auto* o = make("Slider", parent); Element<UISlider>(o, middle, 0, 0); done(o); }
     if (ImGui::MenuItem("Switch")) { auto* o = make("Switch", parent); Element<UIToggle>(o, middle, 0, 0); done(o); }
+    if (ImGui::MenuItem("W Radar")) { auto* o = make("W Radar", parent); o->Add<UIRadar>(); done(o); } ImGui::SetItemTooltip("A map of what is near the player along W: kata on the left, ana on the right, ahead at the top");
     ImGui::SeparatorText("Ready to use");
     if (ImGui::MenuItem("Health Bar")) { auto* o = make("Health Bar", parent); auto* b = Element<UIBar>(o, UIElement::BottomLeft, 40, -40); b->value = "health"; b->amount = b->max = 100; b->text = "Health"; done(o); }
     ImGui::SetItemTooltip("Shows the game's value \"health\", from 0 to 100. Scripts change it: game.health = 80");

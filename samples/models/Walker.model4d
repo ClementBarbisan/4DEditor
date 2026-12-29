@@ -2,7 +2,7 @@
   "format": "4DSpace model",
   "version": 1,
   "source": "Walker.glb",
-  "shape": "Rounded",
+  "shape": "Body",
   "thickness": 0.6,
   "twist": 0,
   "materials": [

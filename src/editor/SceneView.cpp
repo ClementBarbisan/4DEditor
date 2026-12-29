@@ -1,4 +1,5 @@
 // The Scene, Game and 4D Preview panels, including the four-axis gizmo.
+#include "../engine/Navigation.h"
 #include "../engine/VR.h"
 #include "../engine/Humanoid.h"
 #include "../engine/Input.h"
@@ -250,6 +251,16 @@ void Editor::DrawBones(const Camera4& cam, ImVec2 pos, ImVec2 size) {
     }
 }
 
+// What the joints of the selected objects hold, and the way that a Navigator takes.
+void Editor::DrawLinks(const Camera4& cam, ImVec2 pos, ImVec2 size) {
+    Projector pr(cam, pos, size); ImDrawList* dl = ImGui::GetWindowDrawList(); auto line = [&](const Vec4& a, const Vec4& b, ImU32 c) { ImVec2 p, q; if (pr.View(cam.ToView(a), p) && pr.View(cam.ToView(b), q)) { dl->AddLine(p, q, IM_COL32(0, 0, 0, 150), 4); dl->AddLine(p, q, c, 2); } }; auto dot = [&](const Vec4& a, ImU32 c) { ImVec2 p; if (pr.View(cam.ToView(a), p)) { dl->AddCircleFilled(p, 6, IM_COL32(0, 0, 0, 150)); dl->AddCircleFilled(p, 4, c); } };
+    const ImU32 joint = IM_COL32(120, 230, 150, 255), way = IM_COL32(255, 200, 90, 255);
+    for (uint64_t id : selection) if (auto* o = scene.Find(id)) for (auto& c : o->components) {
+        if (auto* j = dynamic_cast<Joint*>(c.get())) { Vec4 a, b; if (!j->Ends(scene, a, b)) continue; const GameObject* g = scene.FindNear(*o, j->to); line(o->World().t, b, joint); if (j->kind == Joint::Rope || j->kind == Joint::Spring) line(b, a, joint); else if (g) line(a, g->World().t, joint); dot(a, joint); dot(b, joint); }
+        else if (auto* n = dynamic_cast<Navigator*>(c.get())) { auto& p = n->Way().points; for (size_t i = 1; i < p.size(); i++) line(p[i - 1], p[i], way); for (auto& x : p) dot(x, way); }
+    }
+}
+
 void Editor::ScenePanel(float dt) {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
     bool open = ImGui::Begin("Scene", nullptr, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
@@ -305,7 +316,7 @@ void Editor::ScenePanel(float dt) {
     dl->PushClipRect(pos, pos + size, true);
     Icons(cam, pos, size);
     bool wasActive = gizmoActive >= 0;
-    Gizmo(cam, pos, size, hovered); DrawBones(cam, pos, size);
+    Gizmo(cam, pos, size, hovered); DrawBones(cam, pos, size); DrawLinks(cam, pos, size);
     AxisWidget(cam, pos + ImVec2(size.x - em * 4, em * 4), em * 2.3f);
     if (hovered && !wasActive && gizmoHot < 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) Pick(cam, pos, size);
 

@@ -49,6 +49,9 @@ struct Visitor {
     virtual void SoundRef(const char* name, std::string& v) { Text(name, v); }
     virtual void ActionRef(const char* name, std::string& v) { Text(name, v); }     // an action of Window > Input
     virtual void ClipRef(const char* name, std::string& v, bool /*of a model*/) { Text(name, v); }      // an animation, or one that came with the model
+    virtual void StatesRef(const char* name, std::string& v) { Text(name, v); }     // animation states
+    virtual void ObjectRef(const char* name, std::string& v) { Text(name, v); }     // the name of another object, see Scene::FindNear
+    virtual void LayerRef(const char* name, std::string& v, bool /*several*/) { Text(name, v); }        // collision layers, several with commas between them
     virtual void ShaderRef(const char* name, std::string& v, bool /*fullscreen*/) { Text(name, v); }   // its properties follow with Properties()
     virtual void Int(const char* name, int& v, int min = 0, int max = 0) { float f = (float)v; Float(name, f, 0.1f, (float)min, (float)max); v = (int)std::lround(f); }
     virtual void Keys(const char* name, std::vector<ParticleKey>& v, bool color) { std::string s = ParticleKeys::Text(v, color); Text(name, s); ParticleKeys::Parse(s, v, color); }
@@ -60,6 +63,7 @@ struct Component {
     GameObject* owner = nullptr;
     bool enabled = true;
     bool started = false;
+    bool removed = false;                      // by GameObject::Remove, gone at the end of the frame
     virtual ~Component() = default;
     virtual const char* TypeName() const = 0;
     virtual void Reflect(Visitor&) {}
@@ -69,6 +73,7 @@ struct Component {
     virtual void OnCollisionExit(Scene&, GameObject& /*other*/) {}  // contact ended
     virtual void OnAnimationEnd(Scene&, const std::string& /*clip*/) {}
     virtual void OnInput(Scene&, const InputEvent&) {}              // an action starts, goes on, completes or is cancelled; see Actions.h
+    virtual bool RunsPaused() const { return false; }               // while the scene is stopped: Update(scene, 0) and OnInput go on, as for scripts that open and close a menu
     virtual void OnMessage(Scene&, const std::string& /*name*/, const Json& /*arguments, a list*/) {}      // Scripts::Send or, in Lua, object:send
 };
 
@@ -102,6 +107,8 @@ struct GameObject {
     bool whole = false; float wholeFrom = 0, wholeTo = 0;
     const GameObject* WholeSource() const;     // this object or the closest one above it with that setting, or null
     float WholeShift(float w) const;           // how far along W it is moved for a viewer at w
+    // A copy of a prefab knows where it came from, see Prefabs.h. prefab: on its topmost object. part: the id that this object has in the prefab.
+    std::string prefab; uint64_t part = 0;
     GameObject* parent = nullptr;
     std::vector<std::unique_ptr<GameObject>> children;
     std::vector<std::unique_ptr<Component>> components;
@@ -114,7 +121,7 @@ struct GameObject {
     bool IsDescendantOf(const GameObject* o) const;
 
     template <class T> T* Get() const {
-        for (auto& c : components) if (auto* t = dynamic_cast<T*>(c.get())) return t;
+        for (auto& c : components) if (!c->removed) if (auto* t = dynamic_cast<T*>(c.get())) return t;
         return nullptr;
     }
     template <class T> T* Add() {
@@ -123,6 +130,7 @@ struct GameObject {
         return r;
     }
     Component* Add(const std::string& type);
+    void Remove(Component& c);                 // one of this object's; it stops at once and is gone at the end of the frame
 };
 
 struct Environment {
@@ -144,6 +152,9 @@ public:
 
     // Runtime state, valid while playing.
     float time = 0;
+    bool paused = false; float speed = 1;      // set by scripts: the game stands still, or runs slower or faster (0 to 10). A game with others ignores both; loading a scene resets them
+    bool Stopped() const; float Scaled(float dt) const;    // what these two make of the time of a frame
+    float clock = 0;                           // like time, but goes on while the game is paused, always at the same speed
     int score = 0;                             // kept when switching scenes
     std::map<std::string, float> globals;      // free-form values for scripts, also kept when switching scenes
     std::shared_ptr<ScriptRuntime> scripts;    // Lua state, created by the first script that starts
@@ -171,6 +182,7 @@ public:
     GameObject* Create(const std::string& name, GameObject* parent = nullptr);
     GameObject* Find(uint64_t id) const;
     GameObject* Find(const std::string& name) const;
+    GameObject* FindNear(const GameObject& from, const std::string& name) const;       // the same, but starts below and beside `from`, so that copies of a group find their own parts
     void ForEach(const std::function<void(GameObject&)>& f) const;   // depth first, all objects
     GameObject* SpawnPrefab(const std::string& prefab, const Vec4& position);      // a file in assets/prefabs, without its ending; null if there is none
     void Destroy(GameObject& o) { o.destroyed = true; }
@@ -201,7 +213,7 @@ private:
     bool Alive(uint64_t object, const Component* who) const; void RunTimers(float dt);
 };
 
-struct AssetReferences { std::vector<std::string> scenes, scripts, materials, textures, shaders, meshes, animations, sounds; };
+struct AssetReferences { std::vector<std::string> scenes, scripts, materials, textures, shaders, meshes, animations, states, sounds; };
 AssetReferences ReferencesOf(const std::function<void(Visitor&)>& reflect);
 
 // A single Reflect() description to and from JSON, for assets that are not part of a scene.

@@ -33,6 +33,9 @@ struct Collider : Component {
     float radius = 0.5f;       // multiplied by the largest scale axis
     float friction = 0.5f, bounciness = 0.1f;
     bool isTrigger = false;
+    std::string layer, passes; // names: the group it belongs to (none: "Default"), and the groups that it does not collide with, with commas between them
+    bool Passes(const Collider& o) const;      // one of the two ignores the other
+    static bool Listed(const std::string& list, const std::string& layer);
     static int For(const std::string& mesh);   // the shape that fits a mesh best
     const char* TypeName() const override;
     void Reflect(Visitor& v) override;
@@ -51,6 +54,24 @@ struct Rigidbody : Component {
     const char* TypeName() const override;
     void Reflect(Visitor& v) override;
     void Start(Scene&) override;
+};
+
+// Holds its object to another one, or to a place in the scene. Its object needs a Collider and a Rigidbody, or the other one does.
+// In four dimensions things turn in planes: a hinge leaves one of the six planes free, a ball joint all of them.
+struct Joint : Component {
+    enum { Hinge, Ball, Slider, Fixed, Rope, Spring };
+    int kind = Hinge; std::string to;          // name of the other object, the closest one with it; empty: the scene itself
+    Vec4 anchor, anchorThere;                  // where it is held, relative to each object. anchorThere is for ropes and springs; the others start as they are placed
+    int plane = XZ, axis = 0;                  // of this object: the one in which a hinge turns, along which a slider moves
+    float min = 0, max = 0;                    // degrees or units from where it starts; equal: no limit
+    float motorSpeed = 0, motorForce = 0;      // degrees or units per second; a force of 0: no motor
+    float length = 0, stiffness = 50, damping = 2;     // ropes and springs; a length of 0: as far as they are apart at the start
+    float breakForce = 0;                      // 0: never breaks
+    bool collide = false; float thickness = 0; Vec4 color{ 0.55f, 0.42f, 0.28f, 1 };       // collide: the two objects still collide. thickness: draws a rope or spring
+    // runtime
+    bool ready = false, broken = false; uint64_t other = 0; Vec4 there; Mat4 rest; float span = 0, at = 0, force = 0, warm[10] = {}, warmStep = 0; std::string built;      // at: how far it has turned or moved
+    bool Ends(const Scene& s, Vec4& a, Vec4& b) const;     // where it holds the other object and this one; false if there is no such object
+    const char* TypeName() const override; void Reflect(Visitor& v) override;
 };
 
 struct Camera : Component {

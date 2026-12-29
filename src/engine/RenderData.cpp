@@ -22,6 +22,13 @@ std::vector<DrawItem> RenderData::Collect(const Scene& scene, const Camera4* vie
                 d.world.m = d.rotation * Diagonal(d.scale); d.world.t = p->PositionOf(q); d.world.t.w += shift; d.worldRadius = pm->radius * size; items.push_back(d);
             }
         }
+        for (auto& c : o.components) if (auto* j = dynamic_cast<Joint*>(c.get()); j && j->enabled && j->thickness > 0 && (j->kind == Joint::Rope || j->kind == Joint::Spring)) {      // a box from one end to the other
+            static MeshRenderer plain = [] { MeshRenderer m; m.color = { 1, 1, 1, 1 }; return m; }(); Vec4 a, b; if (!j->Ends(scene, a, b)) continue; const Vec4 way = b - a; const float l = Length(way); if (l < 1e-3f) continue;
+            const Vec4 z = way / l; Mat4 turn; turn.SetCol(2, z); int most = 0, n = 0; for (int i = 1; i < 4; i++) if (std::fabs(z[i]) > std::fabs(z[most])) most = i;
+            for (int i = 0; i < 4; i++) if (i != most) { Vec4 v = Axis(i) - z * z[i]; for (int k = 0; k < n; k++) if (k != 2) v -= turn.Col(k) * Dot(v, turn.Col(k)); turn.SetCol(n, Normalize(v)); n += n == 1 ? 2 : 1; }
+            DrawItem d; d.id = o.id; d.mesh = GetMesh("Tesseract"); d.rotation = turn; d.scale = { j->thickness, j->thickness, l, j->thickness }; d.world.m = turn * Diagonal(d.scale); d.world.t = (a + b) / 2; d.world.t.w += shift; d.worldRadius = d.mesh->radius * std::max(l, j->thickness);
+            d.material = &plain; d.tint = j->color; d.outline = false; items.push_back(d);
+        }
         if (!r || !r->enabled) return;
         const Mesh4D* m = r->Shape();
         if (!m) return;

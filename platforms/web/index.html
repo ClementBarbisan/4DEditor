@@ -36,6 +36,7 @@ window.gameState = function (playing, error) {
     panel.hidden = playing; if (playing) begun = true;
     text.textContent = error || (begun ? "Paused" : "Click to play. Esc releases the mouse."); buttons.hidden = !!error; document.getElementById("restart").hidden = !begun;
 };
+window.gameStart = function () { begun = false; window.gameState(false, ""); };      // after a script has quit the game
 // Games for several players: this page can join one that runs on a computer or a headset.
 setInterval(function () {
     if (panel.hidden || !window.Module || !Module.calledRun) return; var s = Module.ccall("NetStatus", "string", [], []), kind = s.split(":")[0]; document.getElementById("net").hidden = !s;

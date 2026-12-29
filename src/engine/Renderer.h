@@ -44,7 +44,7 @@ public:
     bool RefreshTextures();                         // reloads files that changed on disk; true if there were any
 
 private:
-    struct GpuMesh { ComPtr<ID3D11Buffer> vb, ib, edges; UINT indexCount = 0, edgeVerts = 0; uint64_t version = 0; int used = 0; };    // version, used: for shapes that move
+    struct GpuMesh { ComPtr<ID3D11Buffer> vb, ib, edges; UINT indexCount = 0, edgeVerts = 0; uint64_t version = 0; const Mesh4D* rest = nullptr; int used = 0; };    // version, used: for shapes that move
     struct Shader { ComPtr<ID3D11VertexShader> vs; ComPtr<ID3D11GeometryShader> gs; ComPtr<ID3D11PixelShader> ps; };
     GpuMesh& Upload(const Mesh4D& m);
     static bool Compile(const char* entry, const char* target, ComPtr<ID3DBlob>& out, const D3D_SHADER_MACRO* macros = nullptr);

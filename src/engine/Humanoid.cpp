@@ -239,6 +239,7 @@ void Humanoid::Update(Scene& s, float dt) {
     GameObject* top = owner; while (top->parent) top = top->parent; QueryFilter f; f.ignore = { top }; RayHit hit; const float down = tall * (0.5f * (m->high.y - m->low.y) + 0.12f) + 0.1f; const bool ground = Raycast(s, world.Point((m->low + m->high) * 0.5f), -up, down, hit, 0, f);
     if (ground && hit.object) if (auto* b = hit.object->Get<Rigidbody>()) v -= b->velocity;
     inAir = ground ? 0 : inAir + dt; v = v - up * Dot(v, up); velocity = Lerp(velocity, v, 1 - std::exp(-dt * 12)); const float fast = Length(velocity);
+    if (!a->states.empty()) return;            // the animation states decide
     // What a script or the Animator plays goes first, until it ends.
     if (!a->body.layers.empty()) if (auto& l = a->body.layers.back(); l.playing && l.clip != idle && l.clip != walk && l.clip != run && l.clip != air) return;
     Animator::Options o; o.loop = Animator::Loop; o.fade = 0.18f; const std::string* clip = &idle; if (inAir > 0.12f) { clip = &air; o.fade = 0.12f; } else if (fast > 0.15f) {
@@ -262,10 +263,13 @@ bool AttachToBone(Scene& s, GameObject& o, GameObject& model, int bone, bool jum
     auto* m = BonesOf(model); if (!m || bone < 0 || bone >= (int)m->skeleton.bones.size() || &o == &model || model.IsDescendantOf(&o)) return false; if (o.parent != &model && !s.Reparent(o, &model)) return false;
     auto* b = o.Get<BoneAttachment>(); if (!b) b = o.Add<BoneAttachment>(); b->enabled = true; b->started = b->ready = false; b->other = m->skeleton.bones[bone].name;
     for (int i = 0; i < Count; i++) if (m->skeleton.human[i] == bone) { b->bone = i; b->other.clear(); break; }      // by its part of the body, so that another figure can take the place of this one
-    if (b->Find(m->skeleton) != bone) return false; if (auto* r = o.Get<Rigidbody>()) { r->kinematic = true; r->velocity = {}; } if (auto* c = o.Get<Collider>()) c->isTrigger = true;
+    if (b->Find(m->skeleton) != bone) return false; if (auto* r = o.Get<Rigidbody>()) { b->fell |= !r->kinematic; r->kinematic = true; r->velocity = {}; } if (auto* c = o.Get<Collider>()) { b->pushed |= !c->isTrigger; c->isTrigger = true; }
     if (jump) o.SetWorldPosition(BonePlaces(model)[bone].t); return true;
 }
 void DetachFromBone(GameObject& o) { o.components.erase(std::remove_if(o.components.begin(), o.components.end(), [](auto& c) { return dynamic_cast<BoneAttachment*>(c.get()) != nullptr; }), o.components.end()); }
+bool ReleaseFromBone(Scene& s, GameObject& o) {
+    auto* b = o.Get<BoneAttachment>(); if (!b) return false; if (auto* r = o.Get<Rigidbody>(); r && b->fell) { r->kinematic = false; r->velocity = {}; r->angular = {}; } if (auto* c = o.Get<Collider>(); c && b->pushed) c->isTrigger = false; o.Remove(*b); s.Reparent(o, nullptr); return true;
+}
 int BoneAttachment::Find(const Skeleton& s) const { if (other.empty()) return s.human[std::clamp(bone, 0, Count - 1)]; for (size_t i = 0; i < s.bones.size(); i++) if (s.bones[i].name == other) return (int)i; return -1; }
 void BoneAttachment::Reflect(Visitor& v) { v.Enum("Bone", bone, kNames, Count); v.Text("Other Bone", other); }
 void BoneAttachment::Start(Scene&) {

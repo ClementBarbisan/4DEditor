@@ -50,6 +50,25 @@ struct InspectorVisitor : Visitor {
         }
         End(c);
     }
+    std::function<std::vector<std::string>(bool)> names; std::function<std::string(uint64_t)> nameOf;      // true: collision layers, false: objects of the scene
+    void ObjectRef(const char* n, std::string& v) override {
+        Label(n); bool c = false; const auto list = names ? names(false) : std::vector<std::string>(); const bool lost = !v.empty() && std::find(list.begin(), list.end(), v) == list.end(); const float b = ImGui::GetFrameHeight(); char t[256]; snprintf(t, sizeof t, "%s", v.c_str());
+        ImGui::SetNextItemWidth(std::max(ImGui::GetContentRegionAvail().x - b, 30.0f)); if (lost) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 0.5f, 0.4f, 1)); if (ImGui::InputTextWithHint("##v", "(none)", t, sizeof t)) { v = t; c = true; } if (lost) ImGui::PopStyleColor(); ImGui::SetItemTooltip(lost ? "There is no object with this name now." : "Drag an object from the Hierarchy to here. If several have this name, the closest one in the Hierarchy counts.");
+        if (ImGui::BeginDragDropTarget()) { if (auto* p = ImGui::AcceptDragDropPayload("OBJECT")) { v = nameOf ? nameOf(*(const uint64_t*)p->Data) : ""; c = true; } ImGui::EndDragDropTarget(); }
+        ImGui::SameLine(0, 0); if (ImGui::BeginCombo("##list", nullptr, ImGuiComboFlags_NoPreview | ImGuiComboFlags_HeightLarge | ImGuiComboFlags_PopupAlignLeft)) { if (ImGui::Selectable("(none)", v.empty())) { v.clear(); c = true; } for (auto& x : list) if (ImGui::Selectable(x.c_str(), x == v)) { v = x; c = true; } ImGui::EndCombo(); } End(c);
+    }
+    void LayerRef(const char* n, std::string& v, bool several) override {
+        Label(n); bool c = false; const auto list = names ? names(true) : std::vector<std::string>();
+        if (ImGui::BeginCombo("##v", v.empty() ? several ? "(none)" : "Default" : v.c_str(), ImGuiComboFlags_HeightLarge)) {
+            for (auto& x : list) {
+                if (!several) { if (ImGui::Selectable(x.c_str(), x == v || (v.empty() && x == "Default"))) { v = x == "Default" ? "" : x; c = true; } continue; }
+                bool on = Collider::Listed(v, x); if (!ImGui::Checkbox(x.c_str(), &on)) continue; std::string r; for (auto& y : list) if (y == x ? on : Collider::Listed(v, y)) r += (r.empty() ? "" : ", ") + y; v = r; c = true;
+            }
+            static char fresh[64] = ""; ImGui::Separator(); ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10); const bool enter = ImGui::InputTextWithHint("##new", "New layer", fresh, sizeof fresh, ImGuiInputTextFlags_EnterReturnsTrue); ImGui::SameLine(); std::string name = fresh; name.erase(std::remove(name.begin(), name.end(), ','), name.end());
+            if ((ImGui::Button("Add") || enter) && !name.empty()) { if (!several) v = name; else if (!Collider::Listed(v, name)) v += (v.empty() ? "" : ", ") + name; fresh[0] = 0; c = true; if (!several) ImGui::CloseCurrentPopup(); } ImGui::EndCombo();
+        }
+        End(c);
+    }
     void ActionRef(const char* n, std::string& v) override {
         Label(n); bool c = false; const bool there = Actions::Exists(v); if (!there) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 0.5f, 0.4f, 1)); const bool open = ImGui::BeginCombo("##v", v.empty() ? "(none)" : v.c_str(), ImGuiComboFlags_HeightLarge); if (!there) ImGui::PopStyleColor();
         if (open) { for (auto& a : Actions::Project().actions) if (ImGui::Selectable(a.name.c_str(), a.name == v)) { v = a.name; c = true; } ImGui::EndCombo(); }
@@ -93,6 +112,10 @@ struct InspectorVisitor : Visitor {
         Label(n); bool c = false; const auto list = model ? modelClips : Animations::List(); ImGui::BeginDisabled(model && list.empty() && v.empty());
         if (ImGui::BeginCombo("##v", v.empty() ? model && list.empty() ? "(the model has none)" : "(none)" : v.c_str(), ImGuiComboFlags_HeightLarge)) { if (ImGui::Selectable("(none)", v.empty())) { v.clear(); c = true; } for (auto& x : list) if (ImGui::Selectable(x.c_str(), x == v)) { v = x; c = true; } ImGui::EndCombo(); }
         ImGui::EndDisabled(); if (!v.empty() && std::find(list.begin(), list.end(), v) == list.end()) ImGui::TextColored(ImVec4(1, 0.5f, 0.4f, 1), "This animation is missing."); End(c);
+    }
+    void StatesRef(const char* n, std::string& v) override {
+        Label(n); bool c = false; const auto list = StateMachines::List(); if (ImGui::BeginCombo("##v", v.empty() ? "(none)" : v.c_str(), ImGuiComboFlags_HeightLarge)) { if (ImGui::Selectable("(none)", v.empty())) { v.clear(); c = true; } for (auto& x : list) if (ImGui::Selectable(x.c_str(), x == v)) { v = x; c = true; } ImGui::EndCombo(); }
+        if (!v.empty() && std::find(list.begin(), list.end(), v) == list.end()) ImGui::TextColored(ImVec4(1, 0.5f, 0.4f, 1), "These states are missing."); End(c);
     }
     void MaterialRef(const char* n, std::string& v) override {
         Label(n); bool c = false;
@@ -196,6 +219,10 @@ void Editor::InspectorPanel() {
     v.sceneNames = [this] { std::vector<std::string> n; for (auto& p : SceneFiles()) n.push_back(SceneName(p)); return n; };
     v.editScript = [this](const std::string& n) { OpenScriptFile(n); }; v.newScript = [this] { OpenNewScript(true); }; v.newShader = [this](bool full, bool graph) { OpenNewShader(full, graph); };
     v.image = [this](const std::string& n) { return renderer->Texture(n); }; v.importImage = [this](const std::string& p) { return ImportImage(p); };
+    v.nameOf = [this](uint64_t id) { auto* x = scene.Find(id); return x ? x->name : std::string(); };
+    v.names = [this](bool layers) {
+        if (layers) return LayerNames(); std::vector<std::string> r; scene.ForEach([&](GameObject& x) { if (std::find(r.begin(), r.end(), x.name) == r.end()) r.push_back(x.name); }); std::sort(r.begin(), r.end()); return r;
+    };
     GameObject* o = Primary();
     if (!o && !selectedMaterial.empty()) {
         ImGui::SeparatorText((ICON_MATERIAL "  " + selectedMaterial).c_str());
@@ -217,6 +244,7 @@ void Editor::InspectorPanel() {
     char name[128]; snprintf(name, sizeof name, "%s", o->name.c_str());
     if (ImGui::InputText("##name", name, sizeof name)) { o->name = name; v.changed = true; }
     if (selection.size() > 1) ImGui::TextDisabled("%d objects selected; editing the last one", (int)selection.size());
+    PrefabHeader(*o);
 
     if (ImGui::CollapsingHeader("Transform 4D", ImGuiTreeNodeFlags_DefaultOpen) && BeginProps()) {
         v.Vector("Position", o->transform.position, 0.05f);
@@ -274,9 +302,13 @@ void Editor::InspectorPanel() {
             }
         }
         if (dynamic_cast<Humanoid*>(&c) && open) if (auto* r = o->Get<MeshRenderer>(); r && Models::Find(r->mesh)) if (ImGui::Button("Humanoid Setup...", ImVec2(-FLT_MIN, 0))) OpenRig(r->mesh.substr(0, r->mesh.find('#')));
-        if (animator && open) { if (ImGui::Button(ICON_ANIMATION "  Open Animation Panel", ImVec2(-FLT_MIN, 0))) { focusTab = "Animation"; focusDelay = 1; } if (o->Get<Rigidbody>() && !animator->objectClip.empty()) ImGui::TextWrapped("The Rigidbody moves this object as well. If the animation changes its place, put them on different objects."); }
+        if (animator && open) { if (ImGui::Button(ICON_ANIMATION "  Open Animation Panel", ImVec2(-FLT_MIN, 0))) { focusTab = "Animation"; focusDelay = 1; } if (ImGui::Button(ICON_GRAPH "  Animation States", ImVec2(-FLT_MIN, 0))) { if (animator->states.empty()) { focusTab = "States"; focusDelay = 1; } else OpenStates(animator->states); } if (o->Get<Rigidbody>() && !animator->objectClip.empty()) ImGui::TextWrapped("The Rigidbody moves this object as well. If the animation changes its place, put them on different objects."); }
         v.changed |= before;
         if (lua && open && !lua->script.empty()) if (auto& i2 = Scripts::Inspect(lua->script); !i2.ok) { ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 0.45f, 0.4f, 1)); ImGui::TextWrapped("%s", i2.error.c_str()); ImGui::PopStyleColor(); }
+        if (auto* j = dynamic_cast<Joint*>(&c); open && j) {
+            const GameObject* g = scene.FindNear(*o, j->to); auto moves = [](const GameObject& x) { auto* rb = x.Get<Rigidbody>(); return rb && rb->enabled && !rb->kinematic && x.Get<Collider>(); };
+            if (!moves(*o) && !(g && moves(*g))) ImGui::TextColored(ImVec4(1, 0.8f, 0.4f, 1), "Nothing moves here: add a Collider and a Rigidbody."); else if (g && moves(*g) && o->IsDescendantOf(g)) ImGui::TextColored(ImVec4(1, 0.8f, 0.4f, 1), "Do not put it below the object it is held to: it would be moved twice.");
+        }
         if (auto* col = dynamic_cast<Collider*>(&c); open && col && col->shape == Collider::Convex) {
             auto* mr = o->Get<MeshRenderer>();
             if (!mr) ImGui::TextColored(ImVec4(1, 0.8f, 0.4f, 1), "Add a MeshRenderer: its mesh defines the shape.");

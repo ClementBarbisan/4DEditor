@@ -17,7 +17,7 @@
 // Options for automated runs, see README.
 struct EditorStartup {
     std::string platform, graphics, join, scene, select, focusTab, mode, tool, buildTo, script, material, import, animation, rig, code;
-    bool automated = false, rebuild = false, play = false, hasCam = false, vr = false, vrSimulated = false;
+    bool automated = false, recovery = false, rebuild = false, play = false, hasCam = false, vr = false, vrSimulated = false;
     int players = 1, control = 0; float delay = 0;      // control: which player gets the keyboard, from 1
     Vec4 camPos; float yaw = 0, pitch = 0, turnW = 0;
 };
@@ -55,11 +55,16 @@ private:
     void OpenBuildDialog(const std::string& startScene = "");
     void Changed() { dirty = true; }
     void CommitUndo(); void Undo(); void Redo(); void Restore(const std::string& snapshot);
+    // PrefabPanel.cpp
+    GameObject* CopyOf(GameObject& o) const; void EditCopy(uint64_t id, const std::function<bool(struct Json&)>& edit); void PrefabHeader(GameObject& o); static void ForgetPart(GameObject& o);
+    // Recovery.cpp: unsaved work, for after a crash. A file in Recovery for each running editor.
+    struct Recovered { std::string file, scene, text, time; std::vector<std::pair<std::string, std::string>> scripts, graphs; }; std::vector<Recovered> found; std::string kept, recoveryFile; double nextKeep = 0; bool recovering = false;
+    void FindRecovery(); void KeepRecovery(bool now); void ClearRecovery(); void RecoveryDialog(); void Recover(const Recovered& r); void ReadUnsaved(Recovered& r) const; void OpenUnsaved(const Recovered& r); std::vector<std::pair<std::string, std::string>> UnsavedGraphs() const; void OpenUnsavedGraph(const std::string& name, const std::string& text);
     void DeleteSelection(); void DuplicateSelection(); void SaveAsPrefab(GameObject& o); GameObject* InstantiatePrefab(const std::string& path);
     GameObject* Primary() const { return selection.empty() ? nullptr : scene.Find(selection.back()); }
     bool IsSelected(uint64_t id) const { return std::find(selection.begin(), selection.end(), id) != selection.end(); }
     void Select(uint64_t id, bool toggle = false);
-    void BoneNode(GameObject& o, const struct Model& m, int bone, const std::vector<int>& on); void PutOnBone(GameObject& o, GameObject& model, int bone); void DrawBones(const Camera4& cam, ImVec2 pos, ImVec2 size);
+    void BoneNode(GameObject& o, const struct Model& m, int bone, const std::vector<int>& on); void PutOnBone(GameObject& o, GameObject& model, int bone); void DrawBones(const Camera4& cam, ImVec2 pos, ImVec2 size); void DrawLinks(const Camera4& cam, ImVec2 pos, ImVec2 size);
     int SelectedBone(uint64_t id) const { return boneModel == id && selection.size() == 1 && selection[0] == id ? boneIndex : -1; }
     void SelectRange(uint64_t id, bool keep);            // from the anchor to id, in the order of the Hierarchy
     void ClickRow(uint64_t id); void SelectionKeys();
@@ -76,7 +81,7 @@ private:
     void InspectorPanel();
 
     // MaterialPanel.cpp
-    struct Step { std::string scene, material, text, animation; };  // undo: a whole scene, or the text of one material or animation
+    struct Step { std::string scene, material, text, animation, states; };  // undo: a whole scene, or the text of one material or animation
     int MaterialUsers(const std::string& name) const; void SetMaterial(GameObject& o, const std::string& name); void SetTexture(GameObject& o, const std::string& texture);
     std::string ImportSound(const std::string& path); void PreviewSound(const std::string& name); uint64_t previewVoice = 0; std::string previewedSound;
     std::string ImportImage(const std::string& path); void NewMaterialDialog(); ImTextureID MaterialThumbnail(const std::string& name);
@@ -101,6 +106,10 @@ private:
     void AnimationPanel(float dt); void OpenAnimation(const std::string& name); void OpenAnimationAt(const std::string& what); void HideAnimation(); void ShowAnimation(GameObject& root); void PutOriginals(bool swap); void Remember(GameObject& root); std::string SceneText();
     AnimationClip* EditClip(); void CommitAnimation(); void SwapAnimation(Step& s); void SetKey(const std::string& object, const AnimatedField& f, const AnimatedField* before);
     AnimationView anim; std::vector<Original> originals; std::map<std::string, AnimatedField> seen; std::string animationDirty, animationBefore; bool animationFocused = false; char newAnimationName[64] = "";
+
+    // StatesPanel.cpp, LayersPanel.cpp
+    struct StatesState { std::string name, state, from, link; uint64_t object = 0; int way = -1; bool any = false, linking = false, fit = true; float zoom = 1, menuX = 0, menuY = 0; ImVec2 pan, last; char fresh[64] = ""; } statesView; std::string statesDirty, statesBefore; bool statesFocused = false;
+    void StatesPanel(); void OpenStates(const std::string& name); StateMachine* EditStates(); void CommitStates(); void SwapStates(Step& s); bool layersOpen = false; void LayersWindow(); std::vector<std::string> LayerNames() const;
 
     // ScriptPanel.cpp
     struct OpenScript;
@@ -151,7 +160,7 @@ private:
     std::string selectedMaterial, materialDirty, materialBefore; int previewShape = 0; bool openNewMaterial = false; uint64_t newMaterialTarget = 0; char newMaterialName[64] = "";
     struct Thumbnail { RenderTarget target; std::string text; }; std::map<std::string, Thumbnail> thumbnails; double nextRefresh = 0;
     std::string projectDir;
-    std::vector<std::string> modelFiles; std::string modelProblem; int modelShape = 0, modelTriangles = 3000, modelParts = 12; float modelThickness = 0.6f, modelTwist = 0; bool modelPlace = true, modelFalls = false;   // the import window
+    std::vector<std::string> modelFiles; std::string modelProblem; int modelShape = 3 /* Model::Body */, modelTriangles = 3000, modelParts = 12; float modelThickness = 0.6f, modelTwist = 0; bool modelPlace = true, modelFalls = false;   // the import window
     std::string assetDir; bool showLog[3] = { true, true, true };
     uint64_t boneModel = 0; int boneIndex = -1, createOnBone = -1;      // the bone that was clicked in the Hierarchy
     bool inputOpen = false; void InputWindow();

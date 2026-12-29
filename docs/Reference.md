@@ -7,11 +7,11 @@ This file is written by the editor itself: `4DSpace.exe --write-reference docs/R
 - [Objects and scenes](#objects-and-scenes)
 - [Components](#components)
   - Rendering: [Camera](#camera), [FullscreenEffect](#fullscreeneffect), [Light](#light), [MeshRenderer](#meshrenderer), [ParticleSystem](#particlesystem)
-  - Physics: [Collider](#collider), [Rigidbody](#rigidbody)
+  - Physics: [Collider](#collider), [Joint](#joint), [Rigidbody](#rigidbody)
   - Animation: [Animator](#animator), [BoneAttachment](#boneattachment), [Humanoid](#humanoid)
   - Sound: [AudioSource](#audiosource)
-  - UI: [UIBar](#uibar), [UIButton](#uibutton), [UIImage](#uiimage), [UIPanel](#uipanel), [UISlider](#uislider), [UIText](#uitext), [UIToggle](#uitoggle)
-  - Scripts: [BallLauncher](#balllauncher), [Collectible4D](#collectible4d), [FirstPersonController](#firstpersoncontroller), [InputEvents](#inputevents), [Lifetime](#lifetime), [LuaScript](#luascript), [Oscillator4D](#oscillator4d), [Rotator4D](#rotator4d), [ScenePortal](#sceneportal), [ThirdPersonController](#thirdpersoncontroller), [VRHand](#vrhand), [VRRoom](#vrroom)
+  - UI: [UIBar](#uibar), [UIButton](#uibutton), [UIImage](#uiimage), [UIPanel](#uipanel), [UIRadar](#uiradar), [UISlider](#uislider), [UIText](#uitext), [UIToggle](#uitoggle)
+  - Scripts: [BallLauncher](#balllauncher), [Collectible4D](#collectible4d), [FirstPersonController](#firstpersoncontroller), [InputEvents](#inputevents), [Lifetime](#lifetime), [LuaScript](#luascript), [Navigator](#navigator), [Oscillator4D](#oscillator4d), [Rotator4D](#rotator4d), [ScenePortal](#sceneportal), [ThirdPersonController](#thirdpersoncontroller), [VRHand](#vrhand), [VRRoom](#vrroom)
   - Multiplayer: [NetworkObject](#networkobject), [NetworkPlayer](#networkplayer)
 - [Script functions](#script-functions)
   - [Functions that you write](#functions-that-you-write)
@@ -25,6 +25,9 @@ This file is written by the editor itself: `4DSpace.exe --write-reference docs/R
   - [Physics](#physics)
   - [Events](#events)
   - [Game](#game)
+  - [Materials](#materials)
+  - [Program and time](#program-and-time)
+  - [Saved games](#saved-games)
   - [Results](#results)
   - [Multiplayer](#multiplayer)
   - [VR](#vr)
@@ -185,6 +188,32 @@ Different defaults of its look: **Color** 1, 1, 1, **Blend** Additive.
 | **Friction** | Number, 0 to 2 | 0.5 | 0: slides like ice. Both objects count; if one has 0, there is none. |
 | **Bounciness** | Number, 0 to 1 | 0.1 | 0: stays down, 1: bounces back as fast as it came. The higher value of both objects counts. |
 | **Is Trigger** | On or off | Off | Things pass through it, but scripts notice the contact. |
+| **Layer** | Text | none | The group it belongs to, with a name of your choice, like `Enemy`. Nothing chosen means `Default`. |
+| **Passes Through** | Text | none | Groups that it does not collide with, with commas between them. One of the two colliders is enough. |
+
+### Joint
+
+*Physics.* Holds its object to another one, or to a place in the scene. At least one of the two needs a Collider and a Rigidbody. The game starts with everything where you placed it. When it breaks, it is removed and scripts on the object get `on_joint_break()`.
+
+| Field | Value | Default | Meaning |
+|---|---|---|---|
+| **Kind** | Choice: Hinge / Ball / Slider / Fixed / Rope / Spring | Hinge | *Hinge*: turns in one plane, like a door. *Ball*: turns in every direction. *Slider*: moves along one axis. *Fixed*: does not move at all. *Rope*: not further away than its length. *Spring*: pulls and pushes back to its length. |
+| **Connected To** | Text | none | Name of the other object. If several have it, the closest one in the Hierarchy counts, so copies of a group find their own parts. Empty: a place in the scene. Do not put the object below the one it is held to. |
+| **Anchor** | vec4 | 0, 0, 0, 0 | Where it is held, relative to this object. 0.5 is the side of a box, whatever its scale. |
+| **Anchor There** | vec4 | 0, 0, 0, 0 | For *Rope* and *Spring*: where on the other object. Without another object: the place in the scene. |
+| **Plane** | Choice: XY / XZ / YZ / XW / YW / ZW | XZ | For *Hinge*: the plane in which it turns, seen from this object. A normal door turns in *XZ*, one through W in *XW* or *ZW*. |
+| **Axis** | Choice: X / Y / Z / W | X | For *Slider*: the axis of this object along which it moves. |
+| **Min** | Number | 0 | How far it can go back from where it starts, in degrees for a hinge and in units for a slider. The same as Max: no limit. |
+| **Max** | Number | 0 | How far it can go forward. A hinge stays between -180 and 180. |
+| **Motor Speed** | Number | 0 | How fast a motor turns or moves it, in degrees or units per second. Negative goes back. |
+| **Motor Force** | Number, 0 to 1e+06 | 0 | How strong the motor is. 0: there is none. |
+| **Length** | Number, 0 to 10000 | 0 | For *Rope* and *Spring*. 0: as far as the two ends are apart at the beginning. |
+| **Thickness** | Number, 0 to 100 | 0 | Draws a rope or spring this thick. 0: invisible. |
+| **Color** | Color | 0.55, 0.42, 0.28 | Of the drawn rope. |
+| **Stiffness** | Number, 0 to 1e+06 | 50 | For *Spring*: how strongly it pulls. A weight stretches it by 9.8 * mass / stiffness. |
+| **Damping** | Number, 0 to 100000 | 2 | For *Spring*: how quickly it stops swinging. |
+| **Break Force** | Number, 0 to 1e+07 | 0 | It breaks when more than this pulls on it. 0: never. A weight of mass 1 pulls with 9.8. |
+| **Collide** | On or off | Off | Whether the two objects still collide with each other. |
 
 ### Rigidbody
 
@@ -207,6 +236,7 @@ Different defaults of its look: **Color** 1, 1, 1, **Blend** Additive.
 
 | Field | Value | Default | Meaning |
 |---|---|---|---|
+| **States** | Text | none | Animation states made in Window > Animation States. They choose what plays: standing, walking, falling... The clips and Repeat below are then not used. Values such as Speed and On Ground come from the nearest object upwards that has a Rigidbody or a Navigator. |
 | **Model Clip** | Animation | none | A movement that came with the 3D model, or one of a humanoid. |
 | **Object Clip** | Animation | none | An animation made in the Animation panel. |
 | **Repeat** | Choice: Once / Loop / Ping-Pong | Loop | *Once*, *Loop*, or *Ping-Pong* for forwards and backwards in turn. |
@@ -334,6 +364,26 @@ Different defaults of its look: **Color** 1, 1, 1, **Blend** Additive.
 | **Opacity** | Number, 0 to 1 | 0.85 | 1: solid, 0: invisible. What is below it in the Hierarchy stays visible. |
 | **At Object** | On or off | Off | Puts it where its object is in the scene, in place of the anchor, for example a bar above an enemy. It fades as the object leaves along W. Not shown in a headset. |
 
+### UIRadar
+
+*UI.* A map of what is near the player along W: kata on the left, ana on the right, ahead at the top. The line in the middle is the slice you see; what touches it has a white edge. Each thing is as wide as it reaches along W, so gaps in a wall show where to pass. It shows objects with a Collider.
+
+| Field | Value | Default | Meaning |
+|---|---|---|---|
+| **Range W** | Number, 0.5 to 1000 | 6 | How far it shows along W. |
+| **Range Ahead** | Number, 0.5 to 1000 | 12 | How far it shows ahead and behind. |
+| **Range Sides** | Number, 0.1 to 1000 | 5 | Things further away than this to the left, right, up or down are left out, and paler the further they are. |
+| **Only Layers** | Text | none | Shows only colliders on these layers, with commas between them. Empty: all. |
+| **Names** | On or off | Off | Writes the names of the objects next to them. |
+| **Color** | Color | 0.05, 0.06, 0.1 | Its main color. |
+| **Anchor** | Choice: Top left / Top / Top right / Left / Center / Right / Bottom left / Bottom / Bottom right | Bottom right | Which place of the screen, or of the UI object above it, it keeps to. Its own matching side is put there. |
+| **X** | Number | -30 | Distance from there to the right. The screen is always 1080 high, whatever its size in pixels. |
+| **Y** | Number | -30 | Distance from there downwards. Negative values go up, which the lower anchors need. |
+| **Width** | Number, 0 to 4000 | 380 | 0: as wide as the screen or the UI object above it, with X as margin. |
+| **Height** | Number, 0 to 4000 | 300 | 0: as high as the screen or the UI object above it, with Y as margin. |
+| **Opacity** | Number, 0 to 1 | 0.9 | 1: solid, 0: invisible. What is below it in the Hierarchy stays visible. |
+| **At Object** | On or off | Off | Puts it where its object is in the scene, in place of the anchor, for example a bar above an enemy. It fades as the object leaves along W. Not shown in a headset. |
+
 ### UISlider
 
 *UI.* Changes a number. The one named `volume` is the loudness of the game, without any script.
@@ -453,6 +503,24 @@ Different defaults of its look: **Color** 1, 1, 1, **Blend** Additive.
 |---|---|---|---|
 | **Script** | Script | none | A script of the project. The values of its `properties` table appear below it. |
 
+### Navigator
+
+*Scripts.* Walks or flies its object to a target and finds the way there, also past walls along W. It works with a Rigidbody (turn on Freeze Rotation) or without one. Things that physics can push do not count as obstacles. On arrival, scripts on the object get `on_arrive()`; without a way `on_no_path()`, and it goes as close as it can.
+
+| Field | Value | Default | Meaning |
+|---|---|---|---|
+| **Target** | Text | none | Name of the object to go to. It follows when that moves. Scripts can use `object:go_to` instead. |
+| **Speed** | Number, 0 to 1000 | 3 | Units per second. |
+| **Stop Distance** | Number, 0 to 1000 | 1.5 | How close is close enough. |
+| **Notice Distance** | Number, 0 to 10000 | 0 | Goes only to targets nearer than this. 0: always. |
+| **Movement** | Choice: Walk / Fly | Walk | *Walk* on the ground, or *Fly*. |
+| **Along W** | On or off | On | Whether it may leave its slice. Without it, a wall that is endless in your slice stops it. |
+| **Turn** | On or off | On | Turns its forward side (Z) to where it goes. |
+| **Radius** | Number, 0.01 to 100 | 0.4 | Half its width, for finding ways. Somewhat more than the Collider keeps it off the corners. |
+| **Height** | Number, 0.02 to 100 | 1.8 | Its height, for finding ways. The middle of the object may be anywhere above the ground. |
+| **Step Height** | Number, 0 to 10 | 0.4 | How high it can climb at once. |
+| **Cell Size** | Number, 0.1 to 20 | 0.75 | How closely it looks. Smaller finds narrower gaps but takes longer. |
+
 ### Oscillator4D
 
 *Scripts.* Moves its object to and fro. With a kinematic Rigidbody it carries what stands on it, such as a lift.
@@ -561,6 +629,10 @@ The usual Lua functions and `math`, `string`, `table`, `coroutine` and `utf8` ar
 | `function on_collision_end(other)` | `other` stopped touching it. |
 | `function on_input(e)` | Called for every action and phase. `e` is described under [Input](#input). |
 | `function on_animation_end(clip)` | An animation that plays once is over. `clip` is its name. |
+| `function on_state(state, before)` | The animation states went on to `state`. Also called on the parent that moves the object. |
+| `function on_arrive()` | The Navigator of this object has reached its target. |
+| `function on_no_path()` | The Navigator found no way. It goes as close as it can and looks again from time to time. |
+| `function on_joint_break()` | A Joint of this object broke. |
 | `properties = { speed = 45 }` | Not a function: values that appear in the Inspector. Numbers, texts, true or false, and vec4. Read them with `properties.speed`. |
 
 ### Vectors
@@ -583,8 +655,9 @@ The usual Lua functions and `math`, `string`, `table`, `coroutine` and `utf8` ar
 | `object.rotation` | Six angles in degrees: `{ XY = 0, XW = 45 }`. Missing ones are 0. Can be set. |
 | `object.scale` | Size along each axis. Set a vec4, or one number for all. |
 | `object.right, object.up, object.forward, object.ana` | Directions of its axes in the world. `ana` is +W. Read only. |
-| `object.parent` | The object above it, or nil. Read only. |
+| `object.parent` | The object above it, or nil. Set it to put the object below another one; nil moves it to the top. It stays where it is in the world. |
 | `object.velocity` | Movement in units per second. Can be set. Needs a Rigidbody. |
+| `object.spin` | How fast it turns, in degrees per second for each plane of the world: `{ XZ = 90 }`. Missing ones are 0. Can be set. Needs a Rigidbody. |
 | `object.grounded` | Whether it stands on something. Read only. Needs a Rigidbody. |
 | `object.color` | `vec4(red, green, blue, 1)`, each from 0 to 1. Setting it changes only this object. Needs a MeshRenderer or ParticleSystem. |
 | `object.material` | Name of its material. Can be set; `""` for its own look. |
@@ -606,7 +679,9 @@ The usual Lua functions and `math`, `string`, `table`, `coroutine` and `utf8` ar
 | `object:get(component, field)` | Reads a field: `self:get("Light", "Intensity")`. Names are those of this page; `"Enabled"` works for every component. Also reads properties of scripts and shaders. |
 | `object:set(component, field, value)` | Changes a field. For a choice, give its name as text. |
 | `object:has(component)` | Whether it has that component. |
-| `object:add(component)` | Adds a component. |
+| `object:add(component)` | Adds a component. Returns its name. |
+| `object:remove(component)` | Removes a component. It stops at once and is gone at the end of the frame. Returns whether there was one. |
+| `object:components()` | List of the names of its components. When it has two of a kind, the second one is called `Collider 2`; that name works wherever a component is asked for. |
 | `object:find_child(name)` | The first object with that name anywhere below it, or nil. |
 | `object:children()` | List of the objects directly below it. |
 | `object:send(function, ...)` | Calls a function by its name in all scripts of the object. |
@@ -624,10 +699,18 @@ The usual Lua functions and `math`, `string`, `table`, `coroutine` and `utf8` ar
 | `object:play(clip, options)` | Plays an animation of the model or project. Options: `fade` in seconds, `speed`, `loop` (`true`, `false` or `"pingpong"`), `restart`. A number instead of options is the fade. Adds an Animator when it is missing. |
 | `object:stop_animation(clip)` | Everything stays as it is at that moment. Without a name: all animations. |
 | `object:is_playing(clip)` | Whether it plays. Without a name: whether any does. |
+| `object:animation_time(clip)` | Where that animation is and how long it is, in seconds, or nil if it was not started. Without a name: the newest one. |
+| `object:seek(clip, seconds)` | Jumps to a moment of an animation that was started with `play`. It also shows that moment when the animation is stopped. Returns whether it was there. |
 | `object:animations()` | List of the names of all animations that it can play. |
 | `object:look(target)` | Head and neck of a humanoid turn to an object or place. Call it in `update` to follow something. nil lets go. |
 | `object:reach(hand, target)` | `"Left Hand"` or `"Right Hand"` reaches for an object or place. nil lets go. |
 | `object:bone(part)` | Where a part of the body is now, such as `"Head"`, or nil. |
+| `object:attach(figure, bone, jump)` | Moves along with a bone of a model from now on: `sword:attach(player, "Right Hand")`. The bone is a part of the body or the name of any bone. Its body stops falling and its collider lets things through. With `false` at the end it keeps its distance instead of jumping to the bone. |
+| `object:detach()` | Lets go of the bone. It stays where it is, without a parent, and falls and collides as before. Returns whether it was attached. |
+| `object:animation_state()` | Name of the present animation state, or `nil`. These four also work on a parent of the object with the Animator, such as the player. |
+| `object:set_animation_state(name, fade)` | Goes to this state at once, whatever the rules say. After that the ways of that state count again. |
+| `object:animation_value(name)` | A value of the animation states, also the measured ones: `Speed`, `Climb`, `Speed W`, `On Ground` and `Time`. |
+| `object:set_animation_value(name, value)` | Changes a value that you added to the states: a number, or `true` and `false` for a switch. A trigger needs no value; it is forgotten after 0.3 seconds if no way asks for it. |
 
 ### Sounds
 
@@ -681,6 +764,9 @@ Letters go by position on the keyboard: `W` is the key labelled Z on AZERTY.
 | `scene.load(name)` | Switches to another scene. It has to be part of the build. |
 | `scene.name()` | Name of the scene. |
 | `scene.time()` | Seconds since the scene started. |
+| `scene.get(setting)` | Reads one of the [Scene settings](#scene-settings): `scene.get("Gravity")`. |
+| `scene.set(setting, value)` | Changes one until the scene ends: `scene.set("Fog Density", 0.05)`, `scene.set("Passthrough", true)`. |
+| `scene.label(text, at, color)` | Shows a text at an object or place for this frame, also with the way there when it is elsewhere along W. Call it in `update`. White without a color. |
 
 ### Physics
 
@@ -690,6 +776,11 @@ Letters go by position on the keyboard: `W` is the key labelled Z on AZERTY.
 | `physics.raycast_all(from, direction, distance, options)` | List of everything along the line, nearest first. |
 | `physics.overlap_sphere(center, radius, options)` | List of the objects inside or touching a hypersphere. Options: `ignore`, `triggers`. |
 | `physics.overlap_box(center, size, options)` | The same for a box, given by its edge lengths. Also `rotation = { XW = 45 }`. |
+| `physics.path(from, to, options)` | Finds a way between two objects or places: a list of places from start to end, and whether it leads all the way. Options: `radius`, `height`, `step`, `cell`, `fly`, `along_w`, `ignore`. |
+| `physics.layers_collide(a, b, on)` | Whether two collision layers collide with each other. With `on`, changes that until the game ends. |
+| `object:go_to(place)` | Sends an object with a Navigator to a place, or after another object. |
+| `object:stop_going()` | It stays where it is until the next `go_to`. |
+| `object:is_going()` | Whether it is on its way. |
 
 ### Events
 
@@ -712,6 +803,34 @@ Letters go by position on the keyboard: `W` is the key labelled Z on AZERTY.
 | `ui.is_open()` | True while there is something to click. Actions such as `Jump` are off then, single keys such as `Tab` are not. |
 | `ui.focus(object)` | Chooses a button for those who use keys or a gamepad. |
 | `log(...)` | Writes to the Console. `print(...)` does the same. |
+
+### Materials
+
+| Code | What it does |
+|---|---|
+| `materials.set(name, field, value)` | Changes a material for all objects that use it: `materials.set("Lava", "Emission", 5)`. The fields are those of [Look of a surface](#look-of-a-surface) and the properties of its shader. It lasts until the game ends; the file stays as it is. |
+| `materials.get(name, field)` | Reads a field. |
+| `materials.list()` | List of the names of all materials. |
+
+### Program and time
+
+| Code | What it does |
+|---|---|
+| `app.quit()` | Ends the game after this frame. In the editor it stops playing, and a page shows its start again. |
+| `app.pause(on)` | Everything stands still until `app.pause(false)`: bodies, animations, particles, players, timers and sounds. Scripts and the interface go on, with `dt` 0, so a script can end the pause. Returns whether the game is paused. A game with others never pauses. |
+| `app.speed(factor)` | Slow motion or fast forward: 0.5 is half as fast, 1 is normal, 10 the most. Sounds keep their speed. Returns what it is now. Loading a scene goes back to 1 and ends a pause. |
+| `app.time()` | Seconds since the scene started, also while the game is paused or slowed down. For menus that move. |
+| `app.fullscreen(on)` | Fills the whole screen or goes back to a window. Returns whether it does. Only in built games for Windows and the web; browsers allow it only right after a click or key. |
+| `app.size(width, height)` | Size of the picture in pixels: two numbers. With numbers it changes the window of a built game for Windows, which leaves fullscreen. |
+
+### Saved games
+
+| Code | What it does |
+|---|---|
+| `saves.write(name, value)` | Keeps a value after the game is closed: a number, text, true or false, vec4, or a table with those. `saves.write("Slot 1", { level = scene.name(), place = self.position })`. Replaces the old one. Returns true, or false and the reason. |
+| `saves.read(name)` | That value, or nil if there is none. When the file is damaged: nil and the reason. |
+| `saves.list()` | List of the names of all saved games. |
+| `saves.delete(name)` | Deletes one. Returns whether there was one. |
 
 ### Results
 

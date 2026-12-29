@@ -11,6 +11,7 @@
 #pragma once
 #include "engine/Actions.h"
 #include "engine/Animation.h"
+#include "engine/App.h"
 #include "engine/Assets.h"
 #include "engine/Components.h"
 #include "engine/Humanoid.h"
@@ -20,6 +21,9 @@
 #include "engine/Particles.h"
 #include "engine/Physics4D.h"
 #include "engine/Results.h"
+#include "engine/Saves.h"
+#include "engine/Navigation.h"
+#include "engine/Layers.h"
 #include "engine/Scene.h"
 #include "engine/Script.h"
 #include "engine/Sound.h"
@@ -41,6 +45,7 @@
 
 // What scripts derive from: a component with some shortcuts to the object it is on. `owner` is that object.
 struct Behaviour : Component {
+    bool RunsPaused() const override { return true; }                                       // Update gets dt 0 then
     const char* TypeName() const override { auto it = Names().find(typeid(*this)); return it == Names().end() ? "Behaviour" : it->second; }
     static std::map<std::type_index, const char*>& Names() { static std::map<std::type_index, const char*> names; return names; }
 
@@ -68,5 +73,6 @@ template <class A, class... Rest> Json Arguments(const A& a, const Rest&... rest
 inline float NumberAt(const Json& arguments, size_t i, float otherwise = 0) { return i < arguments.arr.size() ? arguments.arr[i].FloatOr(otherwise) : otherwise; }
 inline bool BoolAt(const Json& arguments, size_t i, bool otherwise = false) { return i < arguments.arr.size() ? arguments.arr[i].BoolOr(otherwise) : otherwise; }
 inline std::string TextAt(const Json& arguments, size_t i) { return i < arguments.arr.size() ? arguments.arr[i].StringOr("") : ""; }
-inline Vec4 VectorAt(const Json& arguments, size_t i) { Vec4 r; if (i < arguments.arr.size()) if (auto* v = arguments.arr[i].Find("v")) for (size_t k = 0; k < 4 && k < v->arr.size(); k++) r[(int)k] = v->arr[k].FloatOr(0); return r; }
+inline Vec4 ToVector(const Json& value) { Vec4 r; if (auto* v = value.Find("v")) for (size_t k = 0; k < 4 && k < v->arr.size(); k++) r[(int)k] = v->arr[k].FloatOr(0); return r; }        // the other way
+inline Vec4 VectorAt(const Json& arguments, size_t i) { return i < arguments.arr.size() ? ToVector(arguments.arr[i]) : Vec4(); }
 inline GameObject* ObjectAt(const Scene& s, const Json& arguments, size_t i) { if (i < arguments.arr.size()) if (auto* o = arguments.arr[i].Find("o")) return s.Find((uint64_t)strtoull(o->str.c_str(), nullptr, 10)); return nullptr; }

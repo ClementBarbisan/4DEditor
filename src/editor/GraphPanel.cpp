@@ -66,6 +66,8 @@ void Editor::OpenGraphFile(const std::string& name) {
     }
     o->select = true; focusTab = "Shader Graph"; focusDelay = 2;
 }
+std::vector<std::pair<std::string, std::string>> Editor::UnsavedGraphs() const { std::vector<std::pair<std::string, std::string>> r; for (auto& g : graphs) if (g->Modified()) r.push_back({ g->name, g->current }); return r; }
+void Editor::OpenUnsavedGraph(const std::string& name, const std::string& text) { OpenGraphFile(name); for (auto& g : graphs) if (g->name == name) { ShaderGraph n; std::string e; if (n.Load(text, e)) { g->g = n; g->current = n.Save(); g->fit = true; } } }
 bool Editor::SaveGraph(OpenGraph& g) {
     if (!WriteTextFile(FileOf(g.name), g.current)) { LOG_ERROR("Could not write shader graph %s", g.name.c_str()); return false; }
     g.saved = g.current; g.time = TimeOf(g.name); thumbnails.clear(); return true;
