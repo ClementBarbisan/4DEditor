@@ -6,6 +6,10 @@ struct ModelOptions { int shape = Model::Rounded; float thickness = 0.6f, twist 
 bool IsModelFile(const std::string& path);
 // Writes <assets>/models/<name>.model4d and the textures it needs. name: chosen from the file name, and never one that is taken. notes: what the user should know.
 bool ImportModel(const std::string& path, const ModelOptions& options, std::string& name, std::string& notes, std::string& error);
-// Teaches a humanoid of the project the movements of a file, whose figure may be built differently or be missing.
+// What a file has to teach. body: it also holds a model.
+struct MovementFile { std::vector<std::string> names; bool body = false; Skeleton skeleton; };
+bool ReadMovements(const std::string& path, MovementFile& file, std::string& error);        // false: it cannot be read, or nothing moves in it
+bool CanLearn(const Model& model, const MovementFile& file);                                 // both are human, or most of the bones that move have the same names
+// Teaches a model of the project the movements of a file. A human figure may be built differently there or be missing.
 bool AddMovements(const std::string& path, const std::string& model, std::string& notes, std::string& error);
 bool MakeMannequin(std::string& name, std::string& error);     // a plain figure with bones, as the model "Mannequin"; kept if it is there already

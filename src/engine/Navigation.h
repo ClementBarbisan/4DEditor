@@ -19,7 +19,7 @@ struct Navigator : Component {
     float radius = 0.4f, height = 1.8f, step = 0.4f, cell = 0.75f;
     // runtime
     void GoTo(const Vec4& place); void GoTo(GameObject& o); void Stop();       // take the place of `target`
-    bool Going() const { return going; } const Path& Way() const { return path; } Vec4 Goal() const { return goal; }
+    bool IsGoing() const { return going; } FORMERLY("IsGoing") bool Going() const { return going; } const Path& Way() const { return path; } Vec4 Goal() const { return goal; }
     const char* TypeName() const override; void Reflect(Visitor& v) override; void Start(Scene& s) override; void Update(Scene& s, float dt) override;
 private:
     enum { ByName, Place, Object, Nowhere } aim = ByName; uint64_t object = 0; Vec4 place, goal, sought, last; Path path; size_t next = 0; int tries = 0; float wait = 0, stuck = 0, hop = 0; bool going = false, arrived = false, told = false, moved = false;

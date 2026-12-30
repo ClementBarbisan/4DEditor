@@ -1,6 +1,6 @@
 # C++ scripts
 
-A C++ script is a component. It is a file in `assets/scripts`, and each file can hold several. How to make one is in the [README](../README.md#scripts-in-c). All fields of the other components are in the [Reference](Reference.md).
+A C++ script is a component. It lives in `assets/scripts`, as a `.h` and a `.cpp` or in one `.cpp`, and a file can hold several. How to make one is in the [README](../README.md#scripts-in-c). All fields of the other components are in the [Reference](Reference.md).
 
 - [The parts of a script](#the-parts-of-a-script)
 - [Fields](#fields)
@@ -10,6 +10,9 @@ A C++ script is a component. It is a file in `assets/scripts`, and each file can
 - [Events, messages and timers](#events-messages-and-timers)
 - [Physics](#physics)
 - [Interface, sounds and scenes](#interface-sounds-and-scenes)
+- [Pausing, saving and quitting](#pausing-saving-and-quitting)
+- [Multiplayer](#multiplayer)
+- [VR](#vr)
 - [Visual Studio](#visual-studio)
 - [Finished games](#finished-games)
 - [Good to know](#good-to-know)
@@ -53,6 +56,7 @@ Everything in `Reflect` appears in the Inspector, is saved with the scene and ca
 | `v.Vector("Target", p)` | Four numbers, a `Vec4` |
 | `v.Color("Color", c)` | A color, a `Vec4` |
 | `v.Enum("Mode", i, names, 3)` | A choice; `names` is an array of texts, `i` an `int` |
+| `v.PrefabRef("Bullet", s)` | A prefab, a `std::string`: drag one onto the field. Then `scene.SpawnPrefab(s, place)` |
 | `v.TextureRef("Image", s)` | An image. Also `SceneRef`, `SoundRef`, `MaterialRef`, `MeshRef` and `ScriptRef` |
 
 When a field gets another name, the values that scenes have under the old one are lost.
@@ -61,13 +65,60 @@ When a field gets another name, the values that scenes have under the old one ar
 
 | Code | What it does |
 |---|---|
-| `Position()`, `SetPosition(p)`, `Move(by)` | Its place in the scene |
+| `WorldPosition()`, `SetWorldPosition(p)`, `Move(by)` | Its place in the scene |
+| `WorldRotation()`, `SetWorldRotation(r)` | How it is turned in the scene |
+| `WorldScale()`, `SetWorldScale(s)` | Its size in the scene |
 | `Rotate(XW, degrees)` | Turns it in one of the planes `XY`, `XZ`, `YZ`, `XW`, `YW` and `ZW` |
-| `Right()`, `Up()`, `Forward()`, `Ana()` | Where its own axes point |
-| `owner->transform` | `position`, `rotation` and `scale`, relative to the object above it |
-| `owner->name`, `owner->active`, `owner->parent`, `owner->children` | The rest of it |
+| `Right()`, `Up()`, `Forward()`, `Ana()` | Where its own axes point in the scene |
+| `owner->transform` | `position`, `rotation` and `scale`, relative to the object above it. On a child these do not change when its parent moves |
+| `owner->name`, `owner->tag`, `owner->active`, `owner->parent`, `owner->children` | The rest of it |
+
+All of these work the same on any other object: `other->WorldPosition()`, `other->Forward()`, `other->Rotate(XW, 90)`.
 
 `Vec4` has `x`, `y`, `z` and `w`, `+ - *`, and `Length(v)`, `Normalize(v)` and `Dot(a, b)`.
+
+### How things are named
+
+- **World...** is the place in the scene, `transform` the one relative to the parent.
+- Questions with yes or no start with **Is** or **Has**: `scene.IsPlaying()`, `animator->IsPlaying("Walk")`, `navigator->IsGoing()`, `object->HasTag("Enemy")`.
+- Angles are in degrees. Only `Rigidbody::angular` and `RotatePlane` take radians, as formulas need them; `body->Spin()` and `body->SetSpin(angles)` are the same in degrees.
+
+Lua has the same things with small letters:
+
+| C++ | Lua |
+|---|---|
+| `WorldPosition()`, `transform.position` | `object.position`, `object.local_position` |
+| `WorldRotation()`, `transform.rotation` | `object.rotation`, `object.local_rotation` |
+| `transform.scale` | `object.scale` |
+| `Forward()` | `object.forward` |
+| `body->velocity`, `body->Push(v)`, `body->Spin()` | `object.velocity`, `object:push(v)`, `object.spin` |
+| `scene.Find`, `FindAll`, `FindWithTag`, `FindAllWithTag` | `scene.find`, `find_all`, `find_with_tag`, `find_all_with_tag` |
+| `mainCamera` | `main_camera` |
+| `OnCollision`, `OnCollisionEnd` | `on_collision`, `on_collision_end` |
+
+Some names were different before. They still work, and the compiler says what they are called now: `Position()` and `SetPosition` (`WorldPosition()`, `SetWorldPosition`), `Playing()`, `Stopped()`, `Going()`, `Finished()`, `Quitting()`, `Fullscreen()`, `VR::Active()` and `ActiveInHierarchy()` (all with `Is` in front), `OnCollisionExit` (`OnCollisionEnd`), `ReleaseFromBone` (`DetachFromBone`).
+
+### Tags and the main camera
+
+Every object can have a tag, chosen at the top of the Inspector. `scene.FindWithTag("Player")` gives one object, `scene.FindAllWithTag("Enemy")` all of them. Case does not matter.
+
+`mainCamera` is the object whose Camera shows the game, in every script and function without looking for it. That is the one with the tag `MainCamera`, or without that the first active Camera.
+
+```cpp
+#include "4DSpace.h"
+
+struct Radar : Behaviour {
+    void Update(Scene& scene, float dt) override {
+        if (!mainCamera) return;                                            // the scene has no active Camera
+        for (GameObject* enemy : scene.FindAllWithTag("Enemy"))
+            if (Dot(Normalize(enemy->WorldPosition() - mainCamera->WorldPosition()), mainCamera->Forward()) > 0.98f) scene.hud.push_back("Aiming at " + enemy->name);
+    }
+    void OnCollision(Scene& scene, GameObject& other) override {
+        if (other.HasTag("Enemy")) scene.Destroy(other);
+    }
+};
+SCRIPT(Radar)
+```
 
 ## Other objects and components
 
@@ -78,7 +129,7 @@ struct Turret : Behaviour {
     void Start(Scene& scene) override {
         if (auto* light = Get<Light>()) light->intensity = 5;               // on this object; null if there is none
         GameObject* ball = scene.Create("Ball");                            // a new object
-        ball->transform.position = Position() + Up() * 2;
+        ball->transform.position = WorldPosition() + Up() * 2;
         ball->Add<MeshRenderer>()->mesh = "Hypersphere";
         ball->Add<Collider>()->shape = Collider::Hypersphere;
         ball->Add<Rigidbody>()->startVelocity = Forward() * 8;
@@ -86,8 +137,8 @@ struct Turret : Behaviour {
     }
     void Update(Scene& scene, float dt) override {
         GameObject* ball = scene.Find(ball_);                               // null when it no longer exists
-        if (ball && Length(ball->World().t - Position()) > 50) scene.Destroy(*ball);
-        if (GameObject* player = scene.Find("Player")) scene.hud.push_back("Player at " + std::to_string(player->World().t.w));
+        if (ball && Length(ball->WorldPosition() - WorldPosition()) > 50) scene.Destroy(*ball);
+        if (GameObject* player = scene.Find("Player")) scene.hud.push_back("Player at " + std::to_string(player->WorldPosition().w));
     }
     uint64_t ball_ = 0;
 };
@@ -96,7 +147,62 @@ SCRIPT(Turret)
 
 `object->Remove(*light)` takes a component away at the end of the frame, and `scene.Reparent(object, &other)` puts an object below another one. An object can have several components of a kind: go through `object->components`.
 
-Keep the `id` of an object from one frame to the next, not a pointer: objects can disappear. `scene.SpawnPrefab("Enemy", place)` makes a copy of a prefab.
+Keep the `id` of an object from one frame to the next, not a pointer: objects can disappear. `scene.SpawnPrefab("Enemy", place)` makes a copy of a prefab. Instead of the name you can give an object, `scene.SpawnPrefab(*object, place)`: then the copy is like that object is now. A rotation can follow as the third value, such as `owner->WorldRotation()`.
+
+```cpp
+#include "4DSpace.h"
+
+struct Shooter : Behaviour {
+    std::string bullet;                                                     // a prefab, chosen in the Inspector
+    float speed = 20;
+    void Reflect(Visitor& v) override { v.PrefabRef("Bullet", bullet); v.Float("Speed", speed); }
+    void Update(Scene& scene, float dt) override {
+        if (!scene.IsPlaying() || !Actions::Pressed("Throw") || bullet.empty()) return;
+        if (!mainCamera) return; const Vec4 aim = mainCamera->Forward();
+        GameObject* shot = scene.SpawnPrefab(bullet, WorldPosition() + aim * 1.5f, mainCamera->WorldRotation());
+        if (shot) if (auto* body = shot->Get<Rigidbody>()) body->velocity = aim * speed;
+    }
+};
+SCRIPT(Shooter)
+```
+
+### Another script
+
+A script gets to know another one with `#include "Health.h"`, and then finds it like any other component. This is `Health.cpp`:
+
+```cpp
+#include "4DSpace.h"
+
+struct Health : Behaviour {
+    int health = 100;
+    void Reflect(Visitor& v) override { v.Int("Health", health); }
+    void Hurt(Scene& scene, int by) { health -= by; if (health <= 0) scene.Destroy(*owner); }
+};
+SCRIPT(Health)
+```
+
+And this `Trap.cpp`, which uses it:
+
+```cpp
+#include "4DSpace.h"
+#include "Health.h"
+
+struct Trap : Behaviour {
+    int damage = 10;
+    void Reflect(Visitor& v) override { v.Int("Damage", damage); }
+    void OnCollision(Scene& scene, GameObject& other) override {
+        if (auto* it = other.Get<Health>()) it->Hurt(scene, damage);       // only what has a Health
+    }
+};
+SCRIPT(Trap)
+```
+
+New scripts have a `.h` with the `struct` and a `.cpp` with the functions and `SCRIPT`. A short one can be a single `.cpp`, like all examples here; the editor then provides its `.h` for the others.
+
+- `OnCollision` needs a Collider on both objects and a Rigidbody on at least one. `other` is the object with the Collider: `Get` does not look at its children or its parent.
+- In a single `.cpp` that others include, functions outside of the `struct` have to be `static` or `inline`.
+- If two scripts need each other, both need a `.h` of their own, and each `.cpp` includes both. An [event or a message](#events-messages-and-timers) needs no include at all.
+- `class Health : public Behaviour { public: ... };` works as well. In a `struct` everything is public by itself, so others can use `it->health` without more words.
 
 ## Input
 
@@ -107,7 +213,7 @@ Use the actions of Window > Input, so that players can change the keys and gamep
 
 struct Hop : Behaviour {
     void Update(Scene& scene, float dt) override {
-        if (!scene.Playing()) return;                                       // a menu is open, or the game does not have the keys
+        if (!scene.IsPlaying()) return;                                       // a menu is open, or the game does not have the keys
         if (Actions::Pressed("Jump")) Move(Vec4(0, 1, 0, 0));
         if (Input::Down(Key::R)) Rotate(ZW, 90 * dt);
     }
@@ -115,7 +221,24 @@ struct Hop : Behaviour {
 SCRIPT(Hop)
 ```
 
-`Actions::Value("Move Forward").held` is -1 to 1.
+`Actions::Value("Move Forward").held` is -1 to 1. `Actions::Hint("Jump")` is the name of the key or button, for texts.
+
+`OnInput` hears about all actions as they start, go on and end, whatever device they come from:
+
+```cpp
+#include "4DSpace.h"
+
+struct Charge : Behaviour {
+    void OnInput(Scene& scene, const InputEvent& e) override {
+        if (e.action != "Throw") return;
+        if (e.phase == InputEvent::Start) LOG_INFO("Charging with %s", e.device.c_str());                 // keyboard, mouse, gamepad or vr
+        if (e.phase == InputEvent::Progress) owner->transform.scale = Vec4(1, 1, 1, 1) * (1 + e.time);
+        if (e.phase == InputEvent::Complete) LOG_INFO("Held for the Hold time of Window > Input");
+        if (e.phase == InputEvent::Cancel) owner->transform.scale = Vec4(1, 1, 1, 1);
+    }
+};
+SCRIPT(Charge)
+```
 
 ## Events, messages and timers
 
@@ -128,7 +251,7 @@ struct Alarm : Behaviour {
     void Start(Scene& scene) override {
         scene.On("door_opened", this, [this, &scene](const Json& a) {       // event("door_opened"):fire(3, "east") in Lua
             LOG_INFO("Door %.0f, %s", NumberAt(a, 0), TextAt(a, 1).c_str());
-            scene.Fire("alarm", Arguments(Position(), 5));                  // event("alarm"):connect(function(place, n) ... end)
+            scene.Fire("alarm", Arguments(WorldPosition(), 5));                  // event("alarm"):connect(function(place, n) ... end)
         });
         scene.After(2, this, [this] { Move(Up()); });                       // once, in two seconds
     }
@@ -151,12 +274,23 @@ SCRIPT(Alarm)
 struct Pusher : Behaviour {
     void Update(Scene& scene, float dt) override {
         RayHit hit;
-        if (Raycast(scene, Position(), Forward(), 10, hit, 0, { { owner } }) && hit.object)        // not itself
+        if (Raycast(scene, WorldPosition(), Forward(), 10, hit, 0, { { owner } }) && hit.object)        // not itself
             if (auto* body = hit.object->Get<Rigidbody>()) body->velocity += Forward() * dt;
     }
 };
 SCRIPT(Pusher)
 ```
+
+| Code | What it does |
+|---|---|
+| `Raycast(scene, from, direction, distance, hit)` | The first thing on a line. A `radius` after `hit` sweeps a ball |
+| `RaycastAll(scene, from, direction, distance)` | Everything on it, nearest first |
+| `OverlapSphere(scene, center, radius)`, `OverlapBox(scene, center, size, rotation)` | The objects in a ball or box |
+| `Touching(scene, *owner)`, `AreTouching(scene, a, b)` | What touches a collider right now |
+| `body->velocity`, `body->Push(impulse)`, `body->SetSpin(degrees)` | Moves a Rigidbody. `velocity` is relative to the scene; a value set before the first frame counts, too |
+| `void OnCollision(Scene&, GameObject&)`, `void OnCollisionEnd(Scene&, GameObject&)` | A touch begins, or ends. One of the two needs a Rigidbody |
+
+All of the questions take a `QueryFilter` at the end, see below.
 
 ### Finding a way, layers and joints
 
@@ -166,7 +300,7 @@ SCRIPT(Pusher)
 struct Guard : Behaviour {
     void Start(Scene& scene) override {
         owner->Get<Collider>()->layer = "Enemy"; owner->Get<Collider>()->passes = "Enemy";     // they walk through each other
-        if (auto* navigator = Get<Navigator>()) if (auto* player = scene.Find(std::string("Player"))) navigator->GoTo(*player);
+        if (auto* navigator = Get<Navigator>()) if (auto* player = scene.Find("Player")) navigator->GoTo(*player);
     }
     void OnMessage(Scene& scene, const std::string& name, const Json&) override {
         if (name == "on_arrive") LOG_INFO("Got you");
@@ -174,8 +308,8 @@ struct Guard : Behaviour {
     }
     void Update(Scene& scene, float dt) override {
         QueryFilter walls; walls.ignore = { owner }; walls.notLayers = "Enemy"; RayHit hit;
-        if (Raycast(scene, Position(), Forward(), 2, hit, 0, walls)) LOG_INFO("%s is ahead", hit.object->name.c_str());
-        Path way = FindPath(scene, Position(), Vec4(0, 1, 0, 5));          // takes up to a few milliseconds, or much longer when there is no way: not in every frame
+        if (Raycast(scene, WorldPosition(), Forward(), 2, hit, 0, walls)) LOG_INFO("%s is ahead", hit.object->name.c_str());
+        Path way = FindPath(scene, WorldPosition(), Vec4(0, 1, 0, 5));          // takes up to a few milliseconds, or much longer when there is no way: not in every frame
         if (way.complete && way.points.size() > 2) LOG_INFO("The first corner is at W %.1f", way.points[1].w);
         enabled = false;
     }
@@ -185,7 +319,7 @@ SCRIPT(Guard)
 
 `owner->Add<Joint>()` ties the object to the one named in `to`; `kind`, `anchor`, `plane`, `motorSpeed` and the others are the fields of the Inspector. `joint->at` tells how far it has turned or moved, `joint->force` how strongly it is pulled. When it breaks, `OnMessage` gets `on_joint_break`.
 
-The table of Window > Collision Layers is `Layers::Collide(a, b)` and, until the game ends, `Layers::Set(a, b, false)`.
+`Get<Collider>()->layer` is the layer shown in the Inspector. The table of Window > Collision Layers is `Layers::Collide(a, b)` and, until the game ends, `Layers::Set(a, b, false)`.
 
 ### Animation states
 
@@ -212,15 +346,32 @@ SCRIPT(Fighter)
 | `scene.hud.push_back("text")` | A line of text for this frame |
 | `object->Get<UIText>()->text = "Hello"` | Changes a part of the [interface](../README.md#menus-and-other-interface) |
 | `Get<AudioSource>()->Play(scene)` | Plays the sound of an AudioSource |
+| `Audio::Play(Sounds::Find("Bell"), SoundParams(), &scene)` | Plays any sound of the project once. With `spatial = true` and a `position` in the `SoundParams` it comes from there |
 | `scene.LoadScene("Level 2")` | Goes to another scene |
-| `LOG_INFO("%d", n)`, `LOG_ERROR(...)` | Writes to the Console |
-
+| `LOG_INFO("%d", n)`, `LOG_WARN(...)`, `LOG_ERROR(...)` | Writes to the Console |
 | `scene.labels.push_back({ place, "text", Vec4(1, 1, 1, 1) })` | Text at a place in the scene, for this frame |
 | `scene.env.gravity`, `scene.env.fogDensity`, ... | The settings of the scene |
 | `if (auto* m = Materials::Change("Lava")) m->emission = 5;` | Changes a material for all objects that use it, until the game ends |
 | `Get<Animator>()->Seek("Open", 1.5f)` | Jumps to a moment of an animation; `At` tells where it is |
-| `AttachToBone(scene, *owner, figure, bone, true)`, `ReleaseFromBone(scene, *owner)` | Moves with a bone of a model, and lets go |
+| `AttachToBone(scene, *owner, figure, bone, true)`, `DetachFromBone(scene, *owner)` | Moves with a bone of a model, and lets go |
 | `Get<Rigidbody>()->angular` | How fast it turns, in radians per second for each plane |
+
+A button, slider or switch tells the scripts on its object with `OnMessage`: `on_click`, or `on_change` with the new value. Its **Event** reaches everyone who listens with `scene.On`. The same is true for interface on a **UICanvas**, which floats in the scene. The player points at it with the middle of the screen, so a click there should not fire the weapon as well:
+
+```cpp
+#include "4DSpace.h"
+
+struct Terminal : Behaviour {
+    void OnMessage(Scene& scene, const std::string& name, const Json& a) override {
+        if (name == "on_click") UI::SetValue(scene, "doors", UI::Value(scene, "doors") + 1);      // shown by a text with {doors}
+        if (name == "on_change") LOG_INFO("The slider is at %.2f", NumberAt(a, 0));
+    }
+    void Update(Scene& scene, float dt) override {
+        if (scene.IsPlaying() && Input::Pressed(Key::MouseLeft) && !UI::IsPointing(scene)) LOG_INFO("Bang");
+    }
+};
+SCRIPT(Terminal)
+```
 
 ## Pausing, saving and quitting
 
@@ -235,12 +386,12 @@ struct PauseMenu : Behaviour {
     void OnMessage(Scene& scene, const std::string& name, const Json& a) override {
         std::string error; Json saved = Json::MakeObject();
         if (name == "save") {
-            saved.Set("score", scene.score); saved.Set("place", ToValue(Position()));       // saves.read("Slot 1").place is a vec4 in Lua
+            saved.Set("score", scene.score); saved.Set("place", ToValue(WorldPosition()));       // saves.read("Slot 1").place is a vec4 in Lua
             if (!Saves::Write("Slot 1", saved, error)) LOG_ERROR("%s", error.c_str());
         }
         if (name == "load" && Saves::Read("Slot 1", saved, error)) {
             if (auto* score = saved.Find("score")) scene.score = (int)score->FloatOr(0);
-            if (auto* place = saved.Find("place")) SetPosition(ToVector(*place));
+            if (auto* place = saved.Find("place")) SetWorldPosition(ToVector(*place));
         }
         if (name == "quit") App::Quit();
     }
@@ -248,9 +399,79 @@ struct PauseMenu : Behaviour {
 SCRIPT(PauseMenu)
 ```
 
+Results for people to read go into text files: `const std::string file = Results::New("Scores.csv"); Results::Add(file, "Ana,12", error);`. See [Saving results](../README.md#saving-results).
+
 `App::SetFullscreen(true)` and `App::SetWindow(1280, 720)` change the window of a finished game. While the game is paused, only scripts and the interface are updated. `scene.clock` counts the seconds without regard to pauses. A script that should wait too returns false: `bool RunsPaused() const override { return false; }`.
 
 The headers of the engine list everything else. In Visual Studio, F12 on a name leads there.
+
+## Multiplayer
+
+What a game with others is made of is in the [README](../README.md#multiplayer). In C++ the functions of `net` begin with `Net::`. They work alone as well, so nothing has to be asked first.
+
+```cpp
+#include "4DSpace.h"
+
+struct Round : Behaviour {
+    void Start(Scene& scene) override {
+        Net::On(scene, "cheer", this, [](int from, const Json& a) { LOG_INFO("Player %d: %s", from, TextAt(a, 0).c_str()); });
+        Net::OnChange(scene, "score", this, [](const Json& value) { LOG_INFO("The score is %.0f", value.FloatOr(0)); });
+    }
+    void OnCollision(Scene& scene, GameObject& other) override {
+        if (!Net::IsMine(scene, *owner)) return;                             // only the machine that moves it decides
+        Net::Send(scene, "cheer", Arguments("Goal!"));                       // to everyone, yourself included
+        if (Net::IsHost(scene)) Net::Set(scene, "score", Net::Get(scene, "score").FloatOr(0) + 1);       // everyone has it, also those who join later
+    }
+};
+SCRIPT(Round)
+```
+
+`Net::Me(scene)` is your number, 1 for the host. `Net::Owner(scene, object)` is the number of the player who moves an object, and `Net::Player(scene, 2)` the object of player 2. `Net::LocalPlayer(scene)` is your player. `Net::Share(scene, object)` gives an object that a script made to everyone. `Net::Host` and `Net::Join` begin a game, `Net::Leave` ends it.
+
+**Hurting another player.** Your scripts run only on your own player. What you see of the others is a figure with their looks and Collider, so `other.Get<Fighter>()` is null there. Tell the machine of that player instead:
+
+```cpp
+#include "4DSpace.h"
+
+struct Fighter : Behaviour {
+    int health = 100;
+    void Start(Scene& scene) override {
+        Net::On(scene, "hurt", this, [this](int from, const Json& a) { Hurt((int)NumberAt(a, 0)); });
+    }
+    void Hurt(int amount) { health -= amount; LOG_INFO("Health: %d", health); }
+};
+SCRIPT(Fighter)
+
+struct Arrow : Behaviour {
+    void OnCollision(Scene& scene, GameObject& other) override {
+        const int hit = Net::Owner(scene, other);
+        if (auto* me = other.Get<Fighter>()) me->Hurt(10);                                        // my own player
+        else if (&other == Net::Player(scene, hit)) Net::Send(scene, "hurt", Arguments(10), hit);   // somebody else's
+    }
+};
+SCRIPT(Arrow)
+```
+
+## VR
+
+Everything about the headset is in `VR::Get()`. Hand 0 is the left one, 1 the right one.
+
+```cpp
+#include "4DSpace.h"
+
+struct Pointer : Behaviour {
+    void Update(Scene& scene, float dt) override {
+        if (!VR::IsActive()) return;                                         // not shown in a headset
+        const VR::Pose aim = VR::HandInScene(scene, 1, true);                // held for pointing; without true as it is gripped
+        if (!aim.tracked || UI::IsPointing(scene)) return;                   // a canvas gets the trigger then
+        RayHit hit; const VR::Hand& hand = VR::Get().hands[1];
+        if (hand.trigger > 0.7f && Raycast(scene, aim.pos, aim.rot.Col(2), 20, hit) && hit.object) { SetWorldPosition(hit.point); VR::Vibrate(1, 0.4f, 0.1f); }
+    }
+};
+SCRIPT(Pointer)
+```
+
+`VR::HeadInScene(scene)` is the head. A hand has `trigger`, `squeeze`, the stick `x` and `y`, `primary` (A or X), `secondary` (B or Y), `bare` without a controller, and `pinch` for its fingers.
 
 ## Visual Studio
 

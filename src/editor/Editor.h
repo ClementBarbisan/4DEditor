@@ -9,6 +9,7 @@
 #include "GameView.h"
 #include "Code.h"
 #include "Projects.h"
+#include "Rename.h"
 #include <filesystem>
 #include <functional>
 #include <string>
@@ -17,6 +18,7 @@
 // Options for automated runs, see README.
 struct EditorStartup {
     std::string platform, graphics, join, scene, select, focusTab, mode, tool, buildTo, script, material, import, animation, rig, code;
+    std::string prefab;      // opened for editing
     bool automated = false, recovery = false, rebuild = false, play = false, hasCam = false, vr = false, vrSimulated = false;
     int players = 1, control = 0; float delay = 0;      // control: which player gets the keyboard, from 1
     Vec4 camPos; float yaw = 0, pitch = 0, turnW = 0;
@@ -56,9 +58,12 @@ private:
     void Changed() { dirty = true; }
     void CommitUndo(); void Undo(); void Redo(); void Restore(const std::string& snapshot);
     // PrefabPanel.cpp
-    GameObject* CopyOf(GameObject& o) const; void EditCopy(uint64_t id, const std::function<bool(struct Json&)>& edit); void PrefabHeader(GameObject& o); static void ForgetPart(GameObject& o);
+    GameObject* CopyOf(GameObject& o) const; void EditCopy(uint64_t id, std::function<bool(struct Json&)> edit); void PrefabHeader(GameObject& o); std::vector<uint64_t> SelectedCopies() const; void UnpackPrefabs(const std::vector<uint64_t>& ids, bool completely); static void ForgetPart(GameObject& o);
+    // The prefab editor: while a prefab is open, `scene` holds its contents and scenePath is its file. What was open before waits in `outer`, the scene first.
+    bool InPrefab() const { return !outer.empty(); } static std::string PrefabName(const std::string& path); void EditPrefab(const std::string& name); bool OpenPrefab(const std::string& name); void ClosePrefab(); void AskPrefab(std::function<void()> then); void BackTo(size_t level);
+    bool SavePrefab(); void KeepInPrefab(); void PrefabBar(bool path); void NewPrefab();
     // Recovery.cpp: unsaved work, for after a crash. A file in Recovery for each running editor.
-    struct Recovered { std::string file, scene, text, time; std::vector<std::pair<std::string, std::string>> scripts, graphs; }; std::vector<Recovered> found; std::string kept, recoveryFile; double nextKeep = 0; bool recovering = false;
+    struct Recovered { std::string file, scene, text, time; std::vector<std::pair<std::string, std::string>> before; std::vector<std::pair<std::string, std::string>> scripts, graphs; }; std::vector<Recovered> found; std::string kept, recoveryFile; double nextKeep = 0; bool recovering = false;
     void FindRecovery(); void KeepRecovery(bool now); void ClearRecovery(); void RecoveryDialog(); void Recover(const Recovered& r); void ReadUnsaved(Recovered& r) const; void OpenUnsaved(const Recovered& r); std::vector<std::pair<std::string, std::string>> UnsavedGraphs() const; void OpenUnsavedGraph(const std::string& name, const std::string& text);
     void DeleteSelection(); void DuplicateSelection(); void SaveAsPrefab(GameObject& o); GameObject* InstantiatePrefab(const std::string& path);
     GameObject* Primary() const { return selection.empty() ? nullptr : scene.Find(selection.back()); }
@@ -70,10 +75,14 @@ private:
     void ClickRow(uint64_t id); void SelectionKeys();
     std::vector<GameObject*> SelectedRoots() const;      // selected objects without a selected ancestor
 
+    // ObjectPanel.cpp
+    std::string clipboard; bool ownClipboard = false;     // ownClipboard: automated runs leave the one of Windows alone
+    bool CanPaste() const; void CopySelection(); void CutSelection(); void PasteObjects(bool asChild); void RenameObject(); void DropToFloor();
+
     // SceneView.cpp
     void ScenePanel(float dt); void GamePanel(); void PreviewPanel(float dt);
     void FlyCamera(float dt); void Focus(); void Gizmo(const Camera4& cam, ImVec2 pos, ImVec2 size, bool hovered);
-    void AxisWidget(const Camera4& cam, ImVec2 centre, float r); void WRuler(ImVec2 pos, ImVec2 size);
+    void AxisWidget(const Camera4& cam, ImVec2 center, float r); void WRuler(ImVec2 pos, ImVec2 size);
     void Icons(const Camera4& cam, ImVec2 pos, ImVec2 size); void Pick(const Camera4& cam, ImVec2 pos, ImVec2 size); uint64_t ObjectAt(const Camera4& cam, ImVec2 pos, ImVec2 size, bool icons) const;
     Camera4 SceneCamera() const; float ShaderTime() const;
 
@@ -83,8 +92,8 @@ private:
     // MaterialPanel.cpp
     struct Step { std::string scene, material, text, animation, states; };  // undo: a whole scene, or the text of one material or animation
     int MaterialUsers(const std::string& name) const; void SetMaterial(GameObject& o, const std::string& name); void SetTexture(GameObject& o, const std::string& texture);
-    std::string ImportSound(const std::string& path); void PreviewSound(const std::string& name); uint64_t previewVoice = 0; std::string previewedSound;
-    std::string ImportImage(const std::string& path); void NewMaterialDialog(); ImTextureID MaterialThumbnail(const std::string& name);
+    std::string ImportSound(const std::string& path, const std::string& folder = ""); void PreviewSound(const std::string& name); uint64_t previewVoice = 0; std::string previewedSound;
+    std::string ImportImage(const std::string& path, const std::string& folder = ""); void NewMaterialDialog(); ImTextureID MaterialThumbnail(const std::string& name);
     void MaterialChanged(const std::string& name, const std::string& before); void CommitMaterial(); void SwapMaterial(Step& s);
     void OpenNewMaterial(uint64_t target) { openNewMaterial = true; newMaterialTarget = target; newMaterialName[0] = 0; }
     bool EditMaterial(const std::string& name);
@@ -92,6 +101,15 @@ private:
 
     // ModelPanel.cpp
     GameObject* AddModel(const std::string& name, GameObject* parent); void OpenImportModel(const std::string& path); void OpenModel(const std::string& name); void ModelDialog(); bool ImportModelFile(const std::string& path, bool place, bool falls);
+
+    // RenamePanel.cpp
+    void OpenRename(const std::string& path); void RenameDialog(); void ApplyRename(); void RenameOpenScripts(const Rename& r); void RenameOpenGraphs(const Rename& r);
+    Rename assetRename; std::string projectFile, assetRenameProblem; char assetNewName[128] = ""; bool openAssetRename = false, assetRenameNow = false;     // projectFile: the one that was clicked. The renaming itself waits for the start of the next frame, when nothing is being drawn
+
+    // AssetPanel.cpp
+    std::vector<std::function<void()>> assetJobs; Rename assetDelete; bool openAssetDelete = false, projectFocused = false; int deleteFiles = 0; std::string draggedFile;       // draggedFile: of the Project panel, on its way
+    void RunAssetJobs(); void SettleAssets(); void ForgetAssets(); void DuplicateAsset(const std::string& path); void MoveAsset(const std::string& path, const std::string& folder); void NewAssetFolder(); void OpenDelete(const std::string& path); void DeleteDialog(); void ApplyDelete();
+    void CloseDeletedScripts(const std::string& path); void CloseDeletedGraphs(const std::string& path); std::string ImportFolder(const std::string& kind) const; bool ImportFile(const std::string& path, const std::string& folder);
 
     // RigPanel.cpp
     struct RigView { bool open = false, bones = false, guessed = false, turned = false, mirror = true, dirty = true; std::string name, problem, notes; Model model; std::array<Vec4, Human::Count> joints; float yaw = 0, time = 0; int movement = -1, dragged = -1; } rig;
@@ -109,7 +127,7 @@ private:
 
     // StatesPanel.cpp, LayersPanel.cpp
     struct StatesState { std::string name, state, from, link; uint64_t object = 0; int way = -1; bool any = false, linking = false, fit = true; float zoom = 1, menuX = 0, menuY = 0; ImVec2 pan, last; char fresh[64] = ""; } statesView; std::string statesDirty, statesBefore; bool statesFocused = false;
-    void StatesPanel(); void OpenStates(const std::string& name); StateMachine* EditStates(); void CommitStates(); void SwapStates(Step& s); bool layersOpen = false; void LayersWindow(); std::vector<std::string> LayerNames() const;
+    void StatesPanel(); void OpenStates(const std::string& name); StateMachine* EditStates(); void CommitStates(); void SwapStates(Step& s); bool layersOpen = false; void LayersWindow(); std::vector<std::string> TagNames() const; bool TagAndLayer(GameObject& o, const std::vector<GameObject*>& others); std::vector<std::string> LayerNames() const;
 
     // ScriptPanel.cpp
     struct OpenScript;
@@ -127,7 +145,7 @@ private:
     // CppPanel.cpp
     struct CppState { Code::Builder builder; std::function<void(bool)> game; std::string seen, changing, building; std::filesystem::file_time_type time; unsigned long long next = 0; bool failed = false, waiting = false; } cpp;     // game: what comes after compiling for a finished game. waiting: a new library is there, but the game still runs
     void InitCpp(bool wait); void StartCpp(); void TickCpp(); void FinishCpp(); void SwapCpp(); bool RunGuarded(const std::function<void()>& f); void PrepareGame(const BuildSettings& b, std::function<void(bool, const std::string&)> then);
-    bool EditCppScript(const std::string& type); void OpenCpp(const std::string& file, int line); void AttachCppScript(GameObject& o, const std::string& file); void CreateCppScript(const std::string& name, GameObject* attachTo); void CppMenu();
+    bool EditCppScript(const std::string& type, bool declaration); void OpenCpp(const std::string& file, int line); void AttachCppScript(GameObject& o, const std::string& file); void CreateCppScript(const std::string& name, GameObject* attachTo); void CppMenu();
     void UIMenu(GameObject* parent, const std::function<void(GameObject*)>& done); void PlaceUI(ImVec2 pos, ImVec2 size, bool hovered); int uiDrag = 0; ImVec2 uiMouse; float uiStart[4] = {};      // UIPanel.cpp. uiDrag: 1 moves, 2 changes the size
     void OpenNewCpp(bool attach) { OpenNewScript(attach); newKind = 5; }
     ScriptInfo CheckCode(const std::string& name, const std::string& text);
@@ -143,6 +161,7 @@ private:
     std::vector<uint64_t> selection, rows;       // rows: what the Hierarchy shows, from top to bottom
     uint64_t anchor = 0, rangeTo = 0, collapseTo = 0, scrollTo = 0; bool rangeKeep = false;      // anchor: where a range starts, the last object clicked without Shift
     std::vector<Step> undo, redo; std::string current, saved; bool dirty = false;
+    struct Waiting { std::string path, current, saved; std::vector<Step> undo, redo; std::vector<uint64_t> selection; uint64_t root = 0; Vec4 camPos; Mat4 camHeading; float camPitch = 0; }; std::vector<Waiting> outer; uint64_t prefabRoot = 0;
     std::function<void()> pending; bool openUnsaved = false, exiting = false;
 
     RenderStats sceneStats;
@@ -150,9 +169,9 @@ private:
     bool particlesPaused = false; float particleSpeed = 1, particleYaw = 0, particlePitch = -12, particleZoom = 5, particleW = 0;
     Vec4 camPos{ -7, 6, -15, 0 }; Mat4 camHeading = RotatePlane(XZ, -24 * kDeg); float camPitch = -17, camSpeed = 8; bool flying = false;
     ViewMode viewMode = ViewMode::Slice; bool showGrid = true, showGhosts = true, showShadows = true, showEffects = true;
-    Tool tool = Tool::Move; bool localSpace = false; float snap = 0.5f, snapAngle = 15; bool snapping = false;
+    Tool tool = Tool::Move; bool localSpace = false, lockScale = false; float snap = 0.5f, snapAngle = 15; bool snapping = false;
 
-    int gizmoHot = -1, gizmoActive = -1; ImVec2 gizmoMouse, gizmoDir; float gizmoUnits = 0; Vec4 gizmoA, gizmoB;
+    int gizmoHot = -1, gizmoActive = -1; ImVec2 gizmoMouse, gizmoDir, gizmoDir2; float gizmoUnits = 0; Vec4 gizmoA, gizmoB;
     struct Grab { uint64_t id; Vec4 pos; Mat4 rot; Vec4 scale; }; std::vector<Grab> grabs;
 
     bool previewSpin = true; int previewMode = 2; Mat4 previewRot;
@@ -160,7 +179,7 @@ private:
     std::string selectedMaterial, materialDirty, materialBefore; int previewShape = 0; bool openNewMaterial = false; uint64_t newMaterialTarget = 0; char newMaterialName[64] = "";
     struct Thumbnail { RenderTarget target; std::string text; }; std::map<std::string, Thumbnail> thumbnails; double nextRefresh = 0;
     std::string projectDir;
-    std::vector<std::string> modelFiles; std::string modelProblem; int modelShape = 3 /* Model::Body */, modelTriangles = 3000, modelParts = 12; float modelThickness = 0.6f, modelTwist = 0; bool modelPlace = true, modelFalls = false;   // the import window
+    std::vector<std::string> modelFiles; std::string modelProblem; std::string modelRead, modelLearner; struct MovementFile* modelMoves = nullptr; std::vector<std::string> modelLearners; bool modelOnlyMoves = false; void MovementsDialog(); void LookAtModelFile(); int modelShape = 3 /* Model::Body */, modelTriangles = 3000, modelParts = 12; float modelThickness = 0.6f, modelTwist = 0; bool modelPlace = true, modelFalls = false;   // the import window
     std::string assetDir; bool showLog[3] = { true, true, true };
     uint64_t boneModel = 0; int boneIndex = -1, createOnBone = -1;      // the bone that was clicked in the Hierarchy
     bool inputOpen = false; void InputWindow();

@@ -1,0 +1,80 @@
+#include "ObjectTools.h"
+#include "../game/Behaviours.h"
+#include "../engine/Components.h"
+#include "../engine/Mesh4D.h"
+#include "../engine/Physics4D.h"
+#include "../engine/Script.h"
+#include <algorithm>
+#include <cmath>
+
+static const char* const kFormat = "4DSpace objects";
+static Vec4 Stretch(const Mat4& m) { Vec4 r; for (int i = 0; i < 4; i++) r[i] = std::max(Length(m.Col(i)), 1e-6f); return r; }
+static Json List(const Vec4& v) { Json j = Json::MakeArray(); for (int i = 0; i < 4; i++) j.arr.push_back((double)v[i]); return j; }
+static Vec4 Vector(const Json* j, Vec4 r) { if (j && j->arr.size() == 4) for (int i = 0; i < 4; i++) r[i] = (float)j->arr[i].num; return r; }
+static bool Read(const std::string& text, Json& j) { std::string e; if (text.compare(0, 1, "{") || !Json::Parse(text, j, e)) return false; auto* f = j.Find("format"); auto* o = j.Find("objects"); return f && f->str == kFormat && o && o->type == Json::Array; }
+
+std::string ObjectTools::Copy(const std::vector<GameObject*>& objects, const std::string& file) {
+    Json j = Json::MakeObject(), list = Json::MakeArray(); j.Set("format", std::string(kFormat)); j.Set("scene", file);
+    for (auto* o : objects) {
+        Json one = Json::MakeObject(), turn = Json::MakeArray(); const Affine4 w = o->World(); const Mat4 r = o->WorldRotation(); for (int c = 0; c < 4; c++) for (int i = 0; i < 4; i++) turn.arr.push_back((double)r[i][c]);
+        one.Set("parent", (double)(o->parent ? o->parent->id : 0)); one.Set("at", List(w.t)); one.Set("turn", std::move(turn)); one.Set("size", List(Stretch(w.m))); one.Set("object", Scene::SaveObject(*o)); list.arr.push_back(std::move(one));
+    }
+    j.Set("objects", std::move(list)); return j.Dump();
+}
+bool ObjectTools::IsCopy(const std::string& text) { return text.compare(0, 1, "{") == 0 && text.find(kFormat) != std::string::npos; }
+uint64_t ObjectTools::ParentOf(const std::string& text, const std::string& file) { Json j; if (!Read(text, j) || j.Find("objects")->arr.empty()) return 0; auto *s = j.Find("scene"), *p = j.Find("objects")->arr[0].Find("parent"); return s && s->str == file && p ? (uint64_t)p->num : 0; }
+std::vector<GameObject*> ObjectTools::Paste(Scene& scene, const std::string& text, const std::string& file, GameObject* parent) {
+    std::vector<GameObject*> r; Json j; if (!Read(text, j)) return r; auto* s = j.Find("scene"); const bool here = s && s->str == file;
+    for (auto& one : j.Find("objects")->arr) {
+        auto *data = one.Find("object"), *from = one.Find("parent"), *turn = one.Find("turn"); if (!data || data->type != Json::Object) continue; auto* o = scene.Instantiate(*data, parent); r.push_back(o); if (o->prefab.empty()) o->part = 0;
+        if (here && from && (uint64_t)from->num == (parent ? parent->id : 0)) continue;        // the same place as before: nothing to work out
+        const Vec4 size = Vector(one.Find("size"), o->transform.scale), above = parent ? Stretch(parent->World().m) : Vec4(1, 1, 1, 1); for (int i = 0; i < 4; i++) o->transform.scale[i] = size[i] / above[i];
+        for (int i = 0; i < 4; i++) if (data->Find("scale") && Vector(data->Find("scale"), size)[i] < 0) o->transform.scale[i] *= -1;       // mirrored
+        if (turn && turn->arr.size() == 16) { Mat4 m; for (int c = 0; c < 4; c++) for (int i = 0; i < 4; i++) m[i][c] = (float)turn->arr[c * 4 + i].num; o->SetWorldRotation(Orthonormalize(m)); } o->SetWorldPosition(Vector(one.Find("at"), o->transform.position));
+    }
+    return r;
+}
+
+bool ObjectTools::FloorBelow(const Scene& scene, const GameObject& o, float& gap) {
+    std::vector<Vec4> points; const std::function<void(const GameObject&)> add = [&](const GameObject& g) {
+        if (!g.active || g.destroyed) return; const Affine4 w = g.World(); if (auto* r = g.Get<MeshRenderer>(); r && r->enabled) if (auto* m = GetMesh(r->mesh)) for (auto& v : m->verts) points.push_back(w.Point(v.p));
+        if (auto* c = g.Get<Collider>(); c && c->enabled && !c->isTrigger) {
+            if (c->shape == Collider::Hyperbox) for (int k = 0; k < 16; k++) { Vec4 p; for (int i = 0; i < 4; i++) p[i] = c->size[i] * (k >> i & 1 ? 0.5f : -0.5f); points.push_back(w.Point(p)); }
+            if (c->shape == Collider::Hypersphere) { const Vec4 s = Stretch(w.m); points.push_back(w.t - Axis(1) * (c->radius * std::max({ s.x, s.y, s.z, s.w }))); }
+        }
+        for (auto& c : g.children) add(*c); };
+    add(o); if (auto* spot = o.Get<StartSpot>(); spot && !spot->player.empty()) {       // the player will stand there
+        Scene test; if (auto* p = test.SpawnPrefab(spot->player, o.WorldPosition(), o.WorldRotation())) { p->active = true; if (p->Get<PlayerController>()) CompletePlayer(test, *p); add(*p); }
+    }
+    if (points.empty()) points.push_back(o.WorldPosition());
+    Vec4 low = points[0], high = low; for (auto& p : points) for (int i = 0; i < 4; i++) { low[i] = std::min(low[i], p[i]); high[i] = std::max(high[i], p[i]); }
+    // The lowest points count most; some of the others are for uneven ground. The middle is for things that are narrower than this object.
+    std::sort(points.begin(), points.end(), [](const Vec4& a, const Vec4& b) { return a.y < b.y; }); std::vector<Vec4> ask; const size_t n = points.size(), first = std::min<size_t>(n, 160), step = std::max<size_t>(1, (n - first) / 80); for (size_t i = 0; i < n; i += i < first ? 1 : step) ask.push_back(points[i]);
+    { Vec4 c = (low + high) * 0.5f; c.y = low.y; ask.push_back(c); } bool found = false; QueryFilter f; f.ignore = { &o }; f.as = o.Get<Collider>();
+    for (auto& p : ask) { Vec4 from = p; from.y = high.y + 1e-3f; RayHit h; if (!Raycast(scene, from, -Axis(1), 10000, h, 0, f)) continue; const float g = p.y - (from.y - h.distance); if (!found || g < gap) gap = g; found = true; } return found;
+}
+
+// ---------------------------------------------------------------- several objects
+
+static bool Equal(const Json& a, const Json& b) { return a.type == b.type && a.Dump() == b.Dump(); }
+static Json* Get(Json& o, const std::string& key) { for (auto& [k, v] : o.obj) if (k == key) return &v; return nullptr; }
+Json ObjectTools::FieldsOf(Component& c) { Json j = WriteFields([&](Visitor& v) { c.Reflect(v); }); j.Set("enabled", c.enabled); return j; }
+bool ObjectTools::Patch(const Json& before, const Json& after, Json& other) {
+    bool any = false;
+    for (auto& [key, now] : after.obj) {
+        const Json* was = before.Find(key.c_str()); if (was && Equal(*was, now)) continue; Json* to = Get(other, key); if (!to) { other.Set(key, now); any = true; continue; }
+        const bool lists = was && now.type == Json::Array && was->type == Json::Array && to->type == Json::Array;
+        if (lists && !now.arr.empty() && now.arr[0].type == Json::Object) {              // values of a script or shader, by name
+            for (auto& p : now.arr) { auto name = [](const Json& x) { auto* n = x.Find("name"); return n ? n->str : std::string(); }; const Json* old = nullptr; for (auto& x : was->arr) if (name(x) == name(p)) old = &x; if (!old || Equal(*old, p)) continue; for (auto& x : to->arr) if (name(x) == name(p)) any |= Patch(*old, p, x); }
+        } else if (lists && now.arr.size() == was->arr.size() && now.arr.size() == to->arr.size()) { for (size_t i = 0; i < now.arr.size(); i++) if (!Equal(now.arr[i], was->arr[i])) { to->arr[i] = now.arr[i]; any = true; } }
+        else { *to = now; any = true; }
+    }
+    return any;
+}
+void ObjectTools::Change(Component& c, const Json& before, const Json& after) {
+    auto* lua = dynamic_cast<LuaScript*>(&c); const std::string script = lua ? lua->script : ""; if (lua) lua->SyncProperties(); Json j = FieldsOf(c); if (!Patch(before, after, j)) return;
+    ReadFields(j, [&](Visitor& v) { c.Reflect(v); }); if (auto* e = j.Find("enabled")) c.enabled = e->BoolOr(true); if (!lua) return; if (lua->script != script) { lua->SyncProperties(); lua->Restart(); } else lua->ApplyProperties();
+}
+Component* ObjectTools::Like(GameObject& o, const GameObject& model, const Component& c) {
+    int n = 0; const std::string type = c.TypeName(); for (auto& x : model.components) { if (x.get() == &c) break; n += type == x->TypeName(); } for (auto& x : o.components) if (type == x->TypeName() && !n--) return x.get(); return nullptr;
+}

@@ -1,5 +1,6 @@
 // The built-in code editor for Lua scripts: tabs, syntax colours, live error checking and a reference.
 #include "Editor.h"
+#include "AssetFiles.h"
 #include "../engine/Assets.h"
 #include "../engine/CustomShader.h"
 #include "../engine/Log.h"
@@ -77,7 +78,7 @@ const Ref kReference[] = {
     { "This object", "self:move(vec4(0, 1, 0, 0) * dt)", "Moves relative to where it is now." },
     { "This object", "self:rotate(\"XW\", 45 * dt)", "Turns by an angle in degrees, in the plane XY, XZ, YZ, XW, YW or ZW." },
     { "This object", "self.scale", "Size along each axis, a vec4. A single number works too: self.scale = 2." },
-    { "This object", "self.rotation", "Six angles in degrees: self.rotation = { XY = 0, XW = 45 }." },
+    { "This object", "self.rotation", "How it is turned in the world, six angles in degrees: self.rotation = { XY = 0, XW = 45 }." },
     { "This object", "self.color", "Colour as vec4(red, green, blue, 1), each from 0 to 1. Needs a MeshRenderer." },
     { "This object", "self.material = \"Bricks\"", "Shows a material from the project. Setting self.color afterwards changes only this object." },
     { "This object", "self:set(\"MeshRenderer\", \"Texture Offset\", vec4(scene.time(), 0, 0, 0))", "Slides the image along the object. Other objects with the same material stay as they are." },
@@ -85,9 +86,9 @@ const Ref kReference[] = {
     { "This object", "self:push(vec4(0, 5, 0, 0))", "Gives the object a kick; heavier objects react less. Needs a Rigidbody." },
     { "This object", "self.grounded", "True while standing on something. Needs a Rigidbody." },
     { "This object", "self.forward", "Direction it faces. Also: right, up, and ana (its +W direction)." },
-    { "This object", "self.name", "Also: active, visible, mesh, parent, local_position." },
+    { "This object", "self.name", "Also: active, visible, mesh, parent, local_position, local_rotation." },
     { "This object", "self:see_whole(-2, 2)", "Shows the object at full size between two W values, and lets it be touched there. self:see_whole(nil) turns that off." },
-    { "Humanoids", "self:play(\"Humanoid/Wave\", { loop = false })", "Every humanoid knows Humanoid/Idle, Walk, Run, Jump, Wave, Cheer, Dance, Sit and Arms Out, and the movements of other humanoids: self:play(\"Robot/Kick\")." },
+    { "Humanoids", "self:play_animation(\"Humanoid/Wave\", { loop = false })", "Every humanoid knows Humanoid/Idle, Walk, Run, Jump, Wave, Cheer, Dance, Sit and Arms Out, and the movements of other humanoids: self:play_animation(\"Robot/Kick\")." },
     { "Humanoids", "self:look(scene.find(\"Player\"))", "Head and neck turn to an object or a place. Call it in update to follow something. self:look(nil) lets go." },
     { "Humanoids", "self:reach(\"Right Hand\", other)", "The arm bends until the hand is at an object or a place, as far as it can. self:reach(\"Right Hand\", nil) lets go." },
     { "Humanoids", "self:bone(\"Head\")", "Where a part of the body is now, as a vec4. To make something move along with it, use a BoneAttachment component." },
@@ -119,7 +120,9 @@ const Ref kReference[] = {
     { "Script events", "local connection = opened:connect(on_open)\nconnection:disconnect()", "Stops listening." },
     { "Scene", "scene.find(\"Player\")", "The first object with that name, or nil. scene.find_all returns a list." },
     { "Scene", "scene.spawn{ mesh = \"24-Cell\", position = vec4(0, 5, 0, 0), physics = true }", "Creates an object. Also: name, scale, color, material, solid, script. mesh can be one of your 3D models." },
-    { "Scene", "scene.spawn_prefab(\"Name\", vec4(0, 1, 0, 0))", "Creates a copy of a prefab from the project." },
+    { "Scene", "scene.find_with_tag(\"Enemy\")", "The first object with a tag; scene.find_all_with_tag gives a list of all. Tags are chosen at the top of the Inspector." },
+    { "Scene", "main_camera.forward", "main_camera is the object whose Camera shows the game, in every script." },
+    { "Scene", "scene.spawn_prefab(\"Name\", vec4(0, 1, 0, 0))", "Creates a copy of a prefab from the project, or of an object if you give one instead of the name." },
     { "Scene", "scene.load(\"Islands\")", "Switches to another scene. Include it in the build. In a game with others, everyone goes there." },
     { "Scene", "scene.time()", "Seconds since the scene started." },
     { "Scene", "scene.set(\"Gravity\", vec4(0, -2, 0, 0))", "Changes a setting of the scene: Gravity, Fog Density, Ambient, Sky Top, Sky Horizon, Ground or Passthrough. scene.get reads it." },
@@ -156,7 +159,7 @@ const Ref kReference[] = {
     { "Multiplayer", "for _, p in ipairs(net.players()) do\n    hud(p.id .. \" \" .. p.name)\nend", "Everyone in the game: id, name, ping in seconds and object. net.me() is your own number, net.player(2) the object of player 2." },
     { "Multiplayer", "event(\"player_joined\"):connect(function(id)\nend)", "Fires when somebody joins; player_left when somebody leaves." },
     { "Multiplayer", "local ok, problem = net.host()", "Lets others join over the network. net.join(\"192.168.1.5\") joins such a game, net.leave() ends it, net.state() is alone, hosting, joining, joined or failed. Built games have buttons for this in their menu." },
-    { "VR", "vr.active()", "True while the game is shown in a headset." },
+    { "VR", "vr.is_active()", "True while the game is shown in a headset." },
     { "VR", "local pos, forward, up = vr.head()", "Where the player's head is and which way it looks. nil when it is not tracked." },
     { "VR", "local pos, forward, up = vr.hand(\"left\")", "The same for a hand. vr.aim(\"right\") gives the pose for pointing at things." },
     { "VR", "vr.trigger(\"right\")", "How far the trigger is pressed, 0 to 1. vr.grip(\"right\") does the same for the grip button." },
@@ -176,10 +179,10 @@ const Ref kReference[] = {
     { "Events", "if self:animation_state() == \"Attack\" then\nend\n", "The present animation state. self:set_animation_state(\"Attack\") goes there at once." },
     { "Events", "function on_arrive()\nend\n", "The Navigator of this object has reached its target. on_no_path() is called when there is no way." },
     { "Events", "function on_joint_break()\nend\n", "A Joint of this object broke." },
-    { "This object", "self:play(\"Walk\", 0.3)", "Plays an animation of the 3D model or of the project, here fading in for 0.3 seconds. Calling it again while it plays changes nothing." },
-    { "This object", "self:play(\"Open\", { loop = false, speed = 2, restart = true })", "The same with options: fade, speed (negative plays backwards), loop (true, false or \"pingpong\"), restart." },
+    { "This object", "self:play_animation(\"Walk\", 0.3)", "Plays an animation of the 3D model or of the project, here fading in for 0.3 seconds. Calling it again while it plays changes nothing." },
+    { "This object", "self:play_animation(\"Open\", { loop = false, speed = 2, restart = true })", "The same with options: fade, speed (negative plays backwards), loop (true, false or \"pingpong\"), restart." },
     { "This object", "self:stop_animation()", "Everything stays as it is at that moment. With a name: only that animation." },
-    { "This object", "self:is_playing(\"Walk\")", "Whether this animation plays now; without a name: any." },
+    { "This object", "self:is_playing_animation(\"Walk\")", "Whether this animation plays now; without a name: any." },
     { "This object", "self:animations()", "The names of all animations that this object can play." },
     { "Sounds", "sound.play(\"Bell\")", "Plays a sound of the project, the same in both ears. Options: volume, pitch, loop, fade (seconds), at (a place or an object), near, far, muffling." },
     { "Sounds", "sound.play(\"Bell\", { at = vec4(0, 1, 0, 0), volume = 0.8, pitch = 1.2 })", "Plays it at a place in the world: quieter with distance in all four directions, and muffled along W." },
@@ -191,7 +194,7 @@ const Ref kReference[] = {
     { "This object", "self.parent = other", "Puts the object below another one; nil moves it to the top. It stays where it is." },
     { "This object", "self:attach(scene.find(\"Player\"), \"Right Hand\")", "Moves along with a bone of a model. self:detach() lets go." },
     { "This object", "self.spin = { XZ = 90 }", "How fast its Rigidbody turns, in degrees per second for each plane." },
-    { "This object", "self:seek(\"Open\", 1.5)", "Jumps to a moment of an animation. local now, length = self:animation_time(\"Open\") tells where it is." },
+    { "This object", "self:seek_animation(\"Open\", 1.5)", "Jumps to a moment of an animation. local now, length = self:animation_time(\"Open\") tells where it is." },
     { "This object", "self:emit(20)", "Sends out this many particles at once." },
     { "This object", "self:set(\"MeshRenderer\", \"speed\", 3)", "Also changes a property of the object's shader, by its name in the shader. self:get reads it." },
     { "Input", "local x, y = input.mouse()", "Mouse movement in this frame." },
@@ -271,6 +274,10 @@ Editor::~Editor() = default;
 bool Editor::AnyScriptModified() const { if (AnyGraphModified()) return true; for (auto& s : scripts) if (s->Modified()) return true; return false; }
 bool Editor::SaveAllScripts() { bool ok = true; for (auto& s : scripts) if (s->Modified()) ok &= SaveScript(*s); return SaveAllGraphs() && ok; }
 
+void Editor::RenameOpenScripts(const Rename& r) {
+    auto now = [&](std::string& n) { const std::string full = Assets::Root() + (IsShader(n) ? "/shaders/" : "/scripts/"); if (!n.empty()) n = r.MapPath(full + n).substr(full.size()); }; for (auto& s : scripts) { if (const std::string old = s->name; now(s->name), s->name != old) s->select = true; } now(activeScript);
+}
+void Editor::CloseDeletedScripts(const std::string& path) { scripts.erase(std::remove_if(scripts.begin(), scripts.end(), [&](auto& s) { return AssetFiles::Within(FileOf(s->name), path); }), scripts.end()); }
 void Editor::ReadUnsaved(Recovered& r) const { for (auto& s : scripts) if (s->Modified()) r.scripts.push_back({ s->name, s->text }); for (auto& g : UnsavedGraphs()) r.graphs.push_back(g); }
 void Editor::OpenUnsaved(const Recovered& r) { for (auto& [n, text] : r.scripts) { OpenScriptFile(n); for (auto& s : scripts) if (s->name == n) { s->text = text; s->indexed = false; s->info = CheckCode(n, text); } } for (auto& g : r.graphs) OpenUnsavedGraph(g.first, g.second); }
 void Editor::OpenScriptFile(const std::string& name, int line) {
@@ -336,11 +343,11 @@ void Editor::NewScriptDialog() {
     bool valid = !name.empty() && name[0] != '.' && name[0] != ' ' && name.back() != ' ' && name.back() != '.';
     for (char c : name) valid &= !strchr("<>:\"/\\|?*", c) && (unsigned char)c >= 32;
     std::error_code ec; bool exists = valid && (fs::exists(PathOf(name + ending), ec) || (newKind && !cpp5 && (fs::exists(PathOf(name + ".hlsl"), ec) || fs::exists(PathOf(name + ".graph4d"), ec))));
-    if (cpp5) { valid = CppProject::GoodName(name); for (auto& t : ComponentTypes()) exists |= valid && !_stricmp(t.name.c_str(), name.c_str()); }
+    if (cpp5) { valid = CppProject::GoodName(name); exists |= valid && fs::exists(PathOf(name + ".h"), ec); for (auto& t : ComponentTypes()) exists |= valid && !_stricmp(t.name.c_str(), name.c_str()); }
     GameObject* target = newKind && !cpp5 ? nullptr : Primary();
     if (target) ImGui::Checkbox(("Attach to '" + target->name + "'").c_str(), &attachNewScript);
     if (exists) ImGui::TextColored(ImVec4(1, 0.8f, 0.4f, 1), cpp5 ? "A script or component with this name already exists." : "A file with this name already exists.");
-    else if (!valid && !name.empty()) ImGui::TextColored(ImVec4(1, 0.5f, 0.4f, 1), cpp5 ? "Use letters, digits and _ only, and no word of C++, such as class." : "Names cannot contain < > : \" / \\ | ? *");
+    else if (!valid && !name.empty()) ImGui::TextColored(ImVec4(1, 0.5f, 0.4f, 1), cpp5 ? "Use letters, digits and _ only, and no word of C++ or the engine, such as class or Input." : "Names cannot contain < > : \" / \\ | ? *");
     ImGui::BeginDisabled(!valid || exists); bool create = ImGui::Button("Create"); ImGui::EndDisabled();
     ImGui::SameLine(); bool close = ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape);
     if ((create || enter) && valid && !exists) {

@@ -16,7 +16,8 @@ To use it on another PC, copy the folder `bin\Release`; the `.pdb` and `.ilk` fi
 
 This repository holds the editor. The prebuilt web and Quest players in `platforms/` are part of it; `build.bat` makes the Vulkan one.
 
-**[Reference](docs/Reference.md)**: all components with their fields, and all functions for scripts.
+- **[Reference](docs/Reference.md)**: all components with their fields, and all functions for scripts
+- **[C++ scripts](docs/Cpp.md)**: the same in C++, with examples
 
 ## Projects
 
@@ -32,16 +33,16 @@ A folder `assets` next to the editor is a project too, but git leaves it out.
 
 | Panel | Purpose |
 |---|---|
-| Scene | Fly around, pick objects, move/rotate/scale with a 4-axis gizmo. The strip below it is the **W ruler**: drag it to move the visible slice. |
+| Scene | Fly around, pick objects, move/rotate/scale with a 4-axis gizmo. An arrow changes one axis, the small square between two arrows changes both (XY, XZ, YZ, XW, YW or ZW), and the white square in the middle moves along the screen or scales everything. The strip below it is the **W ruler**: drag it to move the visible slice. |
 | Game | What the game camera sees. Press Play, then click the view to take control. Esc releases the mouse. |
 | Script | Write Lua scripts and HLSL shaders, with error checking as you type and a clickable reference. |
 | Shader Graph | Build shaders by connecting nodes. |
 | Animation | A timeline of keys for any object, and a preview of the animations of 3D models. |
 | Particles | Also under **Window > Particle Editor**. Shape the selected particle system: presets, curves and colors over life. |
-| Hierarchy | Object tree. Drag to reparent, right-click for more. Click selects one object, **Shift+click** everything from the last one clicked to this one, **Ctrl+click** adds or removes one, and **Ctrl+Shift+click** adds a range. Up and Down move the selection, with Shift they extend it, and Ctrl+A selects all rows. |
-| Inspector | Edit every component. Rotations have six angles, one per plane. |
+| Hierarchy | Object tree. Drag to reparent, right-click for more. Click selects one object, **Shift+click** everything from the last one clicked to this one, **Ctrl+click** adds or removes one, and **Ctrl+Shift+click** adds a range. Up and Down move the selection, with Shift they extend it, and Ctrl+A selects all rows. **Ctrl+C**, **Ctrl+X** and **Ctrl+V** also work between scenes and between two editors; pasted objects keep their place in the scene. **F2** renames, and **End** drops the selected objects onto the next Collider below them. |
+| Inspector | Edit every component. Rotations have six angles, one per plane. With several objects selected, a change is made to all of them; names in yellow show where they differ. Drag a number, or its name, left or right to change it (Shift: faster, Alt: finer); double-click or Ctrl+click a number to type. The lock next to *Scale* keeps the proportions: all four axes then change together. |
 | 4D Preview | The selected object's full 4D shape, turning through W. |
-| Project | Scenes, prefabs, models, materials, textures, shaders and scripts in `assets/`. Drag prefabs and models into the scene, and materials and scripts onto objects. Drop image files and 3D models from Explorer to import them. |
+| Project | Scenes, prefabs, models, materials, textures, shaders and scripts in `assets/`. Drag prefabs and models into the scene, and materials and scripts onto objects. Drop files or whole folders from Explorer to import them: images, sounds, 3D models, scripts, shaders, materials, prefabs, scenes and animations are copied into the folder of their kind, so the original is no longer needed. A right-click duplicates (**Ctrl+D**), moves or deletes (**Del**) a file and makes new folders, and files can be dragged onto a folder. Moving keeps everything that uses the file up to date. Deleting shows what still uses it and puts it into the recycle bin. **F2** or a right-click renames a file or a folder, and everything that uses it follows. Scripts can mean anything by a name in quotes, so the window lists those lines and you tick the ones to change. |
 | Console | Messages and errors. Double-click an error of a script or of the C++ code to open the line it came from. |
 
 Scene view: hold the right mouse button and use the WASD keys to fly, Q/E for down/up, Z/C to move along W, Alt + mouse to turn into W.
@@ -51,10 +52,28 @@ use the keys in the same places; the hints on screen show the labels of your own
 View modes: **3D Slice** (what an inhabitant sees), **4D Projection** (wireframes with perspective along W), or both.
 Ghost outlines show nearby objects outside the slice: blue towards -W (kata), orange towards +W (ana).
 
+### Shortcuts
+
+| Keys | |
+|---|---|
+| Ctrl+S, Ctrl+Shift+S, Ctrl+N | Save, save as, new scene |
+| Ctrl+Z, Ctrl+Y | Undo, redo |
+| Ctrl+P | Play and stop. Esc gives the mouse back while playing |
+| Ctrl+B, Ctrl+Shift+B | Build a game, rebuild the editor |
+| Q, W, E, R, F | Select, move, rotate, scale, focus. Ctrl while dragging turns snapping on or off |
+| Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+D, Del | Copy, cut, paste, duplicate, delete |
+| F2, End, Ctrl+A | Rename, drop to the floor, select all in the Hierarchy |
+
+Shortcuts for objects wait while you type, or while the Script panel has the keys.
+
 ### Unsaved work
 
 Changes to a scene, scripts and shader graphs that are not saved are also kept in `Recovery` in the project, a few seconds after each change and whenever you press Play. If the editor crashes or a script never ends,
 the next start offers them: **Recover** opens them, and nothing is written to your files until you save. **Later** asks again next time, **Delete** goes on with what was saved last.
+
+### Tags
+
+Choose a **Tag** for an object at the top of the Inspector, or add a new one there. Scripts find objects by it with `scene.find_with_tag("Enemy")` and `scene.find_all_with_tag("Enemy")`, and `tag:Enemy` in the search above the Hierarchy lists them. The Camera with the tag `MainCamera` shows the game, and every script reaches it as `main_camera` in Lua and `mainCamera` in C++. Without that tag it is the first active Camera.
 
 ### Prefabs and their copies
 
@@ -63,7 +82,10 @@ Right-click an object and choose **Save as Prefab**, then drag the prefab from t
 - **Changes**: what is different here, such as `Arm: Light/Intensity`. Each one can be taken back by itself. What is different stays when the prefab changes; everything else follows.
 - **Apply**: puts the differences of this copy into the prefab. All other copies follow, also in scenes that are closed (they catch up when they are opened or built). Undo does not take this back, since the prefab is a file of its own.
 - **Revert**: makes this copy like the prefab again.
-- **Unlink**: makes it an ordinary object.
+- **Unpack**: makes it an ordinary object that looks the same but no longer follows the prefab. Also in the right-click menu of the Hierarchy, for all selected objects at once. If the prefab holds other prefabs, those stay copies of their own; **Unpack Completely** turns them into ordinary objects too.
+
+**Open a prefab** to edit it by itself: double-click it in the Project panel, or press **Open** in the Inspector of a copy. Scene view, Hierarchy and Inspector then show what is in the prefab, with some light added so that you see it. **Ctrl+S** saves it, and all copies follow, except where they differ.
+The path above the Scene view leads back. A prefab inside of it can be opened from there as well. Undo works for each of them separately, and Play goes back to the scene first. **New > Prefab** in the Project panel starts with an empty one.
 
 The name and place of a copy are always its own. Prefabs can contain copies of other prefabs. Copies made before this feature are ordinary objects. Moving a part below another part is not passed on to copies.
 
@@ -101,7 +123,11 @@ it is dull at first and becomes clear as you move towards it along W.
 
 Add a `FirstPersonController` or `ThirdPersonController`; collider, body and camera are added when they are missing. Walking and jumping also drift the player along W:
 **W Per X**, **W Per Y** and **W Per Z** say how far for each metre moved along that axis (0.1 by default). Set them to 0 to move along W only with the keys. **Move Along W** off keeps one player from moving or turning into W by itself.
+**Step Height** is how high a ledge may be that players climb by walking against it, 0.5 by default. That counts along W as well, where a floor may end without your seeing it. Higher ledges need a jump.
 Bumping into something never changes the W of the player, only that of the object. What lies along W still stops a player who moves that way, and a moving wall that nothing can push still takes the player along.
+
+**Start spots.** Make a prefab of your player (drag it from the Hierarchy into the Project panel) and choose *Create > Player > Start Spot*. Drag the prefab onto the **Player** field of the spot. The player appears there when the scene starts and looks the way of the arrow.
+A player that is still in the scene is switched off then, and so are other cameras. **End** drops the spot so that the player stands on the floor. In a multiplayer game give each player a spot of their own: the first in the Hierarchy is for the first player.
 
 ## Input
 
@@ -152,7 +178,6 @@ end
 `e` has `action`, `phase`, `value` (a trigger goes from 0 to 1, a stick from -1 to 1), `time` in seconds, `progress` (0 to 1 of the Hold time), `device` and, for gamepads, `controller` (`Xbox`, `PlayStation`, `Switch`, `other`).
 The Input window shows the phase of every action while you try it out.
 
-
 ```lua
 if input.pressed("Jump") then log("up") end          -- an action or a key
 local held, moved = input.value("Move W")            -- held: -1 to 1, times dt; moved: wheel and mouse in this frame
@@ -193,7 +218,7 @@ Outside of them it is cut as usual. **Here** sets the range around where you loo
 
 **Layers**: give colliders a *Layer* such as `Enemy`, and list in *Passes Through* what they should not collide with. Rays and overlaps of scripts can ask for certain layers only.
 
-**Window > Collision Layers** has a table for the whole project: uncheck a pair, and those two layers pass through each other, for example `Enemy` with `Enemy`. It is kept in `assets/layers.json` and is part of built games.
+Choose the **Layer** of an object at the top of the Inspector. **Window > Collision Layers**, also reached with **Which Layers Collide...** in that list, has a table for the whole project: uncheck a pair, and those two layers pass through each other, for example `Enemy` with `Enemy`. It is kept in `assets/layers.json` and is part of built games.
 *Passes Through* of a single collider comes on top of that. Scripts can change the table while the game runs with `physics.layers_collide("Player", "Ghost", false)`.
 
 **Joints**: add a **Joint** to an object with a Rigidbody and name the object it is *Connected To*. **Create > Joined Objects** has a door, a weight on a rope and a chain to start from. A hinge turns in one of the six planes:
@@ -241,7 +266,7 @@ set the value of a key and how it goes on: Smooth, Linear or Step. What the pane
 | W Delay | The movement of a model travels along W: its far end moves this many seconds later. |
 | Relative Position | The path starts where the object is, so several objects can share it. |
 
-Scripts use `self:play("Walk")`, `self:play("Open", { loop = false, speed = 2, fade = 0.3 })`, `self:stop_animation()`, `self:is_playing()`, and get
+Scripts use `self:play_animation("Walk")`, `self:play_animation("Open", { loop = false, speed = 2, fade = 0.3 })`, `self:stop_animation()`, `self:is_playing_animation()`, and get
 `function on_animation_end(clip)` when an animation that plays once is over. Clips are files in `assets/animations`.
 
 ### Animation states
@@ -251,7 +276,7 @@ States choose which animation plays, without a script. Select an object with an 
 - **States** are boxes, each with one animation. Right-click the background to add one. The green one is where it starts.
 - **Ways** are arrows. Drag from the dot of one box to another. The way is taken when all of its rules are true, such as *Speed above 0.5*. *Wait For* 100 % waits until the animation is over, for example after a hit. *Fade* is how long the two are blended.
 - **Any State** has ways that can be taken from everywhere.
-- **Values** are what rules look at. *Speed*, *Climb*, *Speed W*, *On Ground* and *Time* are measured. Add your own numbers, switches and triggers, and set them in a script: `self:set_animation_value("Jump")`.
+- **Values** are what rules look at. *Speed*, *Climb*, *Speed W*, *On Ground* and *Time* are measured. *Speed* leaves out moving along W, which is *Speed W*. Add your own numbers, switches and triggers, and set them in a script: `self:set_animation_value("Jump")`.
 - *Times* multiplies the speed of an animation with a value, so that feet go as fast as the ground.
 
 While the game runs, the panel shows the present state of the selected object, and you can change its values there. An animation that a script starts with `play` goes first; the states go on when it is over.
@@ -264,7 +289,7 @@ A humanoid is a model whose bones are known to be the parts of a human body. All
 **Start without a model**: **Create > Humanoid > Mannequin** makes a plain figure. The same menu puts a figure into a third person player.
 
 **Your own model**
-- *With bones* (`.fbx`, `.glb`, `.gltf`): the bones are recognized by their names, as Mixamo, Unreal, VRM, Rigify, 3ds Max Biped and many others write them. If not, double-click the model in the Project panel, press **Humanoid...** and choose them in the list.
+- *With bones* (`.fbx`, `.glb`, `.gltf`): the bones are recognized by their names, as Mixamo, Unreal, VRM, Rigify, 3ds Max Biped, Maya Advanced Skeleton and many others write them. If not, double-click the model in the Project panel, press **Humanoid...** and choose them in the list.
 - *Without bones*: press **Humanoid...** there as well. The joints are guessed; drag the dots that are off, also from the side, and press **Make Humanoid**. The figure has to stand upright with its arms held away from the body.
 - **Try** in the same window shows a movement on the figure right away.
 
@@ -276,15 +301,19 @@ A humanoid is a model whose bones are known to be the parts of a human body. All
 | `Humanoid/Walk` | The editor: Idle, Walk, Run, Jump, Wave, Cheer, Dance, Sit, Arms Out |
 | `Robot/Walk` | The model `Robot`, if it is a humanoid too |
 
-**Add Movements from File** in the Humanoid window teaches a figure those of an `.fbx`, `.glb` or `.gltf` file, with or without a body in it. Files from Mixamo can be used as they are.
+**Animations from a file**: drop an `.fbx`, `.glb` or `.gltf` file onto the editor. If it holds only animations, a window asks which model should get them. If it holds a model as well, that brings its animations along; tick **Only the animations** to give them to another one instead. Drop several files at once and press **Add All** for a whole set.
+
+- Between humanoids the figures may be built differently. Files from Mixamo can be used as they are.
+- Animals and machines need a model with the same bone names, such as the one the animations were made for.
+- **Add Movements from File** in the Humanoid window does the same for the figure shown there.
 
 | Component | What it does |
 |---|---|
-| Humanoid | The figure stands, walks, runs and jumps by itself as its object moves, in steps that fit the speed. **Look At**, **Left Hand On** and **Right Hand On** take the name of an object to follow. |
+| Humanoid | The figure stands, walks, runs and jumps by itself as its object moves, in steps that fit the speed. Moving along W it stands still, since nobody sees a way for its legs to go. **Look At**, **Left Hand On** and **Right Hand On** take the name of an object to follow. |
 | Bone Attachment | For an object below the figure, such as a hat or a tool: it moves along with a bone. Place it while the figure rests. |
 
 ```lua
-self:play("Humanoid/Wave", { loop = false })
+self:play_animation("Humanoid/Wave", { loop = false })
 self:look(scene.find("Player"))                     -- call it in update to follow; nil lets go
 self:reach("Right Hand", vec4(1, 1.2, 0, 0))
 local head = self:bone("Head")                      -- where it is now
@@ -432,7 +461,9 @@ end
 Press Play to run it; open scripts are saved first. Saving with Ctrl+S while the game runs restarts that script on its objects right away.
 Tick **Reference** in the Script panel for everything scripts can do, and click an entry to insert it.
 
+- `properties = { bullet = prefab("Hyperball") }` shows a field for a prefab: drag one onto it from the Project panel. `scene.spawn_prefab(properties.bullet, self.position)` makes a copy of it, and `scene.spawn_prefab(object, position)` one of any object of the scene.
 - `self.position` gives a copy. Write `self.position = vec4(1, 2, 3, 4)`, because `self.position.x = 1` has no effect.
+- `self.position` and `self.rotation` are the place in the scene, `self.local_position` and `self.local_rotation` the one relative to the object above it. `self.forward` is where it faces.
 - `self:get("Light", "Intensity")` and `self:set(...)` reach any field you see in the Inspector.
 - A script with an error stops and reports the file and line. A script stuck in an endless loop is stopped too.
 - `physics.raycast`, `physics.overlap_sphere`, `physics.overlap_box` and `self:touching()` test the world around an object.
@@ -486,7 +517,7 @@ Names end in `.csv`, `.txt` or `.json` and cannot contain folders. `results.fold
 
 The same can be written in C++, which is faster for heavy work and reaches everything the engine has. It needs Visual Studio with "Desktop development with C++".
 
-1. **Add Component > New C++ Script**, or the same in the Create menu. The file goes to `assets/scripts` and opens in Visual Studio.
+1. **Add Component > New C++ Script**, or the same in the Create menu. Its two files, `Name.h` with the class and `Name.cpp` with its functions, go to `assets/scripts` and open in Visual Studio. Other scripts use it with `#include "Name.h"`. A short script can also be a single `.cpp`, as below.
 2. Save it. The editor compiles it in the background and uses it at once, also while you go on working. The scene stays as it is.
 3. Mistakes appear in the Console; a double-click opens the line. Until they are fixed, the last version that worked stays in use.
 
@@ -511,8 +542,16 @@ Everything on the screen is an object with a component of the group UI. **Create
 - The **Anchor** says which corner or side it keeps to, so it fits every screen. The screen is always 1080 units high. Objects below another one in the Hierarchy are placed inside of it.
 - Texts show values of the game: `Lives: {lives}`. A bar shows one through its **Game Value**. Scripts change them: `game.lives = 3`.
 - A button fires its **Event**, calls `on_click()` in the scripts on its object, and can open a scene by itself. Sliders and switches change a value of the game; a slider for `volume` changes the loudness without a script.
-- While there is something to click, the player stands still and a pointer appears. Arrow keys and Enter, gamepads and VR sticks work as well. In VR the interface floats in front of the player.
+- While there is something to click, the player stands still and a pointer appears. Arrow keys and Enter, gamepads and VR sticks work as well. In VR the interface floats in front of the player: point at it with a controller and pull the trigger, or use the stick and A.
 - To open or close a menu, switch its object on or off: `scene.find("Window").active = true`. The ready-made menu does so with Tab, the Back button of a gamepad, or Y in VR.
+
+**Interface in the world**: **Create > UI > In the world > Canvas** makes a surface that stands in the scene, for signs, screens and menus. Everything of the interface can be placed below it in the Hierarchy; a click in the Scene view selects the canvas, a second one the part under the pointer.
+
+- *Width* and *Height* are its size in units of the interface, *Units Per Meter* says how large that is in the scene.
+- The player uses it with the middle of the screen and a click, in VR with a controller and its trigger, and can walk meanwhile. *Reach* says from how far away. A wall in between blocks it, unless *On Top* is ticked.
+- *Face Player* turns it to whoever looks, for name tags. *Visible Along W* is how far along W it can still be seen; it fades towards the end.
+- A click on a canvas is also a click for your scripts. `ui.is_pointing()` tells them apart: `if input.pressed("MouseLeft") and not ui.is_pointing() then shoot() end`.
+- The simple bar above an object, *At Object*, needs no canvas. In VR it appears in the scene as well.
 
 ```lua
 -- on a button
@@ -574,12 +613,12 @@ Add `REGISTER_COMPONENT(Bobber, "Scripts");` to `Behaviours.cpp`, rebuild, and i
 
 ## Tests
 
-`4DSpace.exe --selftest [math|mesh|physics|convex|rest|query|player|input|vr|shader|graph|anim|sound|glsl|particles|script|scene|human|whole|doors|ui|cpp|control|joints|paths|prefabs|layers|states|net|net2|net3|hits1..hits4|models1..models3]` runs the checks. The `hits` groups throw every shape at every other one, at thin walls and onto terrain. Redirect the output to a file to read it.
+`4DSpace.exe --selftest [math|mesh|physics|convex|rest|query|player|input|vr|shader|graph|anim|sound|glsl|particles|script|inspector|scene|human|whole|doors|ui|cpp|steps|control|joints|paths|prefabs|spots|layers|states|net|net2|net3|hits1..hits4|models1..models3]` runs the checks. The `hits` groups throw every shape at every other one, at thin walls and onto terrain. Redirect the output to a file to read it.
 `--selftest sounddevice` opens the real sound output and plays silence. Automated runs make no sound; `--sound out.wav` writes down what they would have played.
 Automated runs use the project given with `--project`, the one that the scene belongs to, or the one next to the editor.
 For automated screenshots: `4DSpace.exe --shot out.png --frames 60 [--play] [--select Name] [--input "10:m 700 300;12:d;14:u"]`.
 To rebuild and restart: `4DSpace.exe --rebuild`; `--code FirstPersonController` opens a component's C++ code in Visual Studio, `--tab Input` the controls.
-To open the Humanoid window: `4DSpace.exe --rig Mannequin=Walk`.
+To open the Humanoid window: `4DSpace.exe --rig Mannequin=Walk`, to open a prefab: `--prefab Name`.
 To import a model from the command line: `4DSpace.exe --import chair.glb`; `--drop chair.glb` opens the import window instead.
 To try multiplayer: `4DSpace.exe scene.scene4d --play --players 3 [--control 2] [--delay 80]`. `--host-here` hosts for this PC only, without a question from the firewall.
 `--write-sample samples` makes the example scenes anew.

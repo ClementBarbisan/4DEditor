@@ -19,6 +19,7 @@ public:
     void Resize(RenderTarget& t, int w, int h); static void Free(RenderTarget& t);
     static void MakeFlat(RenderTarget& t, int w, int h);                            // only a picture, for text
     void Render(RenderTarget& t, const Camera4& cam, const Scene& scene, const RenderOptions& opt);
+    std::map<std::string, TextureView> pictures;     // of the interface in the scene, with names that start with @
     TextureView Texture(const std::string& name);
     static VkRenderPass FlatPass(); static void BeginFlat(RenderTarget& t, const float* clear); static void EndFlat();     // draws over the finished image, for ImGui; clear may be null
     static void CopyBits(RenderTarget& t, VkImage to, int w, int h);                // to a headset's image

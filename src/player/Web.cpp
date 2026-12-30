@@ -32,7 +32,7 @@ EM_JS(char*, KeptPads, (), { var s = ""; try { s = localStorage.getItem("4dspace
 EM_JS(void, KeepPads, (const char* text), { try { localStorage.setItem("4dspace controllers", UTF8ToString(text)); } catch (e) {} });
 extern "C" EMSCRIPTEN_KEEPALIVE void OpenControls() { controls = !playing; }
 extern "C" EMSCRIPTEN_KEEPALIVE void RestartGame() { if (game) game->Restart(); }
-extern "C" EMSCRIPTEN_KEEPALIVE const char* Describe() { static std::string s; s.clear(); if (game) { char b[200]; auto* c = FindGameCamera(game->scene); Vec4 p = c ? c->owner->World().t : Vec4(); snprintf(b, sizeof b, "scene %s, camera %.2f %.2f %.2f %.2f, drawn %d, score %d, playing %d, gl error %u, %.2f ms per frame", game->scene.name.c_str(), p.x, p.y, p.z, p.w, game->renderer.stats.drawn, game->scene.score, playing, glGetError(), *FrameCost()); s = b; for (auto& l : LogEntries()) if (l.level != LogLevel::Info) s += "\n" + l.text; } return s.c_str(); }
+extern "C" EMSCRIPTEN_KEEPALIVE const char* Describe() { static std::string s; s.clear(); if (game) { char b[200]; auto* c = FindGameCamera(game->scene); Vec4 p = c ? c->owner->WorldPosition() : Vec4(); snprintf(b, sizeof b, "scene %s, camera %.2f %.2f %.2f %.2f, drawn %d, score %d, playing %d, gl error %u, %.2f ms per frame", game->scene.name.c_str(), p.x, p.y, p.z, p.w, game->renderer.stats.drawn, game->scene.score, playing, glGetError(), *FrameCost()); s = b; for (auto& l : LogEntries()) if (l.level != LogLevel::Info) s += "\n" + l.text; } return s.c_str(); }
 
 static Key KeyOf(const char* code) {
     if (!strncmp(code, "Key", 3)) return Input::FromName(code + 3); if (!strncmp(code, "Digit", 5)) return Input::FromName(code + 5); if (!strncmp(code, "Arrow", 5)) return Input::FromName(code + 5);
@@ -73,11 +73,11 @@ static void Frame() {
     emscripten_get_element_css_size("#canvas", &cw, &ch); int w = std::max(16, (int)(cw * ratio)), h = std::max(16, (int)(ch * ratio)), ow, oh; emscripten_get_canvas_element_size("#canvas", &ow, &oh); if (ow != w || oh != h) emscripten_set_canvas_element_size("#canvas", w, h);
     ImGuiIO& io = ImGui::GetIO(); io.DisplaySize = ImVec2((float)cw, (float)ch); io.DisplayFramebufferScale = ImVec2((float)w / std::max((float)cw, 1.0f), (float)h / std::max((float)ch, 1.0f)); io.DeltaTime = std::max(dt, 0.0001f);
     ReadPads(); Input::NewFrame(nullptr); ImGui_ImplOpenGL3_NewFrame(); ImGui::NewFrame(); game->menu = !playing && game->scene.clock > 0.5f; game->Update(dt, playing);
-    if (App::Quitting()) {      // a page cannot close itself, so it shows its start again
+    if (App::IsQuitting()) {      // a page cannot close itself, so it shows its start again
         App::Reset(); App::SetFullscreen(false); Net::Leave(game->scene); emscripten_exit_pointerlock(); unlocked = false; SetPlaying(false); game->Restart(); ShowStart();
     }
     if (RenderGame(game->renderer, game->target, game->scene, w, h)) Renderer::Copy(game->target.srv, 0, w, h, true);
-    DrawHud(game->renderer, ImGui::GetBackgroundDrawList(), ImVec2(0, 0), io.DisplaySize, game->scene, playing); if (controls) { ControlsPage(controls); if (!controls) ShowState(0, ""); } ImGui::Render(); glBindFramebuffer(GL_FRAMEBUFFER, 0); ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+    DrawHud(game->renderer, ImGui::GetBackgroundDrawList(), ImVec2(0, 0), io.DisplaySize, game->scene, playing); if (controls) { ControlsPage(controls); if (!controls) ShowState(0, ""); } ImGui::Render(); glBindFramebuffer(GL_FRAMEBUFFER, 0); ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData()); FinishBoards(game->renderer);
     cost += (emscripten_get_now() - now - cost) * 0.1;
 }
 double* FrameCost() { return &cost; }

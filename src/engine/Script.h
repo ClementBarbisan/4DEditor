@@ -15,7 +15,7 @@ struct LuaScript : Component {
     void Start(Scene&) override;
     void Update(Scene&, float dt) override;
     void OnCollision(Scene&, GameObject& other) override;
-    void OnCollisionExit(Scene&, GameObject& other) override;
+    void OnCollisionEnd(Scene&, GameObject& other) override;
     void OnAnimationEnd(Scene&, const std::string& clip) override;
     void OnInput(Scene&, const InputEvent& e) override;
     bool RunsPaused() const override { return true; }

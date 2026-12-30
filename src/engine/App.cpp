@@ -15,18 +15,18 @@ EM_JS(void, PageSetFull, (int on), {      // browsers allow it only shortly afte
 static bool s_quit = false; [[maybe_unused]] static bool s_window = false, s_full = false, s_wantFull = false, s_ask = false; static int s_w = 0, s_h = 0, s_wantW = 0, s_wantH = 0;
 
 void App::Quit() { s_quit = true; }
-bool App::Quitting() { return s_quit; }
+bool App::IsQuitting() { return s_quit; }
 void App::Reset() { s_quit = s_ask = false; s_wantW = s_wantH = 0; }
 void App::Size(int& w, int& h) { w = s_w; h = s_h; }
 #ifdef __EMSCRIPTEN__
 bool App::HasWindow() { return true; }
-bool App::Fullscreen() { return PageFull() != 0; }
+bool App::IsFullscreen() { return PageFull() != 0; }
 void App::SetFullscreen(bool on) { PageSetFull(on); }
 void App::SetWindow(int, int) {}
 void App::Tick(void*) {}
 #else
 bool App::HasWindow() { return s_window; }
-bool App::Fullscreen() { return s_ask ? s_wantFull : s_full; }
+bool App::IsFullscreen() { return s_ask ? s_wantFull : s_full; }
 void App::SetFullscreen(bool on) { if (!s_window) { LOG_INFO("Only a built game has a window that can fill the screen."); return; } s_ask = true; s_wantFull = on; if (on) s_wantW = s_wantH = 0; }
 void App::SetWindow(int w, int h) { if (!s_window) { LOG_INFO("Only a built game has a window with a size of its own."); return; } s_ask = true; s_wantFull = false; s_wantW = std::clamp(w, 320, 7680); s_wantH = std::clamp(h, 240, 4320); }
 void App::Tick(void* handle) {

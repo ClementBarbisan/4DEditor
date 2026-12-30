@@ -18,8 +18,8 @@ struct RayHit { GameObject* object = nullptr; Vec4 point, normal; float distance
 // Colliders that already contain the start are not hit, so a ray may start inside the object that sends it.
 std::vector<RayHit> RaycastAll(const Scene& scene, const Vec4& from, const Vec4& dir, float maxDistance, float radius = 0, const QueryFilter& filter = {});
 bool Raycast(const Scene& scene, const Vec4& from, const Vec4& dir, float maxDistance, RayHit& hit, float radius = 0, const QueryFilter& filter = {});
-std::vector<GameObject*> OverlapSphere(const Scene& scene, const Vec4& centre, float radius, const QueryFilter& filter = {});
-std::vector<GameObject*> OverlapBox(const Scene& scene, const Vec4& centre, const Vec4& size, const Mat4& rotation, const QueryFilter& filter = {});
+std::vector<GameObject*> OverlapSphere(const Scene& scene, const Vec4& center, float radius, const QueryFilter& filter = {});
+std::vector<GameObject*> OverlapBox(const Scene& scene, const Vec4& center, const Vec4& size, const Mat4& rotation, const QueryFilter& filter = {});
 // Objects whose collider touches this one, triggers included. A gap of up to a centimetre counts as touching.
 std::vector<GameObject*> Touching(const Scene& scene, const GameObject& o);
 bool AreTouching(const Scene& scene, const GameObject& a, const GameObject& b);
@@ -29,7 +29,7 @@ class CollisionSpace {
 public:
     CollisionSpace(const Scene& scene, const QueryFilter& filter = {}, bool moving = false);       // moving: also what physics moves
     ~CollisionSpace();
-    void Around(const Vec4& centre, float reach);          // the next questions are about places within reach of this one only, which is much faster
+    void Around(const Vec4& center, float reach);          // the next questions are about places within reach of this one only, which is much faster
     bool Clear(const Vec4& p, float radius) const;         // whether a ball fits there
     bool Free(const Vec4& from, const Vec4& to, float radius) const;       // whether it can move there in a straight line
     bool Below(const Vec4& from, const Vec4& down, float distance, RayHit& hit) const;

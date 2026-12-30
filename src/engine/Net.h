@@ -85,6 +85,14 @@ GameObject* LocalPlayer(const Scene& s);                // the one that this mac
 bool Host(Scene& s, int port, const std::string& name, std::string& error);
 bool Join(Scene& s, const std::string& address, const std::string& name, std::string& error);
 void Leave(Scene& s);
+// The same as net in Lua. All of it works alone too: then this machine is the host, and the only player.
+bool IsHost(const Scene& s); int Me(const Scene& s); bool IsMine(const Scene& s, const GameObject& o);      // IsMine: this machine moves it
+int Owner(const Scene& s, const GameObject& o);         // the number of the player whose machine moves it, also for the figure of another player. Yours for what only you have
+GameObject* Player(const Scene& s, int player);         // the player with this number as it is seen here, or null
+void Send(Scene& s, const std::string& name, const Json& arguments = Json::MakeArray(), int to = 0);         // to: 0 everyone, this machine included
+void On(Scene& s, const std::string& name, struct Component* who, std::function<void(int from, const Json& arguments)> call);
+void Set(Scene& s, const std::string& name, const Json& value); Json Get(const Scene& s, const std::string& name);       // a value that everyone has, also those who join later. Null if there is none
+void OnChange(Scene& s, const std::string& name, struct Component* who, std::function<void(const Json& value)> call);
 Vec4 ColorOf(int player);
 void Share(Scene& s, GameObject& o);                    // does nothing without a session
 }

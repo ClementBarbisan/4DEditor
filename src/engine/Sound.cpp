@@ -118,7 +118,7 @@ uint64_t Audio::Play(std::shared_ptr<const SoundClip> clip, const SoundParams& p
     if (m.all.size() >= kMost) { size_t drop = 0; for (size_t i = 0; i < m.all.size(); i++) if (m.all[i].p.loop < m.all[drop].p.loop) drop = i; m.all.erase(m.all.begin() + drop); }
     Channel c; c.id = m.next++; c.object = object; c.scene = scene; c.clip = std::move(clip); c.p = p; if (fadeIn > 0) { c.fade = 0; c.fadeStep = 1 / (fadeIn * Sounds::kRate); } m.all.push_back(std::move(c)); return m.all.back().id;
 }
-bool Audio::Playing(uint64_t id) { auto& m = M(); Lock h(m.lock); auto* c = m.Find(id); return c && !c->stopping; }
+bool Audio::IsPlaying(uint64_t id) { auto& m = M(); Lock h(m.lock); auto* c = m.Find(id); return c && !c->stopping; }
 bool Audio::Get(uint64_t id, SoundParams& p) { auto& m = M(); Lock h(m.lock); auto* c = m.Find(id); if (!c) return false; p = c->p; return true; }
 void Audio::Set(uint64_t id, const SoundParams& p) { auto& m = M(); Lock h(m.lock); if (auto* c = m.Find(id)) c->p = p; }
 float Audio::Position(uint64_t id) { auto& m = M(); Lock h(m.lock); auto* c = m.Find(id); return c ? (float)(c->pos / c->clip->rate) : 0; }
@@ -183,23 +183,23 @@ void AudioSource::Reflect(Visitor& v) {
     v.Bool("Loop", loop); v.Bool("Play On Start", playOnStart); v.Bool("Play On Collision", playOnCollision); v.Bool("In The World", spatial);
     if (spatial || !v.Interactive()) { v.Float("Near Distance", nearDistance, 0.05f, 0.01f, 1000); v.Float("Far Distance", farDistance, 0.2f, 0.02f, 10000); v.Float("W Muffling", muffling, 0.01f, 0, 1); }
 }
-SoundParams AudioSource::Params() const { SoundParams p; p.volume = volume; p.pitch = pitch; p.nearDistance = nearDistance; p.farDistance = farDistance; p.muffling = muffling; p.loop = loop; p.spatial = spatial; p.position = owner->World().t; return p; }
+SoundParams AudioSource::Params() const { SoundParams p; p.volume = volume; p.pitch = pitch; p.nearDistance = nearDistance; p.farDistance = farDistance; p.muffling = muffling; p.loop = loop; p.spatial = spatial; p.position = owner->WorldPosition(); return p; }
 bool AudioSource::Play(Scene& s, float fadeIn) {
     Audio::Stop(voice); voice = 0; playing = sound; if (sound.empty()) return false; auto clip = Sounds::Find(sound); if (!clip) { LOG_ERROR("%s cannot play the sound '%s', which is missing or damaged", owner->name.c_str(), sound.c_str()); return false; }
     voice = Audio::Play(clip, Params(), &s, owner->id, fadeIn); return true;
 }
 void AudioSource::Start(Scene& s) { if (playOnStart) Play(s); else if (!sound.empty()) Sounds::Find(sound); }        // reads the file before it is needed
-void AudioSource::Update(Scene& s, float) { if (!voice || !Audio::Playing(voice)) return; if (sound != playing) Play(s); else Audio::Set(voice, Params()); }
+void AudioSource::Update(Scene& s, float) { if (!voice || !Audio::IsPlaying(voice)) return; if (sound != playing) Play(s); else Audio::Set(voice, Params()); }
 void AudioSource::OnCollision(Scene& s, GameObject&) { if (!playOnCollision || (lastHit >= 0 && s.time - lastHit < 0.08f)) return; lastHit = s.time; Play(s); }
 
 void PlaySounds(Scene& s) {
     if (auto* a = Audio::Audience(); !a || a == &s) if (auto* c = FindGameCamera(s)) {
-        Audio::Listener l{ c->owner->World().t, c->owner->WorldRotation() };
-        if (VR::Active()) if (auto h = VR::HeadInScene(s); h.tracked) l = { h.pos, h.rot };
+        Audio::Listener l{ c->owner->WorldPosition(), c->owner->WorldRotation() };
+        if (VR::IsActive()) if (auto h = VR::HeadInScene(s); h.tracked) l = { h.pos, h.rot };
         Audio::SetListener(l);
     }
     for (auto& v : Audio::Voices(&s)) if (v.object) {
-        auto* o = s.Find(v.object); bool live = o && o->ActiveInHierarchy(); if (live) for (auto& c : o->components) if (auto* a = dynamic_cast<AudioSource*>(c.get()); a && a->voice == v.id) live = a->enabled;
-        if (live) { SoundParams p; if (Audio::Get(v.id, p) && p.spatial) { p.position = o->World().t; Audio::Set(v.id, p); } } else if (v.loop) Audio::Stop(v.id, 0.05f);      // what plays once may finish after its object is gone
+        auto* o = s.Find(v.object); bool live = o && o->IsActiveInHierarchy(); if (live) for (auto& c : o->components) if (auto* a = dynamic_cast<AudioSource*>(c.get()); a && a->voice == v.id) live = a->enabled;
+        if (live) { SoundParams p; if (Audio::Get(v.id, p) && p.spatial) { p.position = o->WorldPosition(); Audio::Set(v.id, p); } } else if (v.loop) Audio::Stop(v.id, 0.05f);      // what plays once may finish after its object is gone
     }
 }

@@ -95,7 +95,7 @@ void Renderer::BindProperties(const std::string& shader, const std::vector<Scrip
 }
 const Surface& Renderer::Visible(const DrawItem& it) {
     const Surface& s = it.material->Look();
-    bool lost = !s.texture.empty() && !Texture(s.texture).color;
+    bool lost = !s.texture.empty() && s.texture[0] != '@' && !Texture(s.texture).color;
     if (!lost && !s.shader.empty()) lost = !Custom(s.shader, false, Clipped(s), it.particles != nullptr);
     return lost ? Materials::Missing() : s;
 }
@@ -255,7 +255,7 @@ void Renderer::LoadTexture(const std::string& name, GpuTexture& t) {
     t.width = im.width; t.height = im.height;
 }
 TextureView Renderer::Texture(const std::string& name) {
-    if (name.empty()) return {};
+    if (name.empty()) return {}; if (name[0] == '@') { auto p = pictures.find(name); return p == pictures.end() ? TextureView() : p->second; }
     auto it = textures.find(name);
     if (it == textures.end()) { it = textures.emplace(name, GpuTexture()).first; LoadTexture(name, it->second); }
     auto& t = it->second; return { t.color.Get(), t.raw.Get(), t.width, t.height };

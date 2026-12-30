@@ -25,6 +25,7 @@ bool Write(const std::string& name);                             // saves what F
 bool SetText(const std::string& name, const std::string& text);  // without saving
 bool Create(const std::string& name, const AnimationClip& c);    // false if it exists or the name is not possible
 void Refresh();
+void Forget();                                                  // reads all files again
 }
 
 // One value of an object that can change over time.
@@ -53,7 +54,7 @@ struct Animator : Component {
     struct Options { float fade = -1, speed = 1; int loop = -1; bool restart = false; };              // -1: as set in the component
     bool Play(const std::string& clip, const Options& o, std::string& error);
     void Stop(const std::string& clip = "");                      // everything stays as it is at that moment
-    bool Playing(const std::string& clip = "") const;
+    bool IsPlaying(const std::string& clip = "") const; FORMERLY("IsPlaying") bool Playing(const std::string& clip = "") const { return IsPlaying(clip); }
     bool Seek(const std::string& clip, float seconds);            // jumps there, playing or not; false if that clip was not started
     bool At(const std::string& clip, float& seconds, float& length) const;     // where it is
     std::vector<std::string> ModelClips() const;                  // of the models on this object and its children; humanoids can use those of others too

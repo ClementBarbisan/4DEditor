@@ -1,9 +1,11 @@
 // The Scene, Game and 4D Preview panels, including the four-axis gizmo.
+#include "../game/Behaviours.h"
 #include "../engine/Navigation.h"
 #include "../engine/VR.h"
 #include "../engine/Humanoid.h"
 #include "../engine/Input.h"
 #include "Editor.h"
+#include "../engine/UI.h"
 #include "Icons.h"
 
 namespace {
@@ -29,9 +31,9 @@ struct Projector {
         return true;
     }
     // W is perpendicular to everything on screen, so gizmos draw it along a fixed diagonal.
-    ImVec2 Handle(const Vec4& centreView, ImVec2 centre, const Vec4& dir, float units) const {
+    ImVec2 Handle(const Vec4& centreView, ImVec2 center, const Vec4& dir, float units) const {
         Vec4 d = cam.DirToView(dir) * units; Vec4 v = centreView + Vec4(d.x, d.y, d.z, 0);
-        ImVec2 p = centre; View(v, p);
+        ImVec2 p = center; View(v, p);
         return p + ImVec2(-0.8f, 0.6f) * (d.w * f / centreView.z);
     }
 };
@@ -56,7 +58,7 @@ void Editor::Focus() {
     GameObject* o = Primary(); if (!o) return;
     float r = 1;
     for (auto& it : Renderer::Collect(scene)) if (it.id == o->id) r = std::min(it.worldRadius, 40.0f);
-    camPos = o->World().t - SceneCamera().basis.Col(2) * (r * 2.4f + 1);
+    camPos = o->WorldPosition() - SceneCamera().basis.Col(2) * (r * 2.4f + 1);
 }
 
 // The clock for shaders: they stay animated while the game is not running.
@@ -66,8 +68,8 @@ uint64_t Editor::ObjectAt(const Camera4& cam, ImVec2 pos, ImVec2 size, bool icon
     Vec4 dir((m.x - pos.x - size.x / 2) / pr.f, -(m.y - pos.y - size.y / 2) / pr.f, 1, 0);
     uint64_t hit = 0; float best = 1e30f;
     if (icons) scene.ForEach([&](GameObject& o) {   // light and camera icons first
-        ImVec2 p; Vec4 v = cam.ToView(o.World().t + Vec4(0, 0, 0, o.WholeShift(cam.pos.w)));
-        if ((o.Get<Light>() || o.Get<Camera>() || (o.Get<ParticleSystem>() && !o.Get<MeshRenderer>())) && o.ActiveInHierarchy() && std::fabs(v.w) < 3 && pr.View(v, p) && Dot2(p - m, p - m) < 200) hit = o.id;
+        ImVec2 p; Vec4 v = cam.ToView(o.WorldPosition() + Vec4(0, 0, 0, o.WholeShift(cam.pos.w)));
+        if ((o.Get<Light>() || o.Get<Camera>() || (o.Get<ParticleSystem>() && !o.Get<MeshRenderer>())) && o.IsActiveInHierarchy() && std::fabs(v.w) < 3 && pr.View(v, p) && Dot2(p - m, p - m) < 200) hit = o.id;
     });
     struct Hit { float d; uint64_t id; const Surface* look; }; std::vector<Hit> hits;
     if (!hit) for (auto& it : Renderer::Collect(scene, &cam)) {
@@ -76,6 +78,7 @@ uint64_t Editor::ObjectAt(const Camera4& cam, ImVec2 pos, ImVec2 size, bool icon
         float d = RaycastSlice(*it.mesh, Affine4{ Transpose(cam.basis) * it.world.m, c }, dir);
         if (d > 0) hits.push_back({ d, it.id, &it.material->Look() });
     }
+    if (!hit) for (auto& b : UI::Boards(scene, cam)) { float d, x, y; if (UI::Hit(b, cam, cam.pos, cam.basis * dir, d, x, y) && x >= 0 && y >= 0 && x <= b.width && y <= b.height) { static const Surface plain; uint64_t id = b.object->id; for (auto& p : b.items) if (IsSelected(id) && p.rect.Has(x, y)) hit = p.element->owner->id; if (hit) return hit; hits.push_back({ d, id, &plain }); } }      // first the canvas, with a second click what is on it
     // Only what is seen there: stencils hide things, and a window that draws nothing is picked only if there is nothing else.
     auto window = [](const Surface& s) { return s.stencil == Surface::StencilWrite || s.stencil == Surface::StencilWriteInvisible; };
     for (auto& h : hits) {
@@ -96,14 +99,14 @@ void Editor::Gizmo(const Camera4& cam, ImVec2 pos, ImVec2 size, bool hovered) {
     GameObject* o = Primary();
     if (!o || tool == Tool::Select) { gizmoHot = gizmoActive = -1; return; }
     Projector pr(cam, pos, size);
-    Vec4 centre = o->World().t; centre.w += o->WholeShift(cam.pos.w); Vec4 cv = cam.ToView(centre); ImVec2 c;       // the handles are where the object is seen
+    Vec4 center = o->WorldPosition(); center.w += o->WholeShift(cam.pos.w); Vec4 cv = cam.ToView(center); ImVec2 c;       // the handles are where the object is seen
     if (!pr.View(cv, c) || cv.z < 0.2f) { if (gizmoActive < 0) gizmoHot = -1; return; }
     ImDrawList* dl = ImGui::GetWindowDrawList();
     ImVec2 mouse = ImGui::GetMousePos();
     float scale = ImGui::GetFontSize() / 16, units = 95 * scale * cv.z / pr.f, pick = 9 * scale;
     Mat4 frame = localSpace || tool == Tool::Scale ? o->WorldRotation() : Mat4();
     bool dragging = gizmoActive >= 0;
-    int hot = -1; float bestD = pick; ImVec2 hotDir;
+    int hot = -1; float bestD = pick; ImVec2 hotDir, hotDir2;      // moving and scaling: 0 to 3 is one axis, 4 the middle, 5 to 10 the two axes of a plane
 
     if (tool == Tool::Rotate) {
         for (int p = 0; p < 6; p++) {
@@ -136,31 +139,47 @@ void Editor::Gizmo(const Camera4& cam, ImVec2 pos, ImVec2 size, bool hovered) {
                 dl->AddText(e + n * (18 * scale) - ImVec2(4, 8) * scale, col, kAxisName[i]);
             }
         }
+        // A square between each two axes changes both. Those with W lie further out, so that the squares do not cover each other.
+        ImVec2 arm[4]; for (int i = 0; i < 4; i++) arm[i] = pr.Handle(cv, c, frame.Col(i), units) - c; float nearest = 1e9f;
+        for (int p = 0; p < 6; p++) {
+            const int a = kPlaneAxes[p][0], b = kPlaneAxes[p][1]; const ImVec2 u = arm[a], v = arm[b]; const float area = std::fabs(u.x * v.y - u.y * v.x), lu = std::sqrt(Dot2(u, u)), lv = std::sqrt(Dot2(v, v)); const bool on = (dragging ? gizmoActive : gizmoHot) == 5 + p;
+            if (!on && (lu < 15 * scale || lv < 15 * scale || area < 0.07f * lu * lv)) continue;        // seen from the side, the mouse could not tell the two axes apart
+            const float from = p < 3 ? 0.22f : 0.5f, to = from + 0.28f; const ImVec2 q[4] = { c + u * from + v * from, c + u * to + v * from, c + u * to + v * to, c + u * from + v * to }, mid = (q[0] + q[2]) * 0.5f;
+            bool in = true; float turn = 0; for (int i = 0; i < 4; i++) { const ImVec2 e = q[(i + 1) & 3] - q[i], m = mouse - q[i]; const float s = e.x * m.y - e.y * m.x; if (s * turn < 0) in = false; turn = s; }
+            in |= std::min(SegmentDistance(mouse, q[0], q[2]), SegmentDistance(mouse, q[1], q[3])) < 4 * scale;        // also when it is seen as a thin line
+            if (bestD < 5 * scale && hot < 5) in = false;        // right on an arrow
+            if (in && Dot2(mouse - mid, mouse - mid) < nearest) { nearest = Dot2(mouse - mid, mouse - mid); hot = 5 + p; hotDir = u * (1 / units); hotDir2 = v * (1 / units); }
+            const auto fade = [](ImU32 k, int alpha) { return (k & ~IM_COL32_A_MASK) | ((ImU32)alpha << IM_COL32_A_SHIFT); };
+            dl->AddQuadFilled(q[0], q[1], q[2], q[3], on ? fade(kHot, 170) : fade(kAxis[a], 60)); if (!on) dl->AddQuadFilled(q[0], q[1], q[2], q[3], fade(kAxis[b], 60));
+            dl->AddLine(q[1], q[2], on ? kHot : kAxis[a], 2); dl->AddLine(q[2], q[3], on ? kHot : kAxis[b], 2);        // each edge has the colour of the axis that it is reached along
+            if (on) { const ImVec2 ts = ImGui::CalcTextSize(kPlaneNames[p]); dl->AddText(mid - ts * 0.5f, IM_COL32(20, 20, 25, 255), kPlaneNames[p]); }
+        }
         ImVec2 dm = mouse - c; bool lit = (dragging ? gizmoActive : gizmoHot) == 4;
-        if (Dot2(dm, dm) < 90 * scale * scale) { hot = 4; hotDir = {}; }
+        if (Dot2(dm, dm) < 90 * scale * scale) { hot = 4; hotDir = {}; }        // the middle goes first
         dl->AddRectFilled(c - ImVec2(6, 6) * scale, c + ImVec2(6, 6) * scale, lit ? kHot : IM_COL32(230, 230, 230, 255), 2);
     }
     if (!dragging) gizmoHot = hovered && !flying ? hot : -1;
 
     if (gizmoHot >= 0 && !dragging && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-        gizmoActive = gizmoHot; gizmoMouse = mouse; gizmoDir = hotDir; gizmoUnits = cv.z / pr.f; grabs.clear();
+        gizmoActive = gizmoHot; gizmoMouse = mouse; gizmoDir = hotDir; gizmoDir2 = hotDir2; gizmoUnits = cv.z / pr.f; grabs.clear();
         if (tool == Tool::Rotate) { gizmoA = frame.Col(kPlaneAxes[gizmoHot][0]); gizmoB = frame.Col(kPlaneAxes[gizmoHot][1]); }
-        else if (gizmoHot < 4) gizmoA = frame.Col(gizmoHot);
+        else if (gizmoHot < 4) gizmoA = frame.Col(gizmoHot); else if (gizmoHot > 4) { gizmoA = frame.Col(kPlaneAxes[gizmoHot - 5][0]); gizmoB = frame.Col(kPlaneAxes[gizmoHot - 5][1]); }
         auto objs = tool == Tool::Move ? SelectedRoots() : std::vector<GameObject*>{ o };
-        for (auto* g : objs) grabs.push_back({ g->id, g->World().t, g->WorldRotation(), g->transform.scale });
+        for (auto* g : objs) grabs.push_back({ g->id, g->WorldPosition(), g->WorldRotation(), g->transform.scale });
     }
     if (gizmoActive < 0) return;
     if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) { gizmoActive = -1; Changed(); return; }
 
     ImVec2 delta = mouse - gizmoMouse;
     float along = Dot2(gizmoDir, gizmoDir) > 1e-6f ? Dot2(delta, gizmoDir) / Dot2(gizmoDir, gizmoDir) : 0;
+    float first = 0, second = 0; if (tool != Tool::Rotate && gizmoActive > 4) if (const float det = gizmoDir.x * gizmoDir2.y - gizmoDir.y * gizmoDir2.x; std::fabs(det) > 1e-6f) { first = (delta.x * gizmoDir2.y - delta.y * gizmoDir2.x) / det; second = (gizmoDir.x * delta.y - gizmoDir.y * delta.x) / det; }      // how far along each of the two axes, so that the object stays under the mouse
     bool doSnap = snapping != ImGui::GetIO().KeyCtrl;
     auto round = [&](float v, float s) { return doSnap && s > 0 ? std::round(v / s) * s : v; };
     char text[96] = "";
     for (auto& g : grabs) {
         GameObject* t = scene.Find(g.id); if (!t) continue;
         if (tool == Tool::Move) {
-            Vec4 move = gizmoActive < 4 ? gizmoA * round(along, snap)
+            Vec4 move = gizmoActive < 4 ? gizmoA * round(along, snap) : gizmoActive > 4 ? gizmoA * round(first, snap) + gizmoB * round(second, snap)
                 : cam.basis.Col(0) * round(delta.x * gizmoUnits, snap) - cam.basis.Col(1) * round(delta.y * gizmoUnits, snap);
             t->SetWorldPosition(g.pos + move);
             snprintf(text, sizeof text, "%+.2f %+.2f %+.2f %+.2f", move.x, move.y, move.z, move.w);
@@ -171,6 +190,7 @@ void Editor::Gizmo(const Camera4& cam, ImVec2 pos, ImVec2 size, bool hovered) {
         } else {
             t->transform.scale = g.scale;
             if (gizmoActive < 4) t->transform.scale[gizmoActive] = std::max(0.01f, round(g.scale[gizmoActive] * (1 + along / units), snap));
+            else if (gizmoActive > 4) for (int k : { kPlaneAxes[gizmoActive - 5][0], kPlaneAxes[gizmoActive - 5][1] }) t->transform.scale[k] = std::max(0.01f, round(g.scale[k] * (1 + (first + second) / (2 * units)), snap));      // both by the same factor
             else t->transform.scale = g.scale * std::max(0.01f, 1 + (delta.x - delta.y) / (150 * scale));
             Vec4 s = t->transform.scale; snprintf(text, sizeof text, "%.2f %.2f %.2f %.2f", s.x, s.y, s.z, s.w);
         }
@@ -229,14 +249,23 @@ void Editor::WRuler(ImVec2 pos, ImVec2 size) {
 
 void Editor::Icons(const Camera4& cam, ImVec2 pos, ImVec2 size) {
     Projector pr(cam, pos, size); ImDrawList* dl = ImGui::GetWindowDrawList();
+    for (auto& b : UI::Boards(scene, cam)) {        // frames of what is selected: a canvas, or something on it
+        auto frame = [&](const UIRect& q, ImU32 color) { ImVec2 at[4]; const float x[2] = { q.x / b.width * 2 - 1, (q.x + q.w) / b.width * 2 - 1 }, y[2] = { 1 - q.y / b.height * 2, 1 - (q.y + q.h) / b.height * 2 }; for (int i = 0; i < 4; i++) { Vec4 v = cam.ToView(b.center + b.right * x[i == 1 || i == 2] + b.up * y[i / 2]); if (!pr.View(v, at[i])) return; } dl->AddPolyline(at, 4, color, 2.0f, ImDrawFlags_Closed); };
+        if (IsSelected(b.object->id)) frame({ 0, 0, b.width, b.height }, kHot); for (auto& p : b.items) if (IsSelected(p.element->owner->id)) frame(p.rect, IM_COL32(120, 200, 255, 255));
+    }
     scene.ForEach([&](GameObject& o) {
-        const char* icon = o.Get<Light>() ? ICON_LIGHT : o.Get<Camera>() ? ICON_CAMERA : o.Get<ParticleSystem>() && !o.Get<MeshRenderer>() ? ICON_PARTICLES : o.Get<AudioSource>() && !o.Get<MeshRenderer>() ? ICON_SOUND : nullptr;
-        if (!icon || !o.ActiveInHierarchy()) return;
-        Vec4 v = cam.ToView(o.World().t + Vec4(0, 0, 0, o.WholeShift(cam.pos.w))); ImVec2 p; float a = 1 - std::fabs(v.w) / 3;
+        const char* icon = o.Get<Light>() ? ICON_LIGHT : o.Get<Camera>() ? ICON_CAMERA : o.Get<ParticleSystem>() && !o.Get<MeshRenderer>() ? ICON_PARTICLES : o.Get<AudioSource>() && !o.Get<MeshRenderer>() ? ICON_SOUND : o.Get<StartSpot>() ? ICON_FLAG : nullptr;
+        if (!icon || !o.IsActiveInHierarchy()) return;
+        Vec4 v = cam.ToView(o.WorldPosition() + Vec4(0, 0, 0, o.WholeShift(cam.pos.w))); ImVec2 p; float a = 1 - std::fabs(v.w) / 3;
         if (a <= 0 || !pr.View(v, p)) return;
-        ImVec2 ts = ImGui::CalcTextSize(icon); p = p - ts * 0.5f; int al = (int)(a * 255);
+        ImVec2 ts = ImGui::CalcTextSize(icon); int al = (int)(a * 255); const ImU32 color = IsSelected(o.id) ? kHot : IM_COL32(255, 245, 210, al);
+        if (o.Get<StartSpot>()) {               // where the player will look
+            const Vec4 at = o.WorldPosition() + Vec4(0, 0, 0, o.WholeShift(cam.pos.w)), to = at + o.WorldRotation().Col(2) * 1.2f, side = o.WorldRotation().Col(0) * 0.15f, back = o.WorldRotation().Col(2) * 0.3f; ImVec2 q, l, r;
+            if (pr.View(cam.ToView(to), q) && pr.View(cam.ToView(to - back - side), l) && pr.View(cam.ToView(to - back + side), r)) { dl->AddLine(p, q, IM_COL32(0, 0, 0, al * 2 / 3), 4); dl->AddLine(p, q, color, 2); dl->AddLine(l, q, color, 2); dl->AddLine(r, q, color, 2); }
+        }
+        p = p - ts * 0.5f;
         dl->AddText(p + ImVec2(1, 1), IM_COL32(0, 0, 0, al), icon);
-        dl->AddText(p, IsSelected(o.id) ? kHot : IM_COL32(255, 245, 210, al), icon);
+        dl->AddText(p, color, icon);
     });
 }
 
@@ -256,7 +285,7 @@ void Editor::DrawLinks(const Camera4& cam, ImVec2 pos, ImVec2 size) {
     Projector pr(cam, pos, size); ImDrawList* dl = ImGui::GetWindowDrawList(); auto line = [&](const Vec4& a, const Vec4& b, ImU32 c) { ImVec2 p, q; if (pr.View(cam.ToView(a), p) && pr.View(cam.ToView(b), q)) { dl->AddLine(p, q, IM_COL32(0, 0, 0, 150), 4); dl->AddLine(p, q, c, 2); } }; auto dot = [&](const Vec4& a, ImU32 c) { ImVec2 p; if (pr.View(cam.ToView(a), p)) { dl->AddCircleFilled(p, 6, IM_COL32(0, 0, 0, 150)); dl->AddCircleFilled(p, 4, c); } };
     const ImU32 joint = IM_COL32(120, 230, 150, 255), way = IM_COL32(255, 200, 90, 255);
     for (uint64_t id : selection) if (auto* o = scene.Find(id)) for (auto& c : o->components) {
-        if (auto* j = dynamic_cast<Joint*>(c.get())) { Vec4 a, b; if (!j->Ends(scene, a, b)) continue; const GameObject* g = scene.FindNear(*o, j->to); line(o->World().t, b, joint); if (j->kind == Joint::Rope || j->kind == Joint::Spring) line(b, a, joint); else if (g) line(a, g->World().t, joint); dot(a, joint); dot(b, joint); }
+        if (auto* j = dynamic_cast<Joint*>(c.get())) { Vec4 a, b; if (!j->Ends(scene, a, b)) continue; const GameObject* g = scene.FindNear(*o, j->to); line(o->WorldPosition(), b, joint); if (j->kind == Joint::Rope || j->kind == Joint::Spring) line(b, a, joint); else if (g) line(a, g->WorldPosition(), joint); dot(a, joint); dot(b, joint); }
         else if (auto* n = dynamic_cast<Navigator*>(c.get())) { auto& p = n->Way().points; for (size_t i = 1; i < p.size(); i++) line(p[i - 1], p[i], way); for (auto& x : p) dot(x, way); }
     }
 }
@@ -269,6 +298,7 @@ void Editor::ScenePanel(float dt) {
 
     float em = ImGui::GetFontSize();
     ImGui::SetCursorPos(ImGui::GetCursorPos() + ImVec2(em * 0.4f, em * 0.25f));
+    if (InPrefab()) { PrefabBar(true); ImGui::SetCursorPosX(ImGui::GetCursorPosX() + em * 0.4f); }
     ImGui::SetNextItemWidth(em * 8);
     int mode = (int)viewMode;
     if (ImGui::Combo("##mode", &mode, "3D Slice\0" "4D Projection\0" "Slice + 4D\0")) viewMode = (ViewMode)mode;
@@ -306,10 +336,10 @@ void Editor::ScenePanel(float dt) {
     }
     cam = SceneCamera();
 
-    RenderOptions opt; opt.mode = viewMode; opt.grid = showGrid; opt.shadows = showShadows; opt.time = ShaderTime(); opt.applyEffects = showEffects; opt.selected = selection;
+    RenderOptions opt; opt.mode = viewMode; opt.grid = showGrid; opt.shadows = showShadows; opt.time = ShaderTime(); opt.applyEffects = showEffects; opt.selected = selection; opt.lamp = InPrefab();
     opt.ghostOpacity = showGhosts ? 0.4f : 0; opt.ghostRange = 5;
     renderer->Resize(sceneRT, (int)size.x, (int)size.y);
-    renderer->Render(sceneRT, cam, scene, opt);
+    PrepareBoards(*renderer, scene, cam, (int)size.y); renderer->Render(sceneRT, cam, scene, opt);
     sceneStats = renderer->stats;
     ImDrawList* dl = ImGui::GetWindowDrawList();
     dl->AddImage((ImTextureID)(intptr_t)sceneRT.srv.Get(), pos, pos + size);
@@ -358,17 +388,18 @@ void Editor::GamePanel() {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
     bool open = ImGui::Begin("Game", nullptr, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     ImGui::PopStyleVar();
-    if (!open) { for (auto& g : guests) g->scene.gameInput = false; scene.gameInput = VR::Active() && VR::Get().focused && play == Play::Playing; ImGui::End(); return; }
+    if (!open) { for (auto& g : guests) g->scene.gameInput = false; scene.gameInput = VR::IsActive() && VR::Get().focused && play == Play::Playing; ImGui::End(); return; }
     ImVec2 pos = ImGui::GetCursorScreenPos(), size = ImGui::GetContentRegionAvail(); size = { std::max(size.x, 32.0f), std::max(size.y, 32.0f) };
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    if (!guests.empty() && !VR::Active()) {
+    if (!guests.empty() && !VR::IsActive()) {
         const int n = (int)guests.size() + 1, columns = n > 2 || size.x > size.y * 1.1f ? 2 : 1, rows = (n + columns - 1) / columns; const float gap = 4; const ImVec2 each((size.x - gap * (columns - 1)) / columns, (size.y - gap * (rows - 1)) / rows);
         for (int i = 0; i < n; i++) GameView4(i, pos + ImVec2((i % columns) * (each.x + gap), (i / columns) * (each.y + gap)), each); ImGui::End(); return;
     }
     ImGui::InvisibleButton("game", size);
-    const bool vr = play != Play::Stopped && VR::Active();
+    const bool vr = play != Play::Stopped && VR::IsActive();
     if (vr) MirrorVR(dl, pos, size);
     else if (RenderGame(*renderer, gameRT, scene, (int)size.x, (int)size.y)) dl->AddImage((ImTextureID)(intptr_t)gameRT.srv.Get(), pos, pos + size);
+    else if (InPrefab()) { RenderOptions o; o.lamp = true; o.time = ShaderTime(); renderer->Resize(gameRT, (int)size.x, (int)size.y); renderer->Render(gameRT, SceneCamera(), scene, o); dl->AddImage((ImTextureID)(intptr_t)gameRT.srv.Get(), pos, pos + size); }      // a prefab rarely has a camera: seen from the Scene view
     else dl->AddText(pos + size * 0.5f - ImVec2(120, 0), IM_COL32(200, 200, 200, 255), "No active Camera in the scene");
 
     if (play == Play::Stopped) PlaceUI(pos, size, ImGui::IsItemHovered());

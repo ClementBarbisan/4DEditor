@@ -23,11 +23,13 @@ struct Oscillator4D : Component {
 
 // What both player controllers share: walking, jumping, looking around and turning into W.
 struct PlayerController : Component {
-    float speed = 6, sprint = 1.8f, jump = 6.5f, sensitivity = 0.12f, vrTurn = 30; Vec4 wPerMove{ 0.1f, 0.1f, 0.1f, 0 }; bool showHelp = true, alongW = true;     // alongW: the player may move and turn along W by itself
+    float speed = 6, sprint = 1.8f, jump = 6.5f, sensitivity = 0.12f, vrTurn = 30, stepHeight = 0.5f; Vec4 wPerMove{ 0.1f, 0.1f, 0.1f, 0 }; bool showHelp = true, alongW = true;     // alongW: the player may move and turn along W by itself
     void Start(Scene&) override;
     void Update(Scene&, float dt) override;
+    void MoveTo(const Vec4& position, const Mat4& rotation);      // to another place, which is also where it returns to after a fall
 protected:
     void ReflectShared(Visitor& v);
+    virtual void Arrive();                     // starts anew from where the object is now
     virtual void Turned(float yawDegrees) = 0;                    // the view turned: `heading` and `pitch` are up to date
     virtual void Place(Scene& s, float dt, const Vec4& wish) = 0; // set the object's and the camera's rotation
     GameObject* CameraObject() const;
@@ -35,6 +37,7 @@ protected:
     float pitch = 0; Vec4 spawn; Mat4 spawnRotation; bool turned = false;
     Vec4 last; float drift = 0, owed = 0;      // for wPerMove: the speed in W it causes now, and what is left to make up for
     Vec4 own, walked;                          // the speed that comes from walking, and how far that may have led; being shoved is no walking
+    Vec4 before, wanted; float climb = 0, hangs = 0; void StepUp(const Scene& s, struct Rigidbody& rb, const Vec4& went, float dt);      // low ledges, also those along W, which cannot be seen
     Actions::WMove wMove; Vec4 slide, slid;    // steps along W that are still to go, and the velocity they cause now
 };
 struct FirstPersonController : PlayerController {
@@ -45,14 +48,15 @@ protected:
     void Place(Scene&, float dt, const Vec4& wish) override;
 };
 struct ThirdPersonController : PlayerController {   // the camera follows behind and keeps clear of walls
-    float distance = 5, height = 1, shoulder = 0, turnSpeed = 720; bool faceCamera = false;
+    float distance = 5, height = 1, shoulder = 0, turnSpeed = 720; bool faceCamera = false, turnAround = false;      // turnAround: for models whose front is not known, because they have no human skeleton
     const char* TypeName() const override;
     void Reflect(Visitor& v) override;
-    void Start(Scene&) override;
 protected:
+    void Arrive() override;
     void Turned(float yaw) override { facing -= yaw; }            // the character keeps its direction while the camera orbits
     void Place(Scene&, float dt, const Vec4& wish) override;
-    float facing = 0, reach = 0;               // degrees from the view direction; present camera distance
+    float facing = 0, reach = 0; bool back = false;      // back: the front of the character points against its object
+                // degrees from the view direction; present camera distance
 };
 // Gives a player what its controller needs and it does not have yet: collider, body, camera and, in third person, a visible character.
 void CompletePlayer(Scene& s, GameObject& o);
@@ -114,6 +118,16 @@ struct ScenePortal : Component {                // loads another scene when the 
     const char* TypeName() const override;
     void Reflect(Visitor& v) override { v.SceneRef("Target Scene", target); }
     void OnCollision(Scene&, GameObject& other) override;
+};
+
+// Where the player appears when the scene starts. In a multiplayer game the first spot is for the first player, the next one for the second, and so on.
+struct StartSpot : Component {
+    std::string player;                         // the prefab
+    const char* TypeName() const override;
+    void Reflect(Visitor& v) override { v.PrefabRef("Player", player); }
+    static std::vector<StartSpot*> In(const Scene& s);      // those that are on, in the order of the Hierarchy
+    void Put(GameObject& who) const;            // moves a player here, so that it looks the way of the arrow
+    static void Begin(Scene& s);                // makes the player; called once for every scene, before anything starts
 };
 
 void BuildEmptyScene(Scene& s);     // a sun, a camera and a floor: how a new project begins

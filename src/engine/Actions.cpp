@@ -131,7 +131,7 @@ static bool Active(const Binding& b) {
     if (b.with != Key::Count) return Input::Held(b.with);
     for (auto& a : s_current.actions) for (auto& o : a.bindings) if (o.with != Key::Count && o.key == b.key && o.axis == b.axis && Input::Held(o.with)) return false; return true;
 }
-static Amount Sum(const char* action, int only) {
+static Amount Sum(const std::string& action, int only) {
     Amount r; const Action* a = s_current.Find(action); if (!a) return r;
     for (auto& b : a->bindings) {
         if ((only >= 0 && b.On() != (Device)only) || !Active(b)) continue;
@@ -140,8 +140,8 @@ static Amount Sum(const char* action, int only) {
     }
     r.held = std::clamp(r.held, -1.0f, 1.0f); return r;
 }
-Amount Value(const char* a) { return Sum(a, -1); }
-Amount Value(const char* a, Device d) { return Sum(a, (int)d); }
+Amount Value(const std::string& a) { return Sum(a, -1); }
+Amount Value(const std::string& a, Device d) { return Sum(a, (int)d); }
 bool Exists(const std::string& n) { return s_current.Find(n) != nullptr; }
 static bool On(const Binding& b, bool axisAction, bool before) {
     if (b.key != Key::Count) return before ? Input::WasHeld(b.key) : Input::Held(b.key);
@@ -150,7 +150,7 @@ static bool On(const Binding& b, bool axisAction, bool before) {
 bool Down(const std::string& n) { if (auto* a = s_current.Find(n)) for (auto& b : a->bindings) if (On(b, a->axis, false) && Active(b)) return true; return false; }
 bool Pressed(const std::string& n) { if (auto* a = s_current.Find(n)) for (auto& b : a->bindings) if (On(b, a->axis, false) && !On(b, a->axis, true) && Active(b)) return true; return false; }
 
-std::string Hint(const char* n, Device d) {
+std::string Hint(const std::string& n, Device d) {
     const Action* a = s_current.Find(n); if (!a) return ""; std::vector<std::string> parts; std::string plus, minus;
     for (auto& b : a->bindings) if (b.On() == d) { if (a->axis && b.key != Key::Count && b.with == Key::Count) { auto& s = b.scale < 0 ? minus : plus; if (s.empty()) s = Input::Label(b.key); } else parts.push_back(Describe(b, false)); }
     if (!plus.empty() || !minus.empty()) parts.insert(parts.begin(), minus.empty() ? plus : plus.empty() ? minus : minus + "/" + plus);

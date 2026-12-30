@@ -73,15 +73,17 @@ private:
 struct BoneAttachment : Component {
     int bone = Human::RightHand; std::string other;     // other: the name of any bone, also of models that are no humanoids; it goes first
     int Find(const Skeleton& s) const; const char* TypeName() const override; void Reflect(Visitor& v) override; void Start(Scene&) override;
-    bool fell = false, pushed = false;                  // what AttachToBone switched off, for ReleaseFromBone
+    bool fell = false, pushed = false;                  // what AttachToBone switched off, for DetachFromBone
     Affine4 home; bool ready = false;                   // home: its place in the model at rest
 };
 // Puts a humanoid into a player, whose ball-shaped body is 1 high: feet on the ground, face forward.
 GameObject* AddFigure(Scene& s, GameObject& player, const std::string& model, float height);
 GameObject* FigureOf(GameObject& o);                    // the humanoid itself or the first one below it, or nullptr
+bool FacesBack(GameObject& o);                       // whether the human figure on this object or below it looks along the object's -Z instead of its forward direction
 const Model* BonesOf(const GameObject& o);              // the model on this object if it has bones; nullptr for its other parts
 std::vector<Affine4> BonePlaces(const GameObject& o);   // of all bones now, in the world
 // Makes o a child of the model that follows a bone. It stays where it is, or jumps to the bone. Bodies stop falling, and colliders stop pushing.
 bool AttachToBone(Scene& s, GameObject& o, GameObject& model, int bone, bool jump); void DetachFromBone(GameObject& o);
-bool ReleaseFromBone(Scene& s, GameObject& o);          // while a game runs: it stays where it is, without a parent, and falls and collides as before
+FORMERLY("DetachFromBone") bool ReleaseFromBone(Scene& s, GameObject& o);
+bool DetachFromBone(Scene& s, GameObject& o);          // while a game runs: it stays where it is, without a parent, and falls and collides as before
 bool BonePlace(GameObject& figure, int bone, Vec4& at); // where it is now, in the world

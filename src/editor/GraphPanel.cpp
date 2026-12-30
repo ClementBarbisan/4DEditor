@@ -1,6 +1,7 @@
 // The node editor for shader graphs. Changes show in the preview and in the scene at once; the file is written when saving.
 #define IMGUI_DEFINE_MATH_OPERATORS
 #include "Editor.h"
+#include "AssetFiles.h"
 #include "../engine/Assets.h"
 #include "../engine/CustomShader.h"
 #include "../engine/Log.h"
@@ -67,6 +68,10 @@ void Editor::OpenGraphFile(const std::string& name) {
     o->select = true; focusTab = "Shader Graph"; focusDelay = 2;
 }
 std::vector<std::pair<std::string, std::string>> Editor::UnsavedGraphs() const { std::vector<std::pair<std::string, std::string>> r; for (auto& g : graphs) if (g->Modified()) r.push_back({ g->name, g->current }); return r; }
+void Editor::RenameOpenGraphs(const Rename& r) {
+    auto now = [&](std::string& n) { if (n.empty()) return; const std::string p = r.MapPath(FileOf(n)), folder = Assets::Root() + "/shaders/"; n = p.substr(folder.size(), p.size() - folder.size() - 8); }; for (auto& g : graphs) { if (const std::string old = g->name; now(g->name), g->name != old) g->select = true; } now(activeGraph);
+}
+void Editor::CloseDeletedGraphs(const std::string& path) { graphs.erase(std::remove_if(graphs.begin(), graphs.end(), [&](auto& g) { return AssetFiles::Within(FileOf(g->name), path); }), graphs.end()); }
 void Editor::OpenUnsavedGraph(const std::string& name, const std::string& text) { OpenGraphFile(name); for (auto& g : graphs) if (g->name == name) { ShaderGraph n; std::string e; if (n.Load(text, e)) { g->g = n; g->current = n.Save(); g->fit = true; } } }
 bool Editor::SaveGraph(OpenGraph& g) {
     if (!WriteTextFile(FileOf(g.name), g.current)) { LOG_ERROR("Could not write shader graph %s", g.name.c_str()); return false; }

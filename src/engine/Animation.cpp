@@ -63,6 +63,7 @@ AnimationClip* Animations::Find(const std::string& name) {
     if (!Assets::SafeName(name)) return nullptr; if (root != Assets::Root()) { root = Assets::Root(); clips.clear(); }
     auto i = clips.find(name); if (i == clips.end()) { i = clips.emplace(name, Entry()).first; Load(name, i->second); } return i->second.ok ? &i->second.clip : nullptr;
 }
+void Animations::Forget() { clips.clear(); }
 bool Animations::Write(const std::string& name) {
     auto* c = Find(name); if (!c) return false; if (!WriteTextFile(PathOf(name), c->Save())) { LOG_ERROR("Could not write the animation '%s'", name.c_str()); return false; }
     std::error_code ec; clips[name].time = fs::last_write_time(fs::u8path(PathOf(name)), ec); return true;
@@ -149,7 +150,7 @@ bool Animator::Play(const std::string& clip, const Options& o, std::string& erro
     if (ch.layers.empty() && model) l.fade = 0; if (ch.layers.size() > 6) ch.layers.erase(ch.layers.begin()); ch.layers.push_back(l); return true;
 }
 void Animator::Stop(const std::string& clip) { for (auto* c : { &body, &object }) for (auto& l : c->layers) if (clip.empty() || l.clip == clip) l.playing = false; }
-bool Animator::Playing(const std::string& clip) const { for (auto* c : { &body, &object }) if (!c->layers.empty() && c->layers.back().playing && (clip.empty() || c->layers.back().clip == clip)) return true; return false; }
+bool Animator::IsPlaying(const std::string& clip) const { for (auto* c : { &body, &object }) if (!c->layers.empty() && c->layers.back().playing && (clip.empty() || c->layers.back().clip == clip)) return true; return false; }
 static Animator::Layer* Newest(Animator& a, const std::string& clip) { for (auto* c : { &a.body, &a.object }) for (size_t i = c->layers.size(); i-- > 0;) if (clip.empty() || c->layers[i].clip == clip) return &c->layers[i]; return nullptr; }
 bool Animator::Seek(const std::string& clip, float t) { auto* l = Newest(*this, clip); if (!l) return false; l->time = std::clamp(t, 0.0f, l->length); if (!object.layers.empty()) ApplyObject(); return true; }
 bool Animator::At(const std::string& clip, float& t, float& length) const { auto* l = Newest(const_cast<Animator&>(*this), clip); if (!l) return false; t = ClipTime(*l, l->length); length = l->length; return true; }
@@ -212,7 +213,7 @@ void PoseModels(Scene& scene) {
         }
         if (auto* b = o.Get<BoneAttachment>(); b && b->enabled && b->ready) held.push_back(b);
         if (auto* r = o.Get<MeshRenderer>()) {
-            const Model* m = p && p->a && r->enabled && o.ActiveInHierarchy() ? Models::Find(r->mesh) : nullptr; const ModelRig* rig = m && m->Moves() ? Models::Rig(r->mesh) : nullptr; bool any = false; if (rig) for (auto& l : p->a->body.layers) any |= bool(Motion::Find(*m, l.clip)); any |= rig && p->h && Human::Is(m->skeleton);
+            const Model* m = p && p->a && r->enabled && o.IsActiveInHierarchy() ? Models::Find(r->mesh) : nullptr; const ModelRig* rig = m && m->Moves() ? Models::Rig(r->mesh) : nullptr; bool any = false; if (rig) for (auto& l : p->a->body.layers) any |= bool(Motion::Find(*m, l.clip)); any |= rig && p->h && Human::Is(m->skeleton);
             const Mesh4D* rest = any ? Models::Mesh(r->mesh) : nullptr; if (!any) r->posed.reset();
             else if (!r->posed || r->posedFrom != rest || r->posedKey != p->key) {
                 auto& joints = p->joints[m]; if (joints.empty()) {

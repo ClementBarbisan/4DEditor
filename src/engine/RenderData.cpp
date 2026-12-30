@@ -1,6 +1,10 @@
 #include "RenderData.h"
+#include "UI.h"
+#include "VR.h"
 #include <algorithm>
 #include <cmath>
+#include <map>
+#include <string>
 
 namespace {
 Vec4 Linear(const Vec4& c, float k) { return { std::pow(std::max(c.x, 0.0f), 2.2f) * k, std::pow(std::max(c.y, 0.0f), 2.2f) * k, std::pow(std::max(c.z, 0.0f), 2.2f) * k, 0 }; }
@@ -8,13 +12,29 @@ Vec4 Linear(const Vec4& c, float k) { return { std::pow(std::max(c.x, 0.0f), 2.2
 
 std::vector<DrawItem> RenderData::Collect(const Scene& scene, const Camera4* viewer) {
     std::vector<DrawItem> items;
+    static MeshRenderer plain = [] { MeshRenderer m; m.color = { 1, 1, 1, 1 }; return m; }();
+    auto rod = [&](uint64_t id, const Vec4& a, const Vec4& b, float thick, const Vec4& color, float shift) {      // a box from one end to the other
+        const Vec4 way = b - a; const float l = Length(way); if (l < 1e-3f) return;
+        const Vec4 z = way / l; Mat4 turn; turn.SetCol(2, z); int most = 0, n = 0; for (int i = 1; i < 4; i++) if (std::fabs(z[i]) > std::fabs(z[most])) most = i;
+        for (int i = 0; i < 4; i++) if (i != most) { Vec4 v = Axis(i) - z * z[i]; for (int k = 0; k < n; k++) if (k != 2) v -= turn.Col(k) * Dot(v, turn.Col(k)); turn.SetCol(n, Normalize(v)); n += n == 1 ? 2 : 1; }
+        DrawItem d; d.id = id; d.mesh = GetMesh("Tesseract"); d.rotation = turn; d.scale = { thick, thick, l, thick }; d.world.m = turn * Diagonal(d.scale); d.world.t = (a + b) / 2; d.world.t.w += shift; d.worldRadius = d.mesh->radius * std::max(l, thick);
+        d.material = &plain; d.tint = color; d.outline = false; items.push_back(d);
+    };
+    if (viewer) {           // the interface that floats in the scene
+        static const ParticleSystem none; static std::map<std::string, MeshRenderer> looks; if (looks.size() > 500) looks.clear();
+        for (auto& b : UI::Boards(scene, UI::Viewer(scene, *viewer))) {
+            MeshRenderer& look = looks[b.picture]; look.texture = b.picture; look.color = { 1, 1, 1, 1 }; look.blend = Surface::Transparent; look.depth = b.onTop ? Surface::AlwaysOnTop : Surface::DepthNormal; look.renderOrder = b.onTop ? 1 : 0;
+            DrawItem d; d.id = b.object->id; d.board = true; d.particles = &none; d.material = &look; d.castShadow = d.outline = false; d.world.t = b.center; d.scale = { 1, 1, 1, 1 }; d.tint.w = b.opacity; d.right = b.right * (1 + 2 * UI::kEdge / b.width); d.up = b.up * (1 + 2 * UI::kEdge / b.height); d.worldRadius = Length(d.right) + Length(d.up); items.push_back(d);
+        }
+        if (VR::IsActive() && scene.ui.ray) { static const Vec4 beam(0.55f, 0.75f, 1, 1); rod(0, scene.ui.rayFrom, scene.ui.rayTo, 0.004f, beam, 0); }
+    }
     scene.ForEach([&](GameObject& o) {
         auto* r = o.Get<MeshRenderer>();
-        if (!o.ActiveInHierarchy()) return;
+        if (!o.IsActiveInHierarchy()) return;
         const float shift = viewer ? o.WholeShift(viewer->pos.w) : 0;
         for (auto& c : o.components) if (auto* p = dynamic_cast<ParticleSystem*>(c.get()); p && p->enabled && !p->particles.empty()) {
             const Mesh4D* pm = p->look == ParticleSystem::Mesh ? GetMesh(p->mesh) : nullptr;
-            DrawItem d; d.id = o.id; d.material = p; d.world.t = o.World().t; d.world.t.w += shift; d.scale = { 1, 1, 1, 1 };
+            DrawItem d; d.id = o.id; d.material = p; d.world.t = o.WorldPosition(); d.world.t.w += shift; d.scale = { 1, 1, 1, 1 };
             if (p->look == ParticleSystem::Sprite) { d.particles = p; d.worldRadius = p->Reach(); items.push_back(d); }
             else if (pm) for (auto& q : p->particles) {
                 float size = p->SizeOf(q); if (size < 1e-4f) continue; Vec4 tint = p->ColorOf(q);
@@ -22,12 +42,7 @@ std::vector<DrawItem> RenderData::Collect(const Scene& scene, const Camera4* vie
                 d.world.m = d.rotation * Diagonal(d.scale); d.world.t = p->PositionOf(q); d.world.t.w += shift; d.worldRadius = pm->radius * size; items.push_back(d);
             }
         }
-        for (auto& c : o.components) if (auto* j = dynamic_cast<Joint*>(c.get()); j && j->enabled && j->thickness > 0 && (j->kind == Joint::Rope || j->kind == Joint::Spring)) {      // a box from one end to the other
-            static MeshRenderer plain = [] { MeshRenderer m; m.color = { 1, 1, 1, 1 }; return m; }(); Vec4 a, b; if (!j->Ends(scene, a, b)) continue; const Vec4 way = b - a; const float l = Length(way); if (l < 1e-3f) continue;
-            const Vec4 z = way / l; Mat4 turn; turn.SetCol(2, z); int most = 0, n = 0; for (int i = 1; i < 4; i++) if (std::fabs(z[i]) > std::fabs(z[most])) most = i;
-            for (int i = 0; i < 4; i++) if (i != most) { Vec4 v = Axis(i) - z * z[i]; for (int k = 0; k < n; k++) if (k != 2) v -= turn.Col(k) * Dot(v, turn.Col(k)); turn.SetCol(n, Normalize(v)); n += n == 1 ? 2 : 1; }
-            DrawItem d; d.id = o.id; d.mesh = GetMesh("Tesseract"); d.rotation = turn; d.scale = { j->thickness, j->thickness, l, j->thickness }; d.world.m = turn * Diagonal(d.scale); d.world.t = (a + b) / 2; d.world.t.w += shift; d.worldRadius = d.mesh->radius * std::max(l, j->thickness);
-            d.material = &plain; d.tint = j->color; d.outline = false; items.push_back(d);
+        for (auto& c : o.components) if (auto* j = dynamic_cast<Joint*>(c.get()); j && j->enabled && j->thickness > 0 && (j->kind == Joint::Rope || j->kind == Joint::Spring)) { Vec4 a, b; if (j->Ends(scene, a, b)) rod(o.id, a, b, j->thickness, j->color, shift);
         }
         if (!r || !r->enabled) return;
         const Mesh4D* m = r->Shape();
@@ -41,10 +56,10 @@ std::vector<DrawItem> RenderData::Collect(const Scene& scene, const Camera4* vie
 }
 
 std::vector<const Light*> RenderData::Lights(const Scene& scene) {
-    std::vector<const Light*> r; scene.ForEach([&](GameObject& o) { if (auto* l = o.Get<Light>(); l && l->enabled && o.ActiveInHierarchy()) r.push_back(l); }); return r;
+    std::vector<const Light*> r; scene.ForEach([&](GameObject& o) { if (auto* l = o.Get<Light>(); l && l->enabled && o.IsActiveInHierarchy()) r.push_back(l); }); return r;
 }
 std::vector<const FullscreenEffect*> RenderData::Effects(const Scene& scene) {
-    std::vector<const FullscreenEffect*> r; scene.ForEach([&](GameObject& g) { if (g.ActiveInHierarchy()) for (auto& c : g.components) if (auto* e = dynamic_cast<FullscreenEffect*>(c.get()); e && e->enabled) r.push_back(e); }); return r;
+    std::vector<const FullscreenEffect*> r; scene.ForEach([&](GameObject& g) { if (g.IsActiveInHierarchy()) for (auto& c : g.components) if (auto* e = dynamic_cast<FullscreenEffect*>(c.get()); e && e->enabled) r.push_back(e); }); return r;
 }
 FrameData RenderData::Frame(const Camera4& cam, int width, int height, const std::vector<const Light*>& lights, const Environment& env, const RenderOptions& opt, bool& useShadow) {
     FrameData f{};
@@ -60,14 +75,15 @@ FrameData RenderData::Frame(const Camera4& cam, int width, int height, const std
     for (auto* l : lights) {
         if (l->type == Light::Directional) { if (!sun) sun = l; }
         else if (count < 8) {
-            f.lightPos[count] = cam.ToView(l->owner->World().t + Vec4(0, 0, 0, l->owner->WholeShift(cam.pos.w)));
+            f.lightPos[count] = cam.ToView(l->owner->WorldPosition() + Vec4(0, 0, 0, l->owner->WholeShift(cam.pos.w)));
             Vec4 c = Linear(l->color, l->intensity); c.w = l->range;
             f.lightColor[count++] = c;
         }
     }
     useShadow = false;
+    if (!sun && opt.lamp) { f.sunDir = cam.DirToView(Normalize(Vec4(0.35f, 0.8f, -0.5f, 0))); f.sunColor = Linear(Vec4(1, 1, 1, 1), 2.2f); }
     if (sun) {
-        Vec4 dir = sun->owner->WorldRotation().Col(1);   // towards the light
+        Vec4 dir = sun->owner->Up();   // towards the light
         f.sunDir = cam.DirToView(dir);
         f.sunColor = Linear(sun->color, sun->intensity);
         // Shadows are cast inside the visible hyperplane, along the light's projection into it.
@@ -78,12 +94,12 @@ FrameData RenderData::Frame(const Camera4& cam, int width, int height, const std
             ref -= ana * Dot(ref, ana);
             Vec4 u = Normalize(ref - l * Dot(ref, l)), r = Normalize(Cross(u, l, ana));
             const float half = 32, depth = 120;
-            const Camera4& mid = opt.shadowCamera ? *opt.shadowCamera : cam; Vec4 centre = mid.pos + mid.basis.Col(2) * (half * 0.6f);
+            const Camera4& mid = opt.shadowCamera ? *opt.shadowCamera : cam; Vec4 center = mid.pos + mid.basis.Col(2) * (half * 0.6f);
             // Snap to whole texels in world space so shadow edges do not shimmer as the camera moves.
             float texel = 2 * half / kShadowSize;
-            float cu = std::round(Dot(centre, u) / texel) * texel - Dot(cam.pos, u), cr = std::round(Dot(centre, r) / texel) * texel - Dot(cam.pos, r);
+            float cu = std::round(Dot(center, u) / texel) * texel - Dot(cam.pos, u), cr = std::round(Dot(center, r) / texel) * texel - Dot(cam.pos, r);
             Vec4 vu = cam.DirToView(u), vr = cam.DirToView(r), vl = cam.DirToView(l);
-            float cl = Dot(centre - cam.pos, l);
+            float cl = Dot(center - cam.pos, l);
             for (int i = 0; i < 3; i++) { f.shadow[0][i] = vr[i] / half; f.shadow[1][i] = vu[i] / half; f.shadow[2][i] = -vl[i] / depth; f.shadow[3][i] = 0; }
             f.shadow[0][3] = -cr / half; f.shadow[1][3] = -cu / half; f.shadow[2][3] = 0.5f + cl / depth; f.shadow[3][3] = 1;
         }
@@ -104,7 +120,7 @@ ObjectData RenderData::Object(const DrawItem& it, const Camera4& cam, const Surf
     if (m) {
         o.extra = { m->opacity, (float)m->blend, (m->SeeThrough() || m->depth == Surface::OnlyBehind) && it.mesh && it.mesh->closed ? 1.0f : 0.0f, 0 };
         if (it.particles) { o.extra.z = it.particles->lit ? 1.0f : 0.0f; o.extra.w = it.particles->softness; }
-        o.particle = { it.age, it.random, 0, 0 }; o.extra.x *= it.tint.w;
+        o.particle = { it.age, it.random, 0, 0 }; o.extra.x *= it.tint.w; if (it.board) { o.particle.z = 1; if (!hasImage) o.extra.x = 0; }      // its colors are multiplied by its opacity already; not drawn yet: nothing to see
         o.texture = { m->mapping == Surface::FitObject ? 0.0f : 1.0f, 1 / std::max(m->textureSize, 0.001f), hasBump ? m->normalStrength : 0, hasImage ? 1.0f : 0.0f };
         o.textureOffset = m->textureOffset;
         auto tint = [&](const Vec4& c) { return Vec4(c.x * it.tint.x, c.y * it.tint.y, c.z * it.tint.z, c.w); };
@@ -117,7 +133,14 @@ ObjectData RenderData::Object(const DrawItem& it, const Camera4& cam, const Surf
     return o;
 }
 void RenderData::Sprites(const DrawItem& it, const Camera4& cam, const Surface& m, std::vector<SpriteData>& list) {
-    list.clear(); const ParticleSystem& s = *it.particles; const float shift = s.owner ? s.owner->WholeShift(cam.pos.w) : 0;
+    list.clear(); if (it.board) {
+        const Vec4 v = cam.ToView(it.world.t); SpriteData q; q.center = { v.x, v.y, v.z, 0 }; q.x = cam.DirToView(it.right); q.y = cam.DirToView(it.up); q.x.w = q.y.w = 0; q.tint = { 1, 1, 1, 1 }; q.size = { 1, 0, 0, 0 };
+#if !defined(_WIN32) && !defined(ENGINE_VULKAN)
+        q.y = q.y * -1.0f;      // OpenGL keeps what ImGui draws with the bottom row first
+#endif
+        list.push_back(q); return;
+    }
+    const ParticleSystem& s = *it.particles; const float shift = s.owner ? s.owner->WholeShift(cam.pos.w) : 0;
     for (auto& p : s.particles) {
         // A ball in 4D, longer along W by `thickness`: its slice is a ball that shrinks with the distance from the visible space.
         float r = s.SizeOf(p) * 0.5f; Vec4 v = cam.ToView(s.PositionOf(p) + Vec4(0, 0, 0, shift)); float away = v.w / std::max(s.thickness * 0.5f, 1e-4f);
@@ -128,9 +151,9 @@ void RenderData::Sprites(const DrawItem& it, const Camera4& cam, const Surface& 
             Vec4 d = cam.DirToView(s.VelocityOf(p)); d.w = 0; Vec4 look = Normalize(Vec4(v.x, v.y, v.z, 0)); d = d - look * Dot(d, look); float l = Length(d);
             y = l > 1e-4f ? d * (1 / l) : Vec4(0, 1, 0, 0); x = Vec4(y.y * look.z - y.z * look.y, y.z * look.x - y.x * look.z, y.x * look.y - y.y * look.x, 0) * cut; y = y * (cut + l * s.stretch * 0.5f);
         } else { float c = std::cos(turn), n = std::sin(turn); x = Vec4(c, n, 0, 0) * cut; y = Vec4(-n, c, 0, 0) * cut; }
-        SpriteData q; q.centre = { v.x, v.y, v.z, p.age / p.life }; q.x = x; q.x.w = p.random; q.y = y; q.tint = s.ColorOf(p); q.size = { cut, away * r, 0, 0 }; list.push_back(q);
+        SpriteData q; q.center = { v.x, v.y, v.z, p.age / p.life }; q.x = x; q.x.w = p.random; q.y = y; q.tint = s.ColorOf(p); q.size = { cut, away * r, 0, 0 }; list.push_back(q);
     }
-    if (m.blend != Surface::Additive) std::sort(list.begin(), list.end(), [](auto& a, auto& b) { return a.centre.z > b.centre.z; });
+    if (m.blend != Surface::Additive) std::sort(list.begin(), list.end(), [](auto& a, auto& b) { return a.center.z > b.center.z; });
 }
 void RenderData::Properties(const ShaderInfo& info, const std::vector<ScriptProperty>& values, bool linear, PropertyData& data, std::vector<std::string>& textures) {
     data = {}; textures.clear(); int slot = 0;

@@ -56,11 +56,11 @@ bool Editor::RunGuarded(const std::function<void()>& f) {
     LOG_ERROR("%s", problem.c_str()); LOG_ERROR("The game was stopped because of this C++ script. The editor and your scene are safe."); if (!CppScripts::Guarded([&] { StopPlay(); }, problem)) play = Play::Stopped; focusTab = "Console"; focusDelay = 1; return false;
 }
 
-bool Editor::EditCppScript(const std::string& type) {
-    const auto p = Code::FindScript(assetDir + "/scripts", type); if (!p.line) return false; OpenCpp(p.file, p.line); return true;
+bool Editor::EditCppScript(const std::string& type, bool declaration) {
+    const auto p = Code::FindScript(assetDir + "/scripts", type, declaration); if (!p.line) return false; OpenCpp(p.file, p.line); return true;
 }
 void Editor::OpenCpp(const std::string& file, int line) {
-    std::string e; if (!CppProject::Write(root, e) || !Code::Open(root, { file, line }, e, "Scripts")) LOG_ERROR("%s", e.c_str()); else if (!file.empty()) LOG_INFO("Opening %s in Visual Studio. It is compiled when you save it.", P(file).filename().u8string().c_str());
+    std::string e; if (!CppProject::Write(root, e) || !CppProject::WriteHeaders(root, e) || !Code::Open(root, { file, line }, e, "Scripts")) LOG_ERROR("%s", e.c_str()); else if (!file.empty()) LOG_INFO("Opening %s in Visual Studio. It is compiled when you save it.", P(file).filename().u8string().c_str());
 }
 void Editor::AttachCppScript(GameObject& o, const std::string& file) {
     const auto types = CppProject::TypesIn(file); if (types.empty()) { LOG_ERROR("%s has no line SCRIPT(Name), so there is nothing to attach.", P(file).filename().u8string().c_str()); return; }
@@ -68,8 +68,9 @@ void Editor::AttachCppScript(GameObject& o, const std::string& file) {
     Changed();
 }
 void Editor::CreateCppScript(const std::string& name, GameObject* attachTo) {
-    const std::string file = assetDir + "/scripts/" + name + ".cpp"; std::string text = CppProject::Template(name); for (size_t p = 0; (p = text.find('\n', p)) != std::string::npos; p += 2) text.replace(p, 1, "\r\n");
-    if (!WriteTextFile(file, text)) { LOG_ERROR("Could not create %s", file.c_str()); return; } if (attachTo) AttachCppScript(*attachTo, file); OpenCpp(file, 1); StartCpp();
+    const std::string file = assetDir + "/scripts/" + name + ".cpp", header = assetDir + "/scripts/" + name + ".h"; std::error_code ec; const bool had = fs::exists(P(header), ec);       // a header that is there already stays
+    auto put = [](const std::string& to, std::string text) { for (size_t p = 0; (p = text.find('\n', p)) != std::string::npos; p += 2) text.replace(p, 1, "\r\n"); if (WriteTextFile(to, text)) return true; LOG_ERROR("Could not create %s", to.c_str()); return false; };
+    if ((!had && !put(header, CppProject::Header(name))) || !put(file, CppProject::Source(name))) return; if (attachTo) AttachCppScript(*attachTo, file); OpenCpp(file, 1); StartCpp();
 }
 void Editor::CppMenu() {
     ImGui::SeparatorText("C++ scripts of this project"); if (ImGui::MenuItem(ICON_ADD "  New C++ Script...")) OpenNewCpp(true);

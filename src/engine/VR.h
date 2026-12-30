@@ -26,13 +26,14 @@ struct RoomPart { std::string label; Pose pose; Vec4 size; };
 enum RoomState { RoomUnknown, RoomSearching, RoomReady, RoomEmpty, RoomDenied, RoomUnsupported };   // Empty: the player never scanned the room
 struct State {
     bool active = false, focused = false;      // focused: the player sees the game and not the headset's own menu
-    Hand hands[2]; Eye eyes[2]; Pose head; bool menu = false; std::string system;
+    Hand hands[2]; Eye eyes[2]; Pose head; bool menu = false; Pose panel; float panelWidth = 0, panelHeight = 0;     // panel: where the interface of the screen floats, in the rig's axes
+    std::string system;
     bool canPassthrough = false, passthrough = false;     // the real room is shown behind the scene: possible, and happening now
     bool wantRoom = false, scanRoom = false; RoomState roomState = RoomUnknown; std::vector<RoomPart> room; int roomVersion = 0;   // want, scan: requests to the session
     float buzz[2] = {}, buzzSeconds[2] = {};   // requested vibration, taken by the session
 };
 State& Get();
-inline bool Active() { return Get().active; }
+inline bool IsActive() { return Get().active; } [[deprecated("it is called IsActive now")]] inline bool Active() { return IsActive(); }
 
 struct Rig { bool valid = false; Vec4 pos; Mat4 basis; };
 Rig RigOf(const Scene& s);                     // where the headset's origin is in the scene

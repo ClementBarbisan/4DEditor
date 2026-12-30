@@ -28,6 +28,7 @@ bool IsGraph(const std::string& fileName);
 void SetText(const std::string& name, const std::string& hlsl, const std::vector<int>& lineNodes);   // used in place of the file until Reload
 void Reload(const std::string& name);
 void Fail(const std::string& name, const std::string& error, int line, int node = 0);   // called by the renderer when it does not compile
+void Forget();                                 // reads all files again
 bool Refresh();                                // rereads files that changed on disk; true if there were any
 void Sync(std::vector<ScriptProperty>& p, const std::string& name);  // matches values with what the shader declares now
 extern const char *const kSurfaceTemplate, *const kFullscreenTemplate;

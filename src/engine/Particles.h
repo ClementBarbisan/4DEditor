@@ -29,7 +29,7 @@ struct ParticleSystem : Component, Drawable {
     void Restart(const Environment& env, bool emit);
     void Simulate(const Environment& env, float dt);
     void Emit(int count, float dt = 0);        // spread over the last dt seconds
-    bool Finished() const { return !emitting && particles.empty(); }
+    bool IsFinished() const { return !emitting && particles.empty(); } FORMERLY("IsFinished") bool Finished() const { return IsFinished(); }
     Vec4 PositionOf(const Particle& p) const;  // in the scene
     Vec4 VelocityOf(const Particle& p) const;
     Mat4 RotationOf(const Particle& p) const;

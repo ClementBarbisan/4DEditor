@@ -58,7 +58,7 @@ void Joint::Reflect(Visitor& v) {
 }
 bool Joint::Ends(const Scene& s, Vec4& a, Vec4& b) const {
     b = owner->World().Point(anchor); const GameObject* g = ready ? other ? s.Find(other) : nullptr : s.FindNear(*owner, to); if (!g && (ready ? other != 0 : !to.empty())) return false;
-    if (kind == Rope || kind == Spring) a = g ? g->World().Point(anchorThere) : anchorThere; else a = !ready ? b : g ? g->World().t + g->WorldRotation() * there : there; return true;
+    if (kind == Rope || kind == Spring) a = g ? g->World().Point(anchorThere) : anchorThere; else a = !ready ? b : g ? g->WorldPosition() + g->WorldRotation() * there : there; return true;
 }
 void Rigidbody::Reflect(Visitor& v) {
     v.Float("Mass", mass, 0.05f, 0.001f, 100000);
@@ -70,9 +70,14 @@ void Rigidbody::Reflect(Visitor& v) {
     v.Vector("Start Velocity", startVelocity);
     v.Planes("Start Spin", startSpin);
 }
+// Until a new body has started, its start values count.
+Angles6 Rigidbody::Spin() const { bool turns = started; for (float b : angular.b) turns |= b != 0; if (!turns) return startSpin; Angles6 a; for (int i = 0; i < 6; i++) a.a[i] = angular.b[i] / kDeg; return a; }
+void Rigidbody::SetSpin(const Angles6& d) { for (int i = 0; i < 6; i++) angular.b[i] = d.a[i] * kDeg; if (!started) startSpin = d; }
+void Rigidbody::Push(const Vec4& impulse) { if (!started && Dot(velocity, velocity) == 0) velocity = startVelocity; velocity += impulse * (1 / mass); }
 void Rigidbody::Start(Scene&) {
-    velocity = startVelocity;
-    for (int i = 0; i < 6; i++) angular.b[i] = startSpin.a[i] * kDeg;
+    // A script that has just made this body may have set it in motion already: that counts.
+    if (Dot(velocity, velocity) == 0) velocity = startVelocity;
+    bool turns = false; for (float b : angular.b) turns |= b != 0; if (!turns) for (int i = 0; i < 6; i++) angular.b[i] = startSpin.a[i] * kDeg;
 }
 void Camera::Reflect(Visitor& v) {
     v.Float("Field Of View", fov, 0.5f, 10, 150);
@@ -82,13 +87,13 @@ void Camera::Reflect(Visitor& v) {
     v.Float("Ghost Range", ghostRange, 0.05f, 0.1f, 100);
 }
 Camera* FindGameCamera(const Scene& scene) {
-    Camera* cam = nullptr;
-    scene.ForEach([&](GameObject& o) { if (!cam && o.ActiveInHierarchy()) if (auto* c = o.Get<Camera>(); c && c->enabled) cam = c; });
-    return cam;
+    Camera *first = nullptr, *main = nullptr;
+    scene.ForEach([&](GameObject& o) { if (main || (first && o.tag.empty()) || !o.IsActiveInHierarchy()) return; if (auto* c = o.Get<Camera>(); c && c->enabled) { if (!first) first = c; if (o.HasTag(kMainCamera)) main = c; } });
+    return main ? main : first;
 }
 Camera4 Camera::View() const {
     Camera4 c;
-    c.pos = owner->World().t;
+    c.pos = owner->WorldPosition();
     c.basis = owner->WorldRotation();
     c.fovY = fov * kDeg; c.nearZ = nearPlane; c.farZ = farPlane;
     return c;

@@ -30,17 +30,19 @@ struct TextureView { ID3D11ShaderResourceView *color = nullptr, *raw = nullptr; 
 class Renderer {
 public:
     bool Init(ID3D11Device* device, ID3D11DeviceContext* context);
-    void Resize(RenderTarget& t, int w, int h);
+    void Resize(RenderTarget& t, int w, int h); static void Free(RenderTarget& t) { t = {}; }
     void Render(RenderTarget& t, const Camera4& cam, const Scene& scene, const RenderOptions& opt);
     void Render(RenderTarget& t, const Camera4& cam, const std::vector<DrawItem>& items, const std::vector<const Light*>& lights,
                 const Environment& env, const RenderOptions& opt);
     static std::vector<DrawItem> Collect(const Scene& scene, const Camera4* viewer = nullptr) { return RenderData::Collect(scene, viewer); }
     RenderStats stats;
     ID3D11Device* Device() const { return dev; } ID3D11DeviceContext* Context() const { return ctx; }
+    std::map<std::string, TextureView> pictures;     // of the interface in the scene, with names that start with @
     TextureView Texture(const std::string& name);   // a file in <assets>/textures; empty if it cannot be loaded
     static bool CheckShader(const std::string& name, const ShaderInfo& info, std::string& error, int& line);   // compiles without using it
     // Every shader a game needs, as GLSL for the Quest and for browsers: { "vs": {...}, "ps": {...} }.
     static bool Portable(const std::vector<std::string>& names, Json& out, std::string& error, bool vulkan = false);
+    void ForgetTextures() { textures.clear(); }     // only between two frames
     bool RefreshTextures();                         // reloads files that changed on disk; true if there were any
 
 private:

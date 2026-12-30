@@ -152,7 +152,7 @@ inline Mat4 ToMatrix(const Bivec& v) {  // matrix M with M*r = velocity of point
     return m;
 }
 inline Bivec FromMatrix(const Mat4& m) { Bivec r; for (int p = 0; p < 6; p++) r.b[p] = m[kPlaneAxes[p][1]][kPlaneAxes[p][0]]; return r; }
-inline Vec4 Spin(const Bivec& v, const Vec4& r) {
+inline Vec4 PointVelocity(const Bivec& v, const Vec4& r) {
     Vec4 o;
     for (int p = 0; p < 6; p++) { int i = kPlaneAxes[p][0], j = kPlaneAxes[p][1]; o[j] += v.b[p] * r[i]; o[i] -= v.b[p] * r[j]; }
     return o;

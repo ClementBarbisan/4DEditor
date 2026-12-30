@@ -211,7 +211,7 @@ bool ReadFbx(const std::string& path, const std::string& data, Raw& r, std::stri
     auto picture = [&](const FbxNode* t) {
         if (pictures.count(t)) return pictures[t]; std::string d, n; auto names = [&](const FbxNode* o) { for (const char* k : { "RelativeFilename", "FileName", "Filename" }) if (auto* f = o->Find(k)) if (!f->Text(0).empty()) { std::string s = f->Text(0); std::replace(s.begin(), s.end(), '\\', '/'); if (n.empty()) n = s; if (d.empty() && !Beside(path, s, d)) { const std::string only = P(s).filename().u8string(); if (!Beside(path, only, d)) Beside(path, P(path).stem().u8string() + ".fbm/" + only, d); } } };
         auto videos = linked(t, "Video"); for (auto* v : videos) if (auto* c = v->Find("Content")) for (auto& x : c->values) d += data.compare(0, 7, "Kaydara") ? Unbase64(x.text) : x.text; names(t); for (auto* v : videos) names(v); n = P(n).filename().u8string(); if (n.empty()) n = "picture";
-        if (d.empty()) { r.notes += "The picture " + n + " was not found. "; return pictures[t] = -1; } if (const char* ext = d.size() > 8 && !d.compare(1, 3, "PNG") ? ".png" : d.size() > 3 && (uint8_t)d[0] == 0xFF && (uint8_t)d[1] == 0xD8 ? ".jpg" : nullptr) if (Extension(n) != ext && !(Extension(n) == ".jpeg" && ext[1] == 'j')) n += ext; r.pictures.push_back({ n, d }); return pictures[t] = (int)r.pictures.size() - 1;
+        if (d.empty()) { const std::string note = "The picture " + n + " was not found. "; if (r.notes.find(note) == std::string::npos) r.notes += note; return pictures[t] = -1; } if (const char* ext = d.size() > 8 && !d.compare(1, 3, "PNG") ? ".png" : d.size() > 3 && (uint8_t)d[0] == 0xFF && (uint8_t)d[1] == 0xD8 ? ".jpg" : nullptr) if (Extension(n) != ext && !(Extension(n) == ".jpeg" && ext[1] == 'j')) n += ext; r.pictures.push_back({ n, d }); return pictures[t] = (int)r.pictures.size() - 1;
     };
     auto material = [&](const FbxNode* m) {
         if (!m) return fallback >= 0 ? fallback : fallback = r.Material("Default"); auto f = materials.find(m); if (f != materials.end()) return f->second; const std::string label = m->Label(); const int id = materials[m] = r.Material(label.empty() ? "Material" : label); auto& o = r.materials[id];
@@ -277,7 +277,7 @@ bool ReadFbx(const std::string& path, const std::string& data, Raw& r, std::stri
 
     // ---- movements. Angles and pivots become plain turns, 30 per second; what lies on the way between others is dropped again.
     std::string names; if (!r.skeleton.bones.empty()) for (auto& t : takes) {
-        Skeleton::Clip c; c.name = t.name; if (const size_t bar = c.name.rfind('|'); bar != std::string::npos) c.name = c.name.substr(bar + 1); if (c.name.empty() || (takes.size() == 1 && (c.name.find("mixamo") != std::string::npos || !c.name.compare(0, 5, "Take ")))) c.name = P(path).stem().u8string(); const std::string wanted = c.name; for (int i = 2; r.skeleton.Find(c.name); i++) c.name = wanted + " " + std::to_string(i);
+        Skeleton::Clip c; c.name = t.name; if (const size_t bar = c.name.rfind('|'); bar != std::string::npos) c.name = c.name.substr(bar + 1); if (c.name.empty() || (takes.size() == 1 && (c.name.find("mixamo") != std::string::npos || !c.name.compare(0, 5, "Take ") || c.name == "Scene"))) c.name = P(path).stem().u8string(); const std::string wanted = c.name; for (int i = 2; r.skeleton.Find(c.name); i++) c.name = wanted + " " + std::to_string(i);
         double begin = 1e30, end = -1e30; for (auto& h : t.channels) for (auto& p : h.part) if (!p.at.empty()) { begin = std::min(begin, p.at.front()); end = std::max(end, p.at.back()); } const int steps = std::clamp((int)std::ceil((end - begin) * 30 - 1e-3), 1, 18000); c.length = float(end - begin);
         for (size_t i = 0; i < count; i++) {
             if (boneOf[i] < 0) continue; const FbxNode& o = *things[i]; const Channel* has[3] = {}; for (auto& h : t.channels) if (h.thing == (int)i) has[h.kind] = &h; const bool still = !has[0] && !has[1] && !has[2]; D3 base[3] = { three(o, "Lcl Translation", {}), three(o, "Lcl Rotation", {}), three(o, "Lcl Scaling", { 1, 1, 1 }) };
@@ -400,7 +400,7 @@ static float Differ(const Skeleton::Weight& a, const Skeleton::Weight& b) { floa
 static bool Finish(const std::string& path, Raw& r, const ModelOptions& o, std::string& name, std::string& notes, std::string& error);
 bool ImportModel(const std::string& path, const ModelOptions& o, std::string& name, std::string& notes, std::string& error) {
     std::string data; const std::string ext = Extension(path); Raw r; notes.clear(); if (!IsModelFile(path)) { error = "only .glb, .gltf, .fbx, .obj and .stl files can be read. Other programs, such as Blender, can save a model as .glb."; return false; } if (!ReadTextFile(path, data)) { error = "the file could not be opened"; return false; }
-    if (!Read(path, data, r, error)) return false; if (r.points.empty()) { Raw q; q.movementsOnly = true; std::string ignored; error = ext == ".obj" || ext == ".stl" || !Read(path, data, q, ignored) || q.skeleton.clips.empty() ? "it contains no triangles" : "it contains movements, but no body. Open the humanoid that should learn them, and use Add Movements there"; return false; }
+    if (!Read(path, data, r, error)) return false; if (r.points.empty()) { Raw q; q.movementsOnly = true; std::string ignored; error = ext == ".obj" || ext == ".stl" || !Read(path, data, q, ignored) || q.skeleton.clips.empty() ? "it contains no triangles" : "it contains movements, but no body. Drop it onto the editor to choose the model that should learn them, or use Add Movements in the Humanoid window"; return false; }
     return Finish(path, r, o, name, notes, error);
 }
 static bool Finish(const std::string& path, Raw& r, const ModelOptions& o, std::string& name, std::string& notes, std::string& error) {
@@ -431,15 +431,42 @@ static bool Finish(const std::string& path, Raw& r, const ModelOptions& o, std::
     notes += r.notes; return Models::Write(name, m, error);
 }
 
+// Files with one movement are named after it.
+static std::string NameOf(const std::string& path, const std::vector<Skeleton::Clip>& all, const Skeleton::Clip& c) { return all.size() == 1 && (c.name == "Animation 1" || c.name.find("mixamo") != std::string::npos) ? P(path).stem().u8string() : c.name; }
+static std::string BoneName(const std::string& n) { const size_t c = n.rfind(':'); return Lower(c == std::string::npos ? n : n.substr(c + 1)); }
+// For every bone of `from` the one of `to` with the same name, or -1. False if that holds for less than half of those that move.
+static bool SameBones(const Skeleton& from, const Skeleton& to, std::vector<int>& other) {
+    std::map<std::string, int> names; for (size_t i = to.bones.size(); i-- > 0;) if (!to.bones[i].name.empty()) names[BoneName(to.bones[i].name)] = (int)i; other.assign(from.bones.size(), -1); for (size_t i = 0; i < from.bones.size(); i++) if (auto f = names.find(BoneName(from.bones[i].name)); f != names.end()) other[i] = f->second;
+    std::vector<bool> moves(from.bones.size()); for (auto& c : from.clips) for (auto& t : c.tracks) moves[t.bone] = true; int all = 0, found = 0; for (size_t i = 0; i < moves.size(); i++) if (moves[i]) { all++; found += other[i] >= 0; } return found > 0 && found * 2 >= all;
+}
+// Many files hold a pose of a single moment beside the movement, such as "tpose".
+static void Moving(std::vector<Skeleton::Clip>& c) { auto still = [](const Skeleton::Clip& x) { return x.length < 0.05f; }; if (!std::all_of(c.begin(), c.end(), still)) c.erase(std::remove_if(c.begin(), c.end(), still), c.end()); }
+static bool ReadMoving(const std::string& path, Raw& r, std::string& error) {
+    std::string data; const std::string ext = Extension(path); if (ext != ".glb" && ext != ".gltf" && ext != ".fbx") { error = "movements come from .fbx, .glb and .gltf files."; return false; } if (!ReadTextFile(path, data)) { error = "the file could not be opened"; return false; }
+    r.movementsOnly = true; if (!Read(path, data, r, error)) return false; if (r.skeleton.clips.empty()) { error = "it contains no movements"; return false; } Moving(r.skeleton.clips);
+    for (int i = 0; i < 3; i++) r.skeleton.place.m[i][i] = i == 2 ? -1.0f : 1.0f; r.skeleton.human = Human::Detect(r.skeleton); return true;
+}
+bool ReadMovements(const std::string& path, MovementFile& f, std::string& error) {
+    f = {}; Raw r; if (!ReadMoving(path, r, error)) return false; f.body = !r.points.empty(); for (auto& c : r.skeleton.clips) f.names.push_back(NameOf(path, r.skeleton.clips, c)); f.skeleton = std::move(r.skeleton); return true;
+}
+bool CanLearn(const Model& m, const MovementFile& f) { std::vector<int> other; return !m.skeleton.joints.empty() && ((Human::Is(m.skeleton) && Human::Is(f.skeleton)) || SameBones(f.skeleton, m.skeleton, other)); }
 bool AddMovements(const std::string& path, const std::string& model, std::string& notes, std::string& error) {
-    std::string data; const std::string ext = Extension(path); notes.clear(); if (ext != ".glb" && ext != ".gltf" && ext != ".fbx") { error = "movements come from .fbx, .glb and .gltf files."; return false; } if (!ReadTextFile(path, data)) { error = "the file could not be opened"; return false; }
-    const Model* old = Models::Find(model); if (!old || !Human::Is(old->skeleton)) { error = "'" + model + "' is no humanoid"; return false; }
-    Raw r; r.movementsOnly = true; if (!Read(path, data, r, error)) return false; if (r.skeleton.clips.empty()) { error = "it contains no movements"; return false; }
-    M4 mirror; mirror.m[2][2] = -1; for (int i = 0; i < 3; i++) r.skeleton.place.m[i][i] = (float)mirror.m[i][i]; r.skeleton.human = Human::Detect(r.skeleton); if (!Human::Is(r.skeleton)) { error = "its bones were not recognized as those of a human body"; return false; }
+    notes.clear(); const Model* old = Models::Find(model); if (!old || old->skeleton.joints.empty()) { error = "'" + model + "' has no bones"; return false; }
+    Raw r; if (!ReadMoving(path, r, error)) return false;
+    auto free = [&](const Model& m, const Skeleton::Clip& c) { const std::string wanted = NameOf(path, r.skeleton.clips, c); std::string clip = wanted; for (int i = 2; m.skeleton.Find(clip); i++) clip = wanted + " " + std::to_string(i); return clip; };
+    if (!Human::Is(r.skeleton) || !Human::Is(old->skeleton)) {          // the same animal or machine: its bones do as they did in the file
+        std::vector<int> other; if (!SameBones(r.skeleton, old->skeleton, other)) { error = "its bones are neither those of a human body, nor do they have the same names as the bones of '" + model + "'"; return false; }
+        Model m = *old; double ours = 0, theirs = 0; for (size_t b = 0; b < other.size(); b++) if (other[b] >= 0) { theirs += Length(r.skeleton.bones[b].rest.move); ours += Length(m.skeleton.bones[other[b]].rest.move); } const float scale = theirs > 1e-9 && ours > 1e-9 ? float(ours / theirs) : 1; int lost = 0;
+        for (auto& c : r.skeleton.clips) {
+            Skeleton::Clip made; made.name = free(m, c); made.length = c.length;
+            for (auto t : c.tracks) { const int from = t.bone; if (other[from] < 0) { lost++; continue; } t.bone = other[from]; if (t.kind == Skeleton::Move) for (auto& v : t.values) v = m.skeleton.bones[t.bone].rest.move + (v - r.skeleton.bones[from].rest.move) * scale; made.tracks.push_back(std::move(t)); }
+            notes += (notes.empty() ? "Added " : ", ") + made.name; m.skeleton.clips.push_back(std::move(made));
+        }
+        notes += "."; if (lost) notes += " Some bones that move in the file do not exist here."; return Models::Write(model, m, error);
+    }
     Model m = *old; const Human::Rig from(r.skeleton), to(m.skeleton); auto rest = m.skeleton.Rest(); const float size = std::max(to.leg, 1e-5f);
     for (auto& c : r.skeleton.clips) {
-        std::string clip = c.name; if (r.skeleton.clips.size() == 1 && (clip == "Animation 1" || clip.find("mixamo") != std::string::npos)) clip = P(path).stem().u8string();        // files with one movement are named after it
-        const std::string wanted = clip; for (int i = 2; m.skeleton.Find(clip); i++) clip = wanted + " " + std::to_string(i);
+        const std::string clip = free(m, c);
         Skeleton::Clip made; made.name = clip; made.length = c.length; const int steps = std::clamp((int)std::ceil(c.length * 30), 1, 18000); std::vector<Skeleton::Track> turns(m.skeleton.bones.size()); Skeleton::Track hips; hips.bone = m.skeleton.human[Human::Hips];
         for (int i = 0; i <= steps; i++) {
             const float t = c.length * i / steps; auto theirs = r.skeleton.Rest(), ours = rest; r.skeleton.Sample(c, t, theirs); to.Write(from.Read(theirs), ours); hips.times.push_back(t); hips.values.push_back(ours[hips.bone].move);

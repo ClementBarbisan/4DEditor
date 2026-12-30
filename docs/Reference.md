@@ -10,8 +10,8 @@ This file is written by the editor itself: `4DSpace.exe --write-reference docs/R
   - Physics: [Collider](#collider), [Joint](#joint), [Rigidbody](#rigidbody)
   - Animation: [Animator](#animator), [BoneAttachment](#boneattachment), [Humanoid](#humanoid)
   - Sound: [AudioSource](#audiosource)
-  - UI: [UIBar](#uibar), [UIButton](#uibutton), [UIImage](#uiimage), [UIPanel](#uipanel), [UIRadar](#uiradar), [UISlider](#uislider), [UIText](#uitext), [UIToggle](#uitoggle)
-  - Scripts: [BallLauncher](#balllauncher), [Collectible4D](#collectible4d), [FirstPersonController](#firstpersoncontroller), [InputEvents](#inputevents), [Lifetime](#lifetime), [LuaScript](#luascript), [Navigator](#navigator), [Oscillator4D](#oscillator4d), [Rotator4D](#rotator4d), [ScenePortal](#sceneportal), [ThirdPersonController](#thirdpersoncontroller), [VRHand](#vrhand), [VRRoom](#vrroom)
+  - UI: [UIBar](#uibar), [UIButton](#uibutton), [UICanvas](#uicanvas), [UIImage](#uiimage), [UIPanel](#uipanel), [UIRadar](#uiradar), [UISlider](#uislider), [UIText](#uitext), [UIToggle](#uitoggle)
+  - Scripts: [BallLauncher](#balllauncher), [Collectible4D](#collectible4d), [FirstPersonController](#firstpersoncontroller), [InputEvents](#inputevents), [Lifetime](#lifetime), [LuaScript](#luascript), [Navigator](#navigator), [Oscillator4D](#oscillator4d), [Rotator4D](#rotator4d), [ScenePortal](#sceneportal), [StartSpot](#startspot), [ThirdPersonController](#thirdpersoncontroller), [VRHand](#vrhand), [VRRoom](#vrroom)
   - Multiplayer: [NetworkObject](#networkobject), [NetworkPlayer](#networkplayer)
 - [Script functions](#script-functions)
   - [Functions that you write](#functions-that-you-write)
@@ -40,6 +40,7 @@ What every object has, even without components.
 
 | Field | Value | Default | Meaning |
 |---|---|---|---|
+| **Tag** | Text | none | What kind of thing it is, such as `Enemy`. Scripts find all objects with a tag. The Camera of the object with the tag `MainCamera` shows the game. |
 | **Position** | vec4 | 0, 0, 0, 0 | Where it is, relative to the object above it. |
 | **Rotation** | Six angles | all 0 | Six angles in degrees, one for each plane: XY, XZ, YZ, XW, YW, ZW. The last three turn it into the fourth dimension. |
 | **Scale** | vec4 | 1, 1, 1, 1 | Size along each axis. |
@@ -331,6 +332,22 @@ Different defaults of its look: **Color** 1, 1, 1, **Blend** Additive.
 | **Opacity** | Number, 0 to 1 | 1 | 1: solid, 0: invisible. What is below it in the Hierarchy stays visible. |
 | **At Object** | On or off | Off | Puts it where its object is in the scene, in place of the anchor, for example a bar above an enemy. It fades as the object leaves along W. Not shown in a headset. |
 
+### UICanvas
+
+*UI.* A surface in the scene for signs, screens and menus that float in the world. The interface below it in the Hierarchy is shown on it. The player points at it with the middle of the screen or with a VR controller, and can walk meanwhile.
+
+| Field | Value | Default | Meaning |
+|---|---|---|---|
+| **Width** | Number, 10 to 8000 | 1000 | How wide it is, in units of the interface. |
+| **Height** | Number, 10 to 8000 | 600 | How high it is, in units of the interface. |
+| **Units Per Meter** | Number, 10 to 10000 | 400 | How many of these units are one meter. Fewer make it larger in the scene. The scale of the object counts too. |
+| **Opacity** | Number, 0 to 1 | 1 | How solid it looks, from 0 to 1. |
+| **Face Player** | On or off | Off | It turns to whoever looks at it, for name tags and hints. |
+| **On Top** | On or off | Off | It is also seen and clicked through walls. |
+| **Clickable** | On or off | On | Whether its buttons, sliders and switches react. |
+| **Reach** | Number, 0 to 1000 | 6 | From how far away it can be clicked. |
+| **Visible Along W** | Number, 0.01 to 1000 | 2 | How far along W it can still be seen. It fades in the second half of that distance. |
+
 ### UIImage
 
 *UI.* An image of the project on the screen.
@@ -466,6 +483,7 @@ Different defaults of its look: **Color** 1, 1, 1, **Blend** Additive.
 | **Speed** | Number, 0 to 100 | 6 | Walking speed in units per second. |
 | **Sprint** | Number, 1 to 10 | 1.8 | How many times faster running is. |
 | **Jump** | Number, 0 to 100 | 6.5 | Speed upwards at the start of a jump. |
+| **Step Height** | Number, 0 to 3 | 0.5 | Ledges up to this height are climbed by walking against them, also those along W, which cannot be seen. 0: none. |
 | **Mouse Sensitivity** | Number, 0.01 to 2 | 0.12 | Degrees that the view turns for each pixel of mouse movement. |
 | **W Per X** | Number, -10 to 10 | 0.1 | How far the player drifts along W for each unit moved along X. |
 | **W Per Y** | Number, -10 to 10 | 0.1 | The same for each unit moved up or down. |
@@ -547,6 +565,14 @@ Different defaults of its look: **Color** 1, 1, 1, **Blend** Additive.
 |---|---|---|---|
 | **Target Scene** | Scene | none | The scene to load. It has to be part of the build. |
 
+### StartSpot
+
+*Scripts.* Where the player appears when the scene starts, looking the way of the arrow. Another player of the scene is switched off then, and so are its other cameras. In a multiplayer game the second spot is for the second player, and so on; all of them get the player of the first.
+
+| Field | Value | Default | Meaning |
+|---|---|---|---|
+| **Player** | Prefab | none | The prefab of the player. Its middle comes to the place of the spot, and **End** moves the spot so that the player stands on the floor. |
+
 ### ThirdPersonController
 
 *Scripts.* A player seen from behind. The camera follows and keeps clear of walls. Missing parts are added, also a simple character.
@@ -556,6 +582,7 @@ Different defaults of its look: **Color** 1, 1, 1, **Blend** Additive.
 | **Speed** | Number, 0 to 100 | 6 | Walking speed in units per second. |
 | **Sprint** | Number, 1 to 10 | 1.8 | How many times faster running is. |
 | **Jump** | Number, 0 to 100 | 6.5 | Speed upwards at the start of a jump. |
+| **Step Height** | Number, 0 to 3 | 0.5 | Ledges up to this height are climbed by walking against them, also those along W, which cannot be seen. 0: none. |
 | **Mouse Sensitivity** | Number, 0.01 to 2 | 0.12 | Degrees that the view turns for each pixel of mouse movement. |
 | **W Per X** | Number, -10 to 10 | 0.1 | How far the player drifts along W for each unit moved along X. |
 | **W Per Y** | Number, -10 to 10 | 0.1 | The same for each unit moved up or down. |
@@ -568,6 +595,7 @@ Different defaults of its look: **Color** 1, 1, 1, **Blend** Additive.
 | **Shoulder Offset** | Number, -10 to 10 | 0 | Moves that point sideways: positive to the right. |
 | **Turn Speed** | Number, 10 to 5000 | 720 | Degrees per second that the character turns towards where it walks. |
 | **Face Camera** | On or off | Off | The character always looks where the camera looks. |
+| **Turn Model Around** | On or off | Off | For 3D models that walk backwards. Figures with a human skeleton are recognised and need no change; others may have their front on the other side. |
 
 ### VRHand
 
@@ -633,7 +661,8 @@ The usual Lua functions and `math`, `string`, `table`, `coroutine` and `utf8` ar
 | `function on_arrive()` | The Navigator of this object has reached its target. |
 | `function on_no_path()` | The Navigator found no way. It goes as close as it can and looks again from time to time. |
 | `function on_joint_break()` | A Joint of this object broke. |
-| `properties = { speed = 45 }` | Not a function: values that appear in the Inspector. Numbers, texts, true or false, and vec4. Read them with `properties.speed`. |
+| `properties = { speed = 45 }` | Not a function: values that appear in the Inspector. Numbers, texts, true or false, vec4, and prefabs. Read them with `properties.speed`. |
+| `properties = { bullet = prefab("Hyperball") }` | A field for a prefab: drag one onto it in the Inspector. The name in the brackets is what it starts with; `prefab()` starts empty. Use it with `scene.spawn_prefab(properties.bullet, self.position)`. |
 
 ### Vectors
 
@@ -649,11 +678,14 @@ The usual Lua functions and `math`, `string`, `table`, `coroutine` and `utf8` ar
 | Code | What it does |
 |---|---|
 | `object.name` | Its name. Can be set. |
+| `object.tag` | Its tag, or an empty text. Can be set. |
+| `object.layer` | The collision layer of its Collider. Can be set. Needs a Collider. |
 | `object.active` | Off: the object and everything below it is gone until it is switched on again. Can be set. |
 | `object.position` | Place in the world, a vec4. Set it as a whole: changing only `object.position.x` has no effect. |
 | `object.local_position` | Place relative to the object above it. Can be set. |
-| `object.rotation` | Six angles in degrees: `{ XY = 0, XW = 45 }`. Missing ones are 0. Can be set. |
-| `object.scale` | Size along each axis. Set a vec4, or one number for all. |
+| `object.rotation` | How it is turned in the world: six angles in degrees, `{ XY = 0, XW = 45 }`. Missing ones are 0. Can be set. |
+| `object.local_rotation` | The same relative to the object above it. Can be set. |
+| `object.scale` | Size along each axis, relative to the object above it. Set a vec4, or one number for all. |
 | `object.right, object.up, object.forward, object.ana` | Directions of its axes in the world. `ana` is +W. Read only. |
 | `object.parent` | The object above it, or nil. Set it to put the object below another one; nil moves it to the top. It stays where it is in the world. |
 | `object.velocity` | Movement in units per second. Can be set. Needs a Rigidbody. |
@@ -678,6 +710,7 @@ The usual Lua functions and `math`, `string`, `table`, `coroutine` and `utf8` ar
 | `object:exists()` | False once it was destroyed. Use it for objects that you keep in a variable. |
 | `object:get(component, field)` | Reads a field: `self:get("Light", "Intensity")`. Names are those of this page; `"Enabled"` works for every component. Also reads properties of scripts and shaders. |
 | `object:set(component, field, value)` | Changes a field. For a choice, give its name as text. |
+| `object:has_tag(tag)` | Whether it has that tag. Capital and small letters are the same. |
 | `object:has(component)` | Whether it has that component. |
 | `object:add(component)` | Adds a component. Returns its name. |
 | `object:remove(component)` | Removes a component. It stops at once and is gone at the end of the frame. Returns whether there was one. |
@@ -696,11 +729,11 @@ The usual Lua functions and `math`, `string`, `table`, `coroutine` and `utf8` ar
 
 | Code | What it does |
 |---|---|
-| `object:play(clip, options)` | Plays an animation of the model or project. Options: `fade` in seconds, `speed`, `loop` (`true`, `false` or `"pingpong"`), `restart`. A number instead of options is the fade. Adds an Animator when it is missing. |
+| `object:play_animation(clip, options)` | Plays an animation of the model or project. Options: `fade` in seconds, `speed`, `loop` (`true`, `false` or `"pingpong"`), `restart`. A number instead of options is the fade. Adds an Animator when it is missing. |
 | `object:stop_animation(clip)` | Everything stays as it is at that moment. Without a name: all animations. |
-| `object:is_playing(clip)` | Whether it plays. Without a name: whether any does. |
+| `object:is_playing_animation(clip)` | Whether it plays. Without a name: whether any does. |
 | `object:animation_time(clip)` | Where that animation is and how long it is, in seconds, or nil if it was not started. Without a name: the newest one. |
-| `object:seek(clip, seconds)` | Jumps to a moment of an animation that was started with `play`. It also shows that moment when the animation is stopped. Returns whether it was there. |
+| `object:seek_animation(clip, seconds)` | Jumps to a moment of an animation that was started with `play_animation`. It also shows that moment when the animation is stopped. Returns whether it was there. |
 | `object:animations()` | List of the names of all animations that it can play. |
 | `object:look(target)` | Head and neck of a humanoid turn to an object or place. Call it in `update` to follow something. nil lets go. |
 | `object:reach(hand, target)` | `"Left Hand"` or `"Right Hand"` reaches for an object or place. nil lets go. |
@@ -759,8 +792,11 @@ Letters go by position on the keyboard: `W` is the key labelled Z on AZERTY.
 |---|---|
 | `scene.find(name)` | The first object with that name, or nil. |
 | `scene.find_all(name)` | List of all objects with that name. |
+| `scene.find_with_tag(tag)` | The first object with that tag, or nil. An active one goes before one that is switched off. |
+| `scene.find_all_with_tag(tag)` | List of all objects with that tag. |
+| `main_camera` | The object whose Camera shows the game, in every script: `main_camera.forward`. It is the one with the tag `MainCamera`, or without that the first active Camera; nil if there is none. |
 | `scene.spawn{ mesh = "24-Cell", position = vec4(0, 5, 0, 0) }` | Creates an object and returns it. Also: `name`, `scale`, `color`, `material`, `script`, `solid` (adds a Collider), `physics` (adds Collider and Rigidbody). Without `mesh` it is a Tesseract. |
-| `scene.spawn_prefab(name, position)` | Creates a copy of a prefab and returns it. |
+| `scene.spawn_prefab(prefab, position, rotation)` | Creates a copy and returns it. `prefab` is the name of a prefab, or an object: then the copy is like that object is now, with everything below it, and is switched on. `rotation` can be left out; it is six angles like `{ XZ = 90 }`, or an object that is turned the same way. |
 | `scene.load(name)` | Switches to another scene. It has to be part of the build. |
 | `scene.name()` | Name of the scene. |
 | `scene.time()` | Seconds since the scene started. |
@@ -801,6 +837,7 @@ Letters go by position on the keyboard: `W` is the key labelled Z on AZERTY.
 | `hud(text)` | Shows a line of text on the screen for this frame. Call it in `update`. |
 | `after(seconds, function)` | Calls a function once, later. |
 | `ui.is_open()` | True while there is something to click. Actions such as `Jump` are off then, single keys such as `Tab` are not. |
+| `ui.is_pointing()` | True while the player points at something to click on a UICanvas. A click is for that then: `if input.pressed("MouseLeft") and not ui.is_pointing() then shoot() end`. |
 | `ui.focus(object)` | Chooses a button for those who use keys or a gamepad. |
 | `log(...)` | Writes to the Console. `print(...)` does the same. |
 
@@ -844,7 +881,7 @@ Letters go by position on the keyboard: `W` is the key labelled Z on AZERTY.
 
 | Code | What it does |
 |---|---|
-| `net.active()` | Whether this is a game with others. |
+| `net.is_active()` | Whether this is a game with others. |
 | `net.is_host()` | True on the machine that hosts, and when playing alone. |
 | `net.host(port, name)` | Lets others join. Returns true, or false and the reason. The port is 7777 if left out. |
 | `net.join(address, name)` | Joins a game: `net.join("192.168.1.5")`. Returns true, or false and the reason. |
@@ -868,7 +905,7 @@ Letters go by position on the keyboard: `W` is the key labelled Z on AZERTY.
 
 | Code | What it does |
 |---|---|
-| `vr.active()` | Whether the game is shown in a headset. |
+| `vr.is_active()` | Whether the game is shown in a headset. |
 | `vr.head()` | Place, forward and up of the head: three vec4. nil when it is not tracked. |
 | `vr.hand(hand)` | The same for `"left"` or `"right"`. Without a name: right, in all functions with a hand. |
 | `vr.aim(hand)` | The same, held for pointing at things. |

@@ -57,10 +57,10 @@ void Editor::PreviewParticles(float dt) {
     if (play != Play::Stopped) return;
     scene.ForEach([&](GameObject& o) {
         for (auto& c : o.components) if (auto* p = dynamic_cast<ParticleSystem*>(c.get())) {
-            if (!IsSelected(o.id) || !p->enabled || !o.ActiveInHierarchy()) { if (!p->particles.empty() || p->emitting) { p->particles.clear(); p->emitting = false; } p->time = -1; continue; }
+            if (!IsSelected(o.id) || !p->enabled || !o.IsActiveInHierarchy()) { if (!p->particles.empty() || p->emitting) { p->particles.clear(); p->emitting = false; } p->time = -1; continue; }
             if (p->time < 0 || (p->time == 0 && !p->emitting)) p->Restart(scene.env, true);
             if (!particlesPaused) { for (float left = std::min(dt, 0.1f) * particleSpeed; left > 0; left -= 0.05f) p->Simulate(scene.env, std::min(left, 0.05f)); }
-            if (!p->looping && p->Finished() && p->time > p->duration + 0.7f) p->Restart(scene.env, true);      // show single bursts again and again
+            if (!p->looping && p->IsFinished() && p->time > p->duration + 0.7f) p->Restart(scene.env, true);      // show single bursts again and again
         }
     });
 }
@@ -90,7 +90,7 @@ void Editor::ParticlePanel() {
     if (ImGui::IsItemActive()) { ImVec2 d = ImGui::GetIO().MouseDelta; if (ImGui::IsMouseDown(ImGuiMouseButton_Right)) particleW += d.x * 0.005f * particleZoom / 4; else { particleYaw += d.x * 0.5f; particlePitch = std::clamp(particlePitch - d.y * 0.4f, -85.0f, 85.0f); } }
     if (ImGui::IsItemHovered() && ImGui::GetIO().MouseWheel != 0) particleZoom = std::clamp(particleZoom * std::pow(0.88f, ImGui::GetIO().MouseWheel), 0.3f, 100.0f);
     ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
-    Camera4 cam; cam.basis = RotatePlane(XZ, -particleYaw * kDeg) * RotatePlane(YZ, -particlePitch * kDeg); cam.fovY = 45 * kDeg; Vec4 centre = o->World().t + Vec4(0, 0.2f * particleZoom, 0, particleW); cam.pos = centre - cam.basis.Col(2) * particleZoom;
+    Camera4 cam; cam.basis = RotatePlane(XZ, -particleYaw * kDeg) * RotatePlane(YZ, -particlePitch * kDeg); cam.fovY = 45 * kDeg; Vec4 center = o->WorldPosition() + Vec4(0, 0.2f * particleZoom, 0, particleW); cam.pos = center - cam.basis.Col(2) * particleZoom;
     static GameObject lamp; static Light* light = nullptr; if (!light) { light = lamp.Add<Light>(); light->intensity = 2; lamp.transform.rotation = RotatePlane(XY, -35 * kDeg) * RotatePlane(YZ, 50 * kDeg); }
     std::vector<DrawItem> items; for (auto& i : Renderer::Collect(scene)) if (i.material == p) items.push_back(i);
     RenderOptions opt; opt.sky = false; opt.shadows = false; opt.time = ShaderTime(); opt.applyEffects = false; renderer->Resize(particleRT, (int)size.x, (int)size.y); renderer->Render(particleRT, cam, items, { light }, Environment(), opt);

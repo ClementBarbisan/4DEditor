@@ -194,8 +194,8 @@ Mesh4D Cell120() {  // dual of the 600-cell: one dodecahedron per vertex, one pe
         std::sort(pent.begin(), pent.end(), [&](const Vec4& l, const Vec4& r) {
             return std::atan2(Dot(l - mid, e1), Dot(l - mid, e0)) < std::atan2(Dot(r - mid, e1), Dot(r - mid, e0)); });
         for (int s : { i, j }) {
-            Vec4 nrm = Normalize(d.v[s]), centre = nrm * Dot(pent[0], nrm);
-            for (int k = 0; k < 5; k++) HullTet(b, centre, mid, pent[k], pent[(k + 1) % 5], nrm);
+            Vec4 nrm = Normalize(d.v[s]), center = nrm * Dot(pent[0], nrm);
+            for (int k = 0; k < 5; k++) HullTet(b, center, mid, pent[k], pent[(k + 1) % 5], nrm);
         }
         for (int k = 0; k < 5; k++) {  // each edge belongs to 3 pentagons: keep one copy
             Vec4 a0 = pent[k], a1 = pent[(k + 1) % 5]; bool dup = false;

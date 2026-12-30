@@ -52,9 +52,9 @@ void android_main(android_app* app) {
     if (!ok) {} else if (!Unpack(app, root)) { ok = false; error = "the game's files could not be unpacked"; } else if (loaded) ok = game->Init(root, error); if (!ok) LOG_ERROR("%s", error.c_str());
     auto last = std::chrono::steady_clock::now(), tried = last - std::chrono::seconds(10); bool leaving = !ok; if (leaving) ANativeActivity_finish(app->activity);
     while (!app->destroyRequested) {
-        android_poll_source* source = nullptr; int events; while (ALooper_pollOnce(leaving || (!resumed && !VR::Active()) ? 100 : 0, nullptr, &events, (void**)&source) >= 0) { if (source) source->process(app, source); if (app->destroyRequested) break; }
+        android_poll_source* source = nullptr; int events; while (ALooper_pollOnce(leaving || (!resumed && !VR::IsActive()) ? 100 : 0, nullptr, &events, (void**)&source) >= 0) { if (source) source->process(app, source); if (app->destroyRequested) break; }
         if (app->destroyRequested || leaving) continue; if (resumed) Audio::Open(); else Audio::Close(); auto now = std::chrono::steady_clock::now();
-        if (!VR::Active()) {      // at the start, and again when the headset ended the session
+        if (!VR::IsActive()) {      // at the start, and again when the headset ended the session
             if (!resumed || now - tried < std::chrono::seconds(2)) { usleep(20000); continue; } tried = now;
 #ifdef ENGINE_VULKAN
             const bool started = VRSession::Start(app, false, error);
@@ -64,7 +64,7 @@ void android_main(android_app* app) {
 #endif
             if (!started) { LOG_ERROR("VR could not start: %s", error.c_str()); continue; }
         }
-        VRSession::BeginFrame(); now = std::chrono::steady_clock::now(); float dt = std::chrono::duration<float>(now - last).count(); last = now; auto& v = VR::Get(); if (!VR::Active()) continue; if (!VRSession::InFrame()) { usleep(10000); continue; }
+        VRSession::BeginFrame(); now = std::chrono::steady_clock::now(); float dt = std::chrono::duration<float>(now - last).count(); last = now; auto& v = VR::Get(); if (!VR::IsActive()) continue; if (!VRSession::InFrame()) { usleep(10000); continue; }
         VR::ApplyControls(); Input::NewFrame(nullptr); if (v.menu && !game->menuHeld) game->menu = !game->menu; game->menuHeld = v.menu; if (game->menu && v.hands[1].primary) game->menu = false; if (game->menu && v.hands[0].primary) game->Restart();
         ImGuiIO& io = ImGui::GetIO(); io.DisplaySize = ImVec2((float)VRSession::kHudWidth, (float)VRSession::kHudHeight); io.DeltaTime = std::max(dt, 0.0001f); NewGuiFrame(); ImGui::NewFrame();
         if (v.focused || game->Online()) game->Update(dt, v.focused); else Audio::SetPaused(true); RenderVR(game->renderer, game->scene, game->menu ? VR::PauseText() : ""); ImGui::Render();
@@ -73,7 +73,7 @@ void android_main(android_app* app) {
 #ifdef ENGINE_VULKAN
         Vk::Submit();
 #endif
-        if (App::Quitting()) { App::Reset(); leaving = true; ANativeActivity_finish(app->activity); }
+        if (App::IsQuitting()) { App::Reset(); leaving = true; ANativeActivity_finish(app->activity); }
     }
     Audio::Close(); VRSession::Stop(); app->activity->vm->DetachCurrentThread();
 }

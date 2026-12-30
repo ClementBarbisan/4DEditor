@@ -26,5 +26,5 @@ struct StateMachine {
 namespace StateMachines {
 std::vector<std::string> List(); std::string PathOf(const std::string& name);
 StateMachine* Find(const std::string& name);                    // nullptr if missing or damaged; read again when the file changes, after Refresh
-bool Write(const std::string& name); bool SetText(const std::string& name, const std::string& text); bool Create(const std::string& name, const StateMachine& m); void Refresh();      // as for Animations
+bool Write(const std::string& name); bool SetText(const std::string& name, const std::string& text); bool Create(const std::string& name, const StateMachine& m); void Refresh(); void Forget();      // as for Animations
 }

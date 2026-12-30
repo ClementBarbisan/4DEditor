@@ -91,18 +91,6 @@ std::string Why(XrResult r) {
 }
 bool Ok(XrResult r, const char* what, std::string* error = nullptr) { if (XR_SUCCEEDED(r)) return true; std::string m = std::string(what) + ": " + Why(r); if (error) *error = m; else LOG_ERROR("VR: %s", m.c_str()); return false; }
 
-// A plain picture without depth, for text.
-void MakeFlatTarget(RenderTarget& t, int w, int h) {
-#if defined(ENGINE_VULKAN)
-    Renderer::MakeFlat(t, w, h);
-#elif defined(_WIN32)
-    D3D11_TEXTURE2D_DESC d{}; d.Width = t.width = w; d.Height = t.height = h; d.MipLevels = d.ArraySize = 1; d.Format = DXGI_FORMAT_R8G8B8A8_UNORM; d.SampleDesc.Count = 1; d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-    if (SUCCEEDED(g.dev->CreateTexture2D(&d, nullptr, &t.resolved))) { g.dev->CreateRenderTargetView(t.resolved.Get(), nullptr, &t.rtv); g.dev->CreateShaderResourceView(t.resolved.Get(), nullptr, &t.srv); }
-#else
-    t.width = w; t.height = h; glGenTextures(1, &t.srv); glBindTexture(GL_TEXTURE_2D, t.srv); glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, w, h); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glGenFramebuffers(1, &t.resolvedFbo); glBindFramebuffer(GL_FRAMEBUFFER, t.resolvedFbo); glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t.srv, 0); glBindFramebuffer(GL_FRAMEBUFFER, 0);
-#endif
-}
 // OpenXR is right-handed with z towards the player; here z points forward.
 Vec4 FromXr(const XrVector3f& v) { return { v.x, v.y, -v.z, 0 }; }
 Mat4 FromXr(const XrQuaternionf& q) {
@@ -401,7 +389,9 @@ void VRSession::BeginFrame() {
     else for (int e = 0; e < 2; e++) { auto& x = g.views[e]; auto& o = v.eyes[e]; o.pos = FromXr(x.pose.position); o.rot = FromXr(x.pose.orientation); o.left = std::tan(x.fov.angleLeft); o.right = std::tan(x.fov.angleRight); o.up = std::tan(x.fov.angleUp); o.down = std::tan(x.fov.angleDown); }
     ReadControls(); UpdateRoom();
 }
+static const XrPosef kPanel = { { -0.13f, 0, 0, 0.9915f }, { 0, -0.278f, -1.772f } }; static constexpr float kPanelWidth = 1.5f;      // of the interface: tilted, with the lower half a little below the eyes
 void VRSession::Render(Renderer& r, const Scene& scene) {
+    { auto& v = VR::Get(); v.panel.tracked = true; v.panel.pos = FromXr(kPanel.position); v.panel.rot = FromXr(kPanel.orientation); v.panelWidth = kPanelWidth; v.panelHeight = kPanelWidth * kHudHeight / kHudWidth; }
     VR::Rig rig = VR::RigOf(scene); auto* c = FindGameCamera(scene); if (!g.inFrame || !g.visible || !rig.valid) return;
     RenderOptions o; o.ghostOpacity = c->ghostOpacity; o.ghostRange = c->ghostRange; o.time = scene.time; g.rendered = true; Camera4 middle = c->View(); middle.pos = rig.pos + rig.basis * VR::Get().head.pos; middle.basis = rig.basis * VR::Get().head.rot; o.shadowCamera = &middle;
     g.real = VR::Get().passthrough = ShowRealRoom(scene.env.passthrough); if (g.real) { o.sky = false; o.background = {}; }      // nothing drawn: see-through
@@ -424,9 +414,8 @@ void VRSession::EndFrame(const std::function<void(RenderTarget&)>& drawHud) {
     XrCompositionLayerQuad q{ XR_TYPE_COMPOSITION_LAYER_QUAD };
     g.hudShown = g.rendered && drawHud;
     if (g.rendered && drawHud) {
-        if (!g.hudTarget.srv) MakeFlatTarget(g.hudTarget, kHudWidth, kHudHeight);
-        drawHud(g.hudTarget); q.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT; q.space = g.local; q.eyeVisibility = XR_EYE_VISIBILITY_BOTH; q.pose.orientation = { -0.13f, 0, 0, 0.9915f }; q.pose.position = { 0, -0.278f, -1.772f };      // tilted, with the lower half a little below the eyes
-        q.size = { 1.5f, 1.5f * kHudHeight / kHudWidth };
+        drawHud(g.hudTarget); q.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT; q.space = g.local; q.eyeVisibility = XR_EYE_VISIBILITY_BOTH; q.pose = kPanel;
+        q.size = { kPanelWidth, kPanelWidth * kHudHeight / kHudWidth };
         q.subImage.swapchain = g.hud.handle; q.subImage.imageRect.extent = { kHudWidth, kHudHeight }; if (Copy(g.hud, g.hudTarget)) layers.push_back((XrCompositionLayerBaseHeader*)&q);
     }
     XrFrameEndInfo e{ XR_TYPE_FRAME_END_INFO }; e.displayTime = g.time; e.environmentBlendMode = g.rendered && g.real && !g.layer ? XR_ENVIRONMENT_BLEND_MODE_ALPHA_BLEND : g.blend; e.layerCount = (uint32_t)layers.size(); e.layers = layers.data(); if (!Ok(xrEndFrame(g.session, &e), "showing the image")) g.lost = true;

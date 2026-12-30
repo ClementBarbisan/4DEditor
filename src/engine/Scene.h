@@ -13,13 +13,21 @@
 class Scene;
 struct GameObject;
 
+// How things are named here, so that a name can be guessed:
+//   World...       in the scene: WorldPosition(), WorldRotation(), WorldScale(), and SetWorld... to change it. `transform` is relative to the parent
+//   Is..., Has...  questions that are answered with yes or no
+//   ...End         the opposite of an event that begins: OnCollision, OnCollisionEnd
+// Angles that people write or read are in degrees: Rotate, Angles6, SetSpin. Names that were different before still work, but the compiler says what they are called now.
+#define FORMERLY(now) [[deprecated("it is called " now " now")]]
+
 // A value that a Lua script or a shader exposes to the inspector.
 struct ScriptProperty {
-    enum Type { Number, Bool, String, Vector, Color, Texture };   // Texture: a file name in `text`
+    enum Type { Number, Bool, String, Vector, Color, Texture, Prefab };   // Texture: a file name in `text`; Prefab: a name
     std::string name; Type type = Number;
     float number = 0; bool flag = false; std::string text; Vec4 vec; float min = 0, max = 0;   // min == max: unbounded
 };
 struct ScriptRuntime;
+constexpr const char* kMainCamera = "MainCamera";      // a tag
 
 // A value that changes over the life of a particle: keys sorted by time, 0 to 1. Numbers use only v.x.
 struct ParticleKey { float t = 0; Vec4 v; };
@@ -55,6 +63,7 @@ struct Visitor {
     virtual void ShaderRef(const char* name, std::string& v, bool /*fullscreen*/) { Text(name, v); }   // its properties follow with Properties()
     virtual void Int(const char* name, int& v, int min = 0, int max = 0) { float f = (float)v; Float(name, f, 0.1f, (float)min, (float)max); v = (int)std::lround(f); }
     virtual void Keys(const char* name, std::vector<ParticleKey>& v, bool color) { std::string s = ParticleKeys::Text(v, color); Text(name, s); ParticleKeys::Parse(s, v, color); }
+    virtual void PrefabRef(const char* name, std::string& v) { Text(name, v); }     // the name of a prefab, for Scene::SpawnPrefab
     virtual bool Interactive() const { return false; }              // the inspector: fields without effect may be left out
 };
 
@@ -70,7 +79,8 @@ struct Component {
     virtual void Start(Scene&) {}
     virtual void Update(Scene&, float /*dt*/) {}
     virtual void OnCollision(Scene&, GameObject& /*other*/) {}      // first contact
-    virtual void OnCollisionExit(Scene&, GameObject& /*other*/) {}  // contact ended
+    virtual void OnCollisionEnd(Scene& s, GameObject& other) { OnCollisionExit(s, other); }      // contact ended
+    virtual void OnCollisionExit(Scene&, GameObject& /*other*/) {}  // the former name of OnCollisionEnd
     virtual void OnAnimationEnd(Scene&, const std::string& /*clip*/) {}
     virtual void OnInput(Scene&, const InputEvent&) {}              // an action starts, goes on, completes or is cancelled; see Actions.h
     virtual bool RunsPaused() const { return false; }               // while the scene is stopped: Update(scene, 0) and OnInput go on, as for scripts that open and close a menu
@@ -99,6 +109,8 @@ struct Transform4 {
 struct GameObject {
     uint64_t id = 0;
     std::string name = "GameObject";
+    std::string tag;                           // what kind of thing it is, "Enemy". Several objects can have the same; case does not matter. See Scene::FindWithTag, and MainCamera below
+    bool HasTag(const std::string& t) const;
     bool active = true;
     bool destroyed = false;    // removed at the end of the frame
     Transform4 transform;
@@ -113,11 +125,15 @@ struct GameObject {
     std::vector<std::unique_ptr<GameObject>> children;
     std::vector<std::unique_ptr<Component>> components;
 
-    Affine4 World() const;
-    Mat4 WorldRotation() const;                // rotation only, ignores scale
-    void SetWorldPosition(const Vec4& p);
-    void SetWorldRotation(const Mat4& r);
-    bool ActiveInHierarchy() const;
+    // Its place in the scene. transform.position, .rotation and .scale are the same relative to the parent.
+    Vec4 WorldPosition() const; Mat4 WorldRotation() const; Vec4 WorldScale() const;
+    void SetWorldPosition(const Vec4& p); void SetWorldRotation(const Mat4& r); void SetWorldScale(const Vec4& s);
+    Affine4 World() const;                     // all three in one, to bring points from the object into the scene: World().Point(p)
+    // Where its right side, its top, its front and its fourth direction point in the scene.
+    Vec4 Right() const { return WorldRotation().Col(0); } Vec4 Up() const { return WorldRotation().Col(1); } Vec4 Forward() const { return WorldRotation().Col(2); } Vec4 Ana() const { return WorldRotation().Col(3); }
+    void Move(const Vec4& by) { SetWorldPosition(WorldPosition() + by); }
+    void Rotate(int plane, float degrees) { transform.rotation = Orthonormalize(transform.rotation * RotatePlane(plane, degrees * kDeg)); }       // around itself, in one of its own planes: XY, XW, ...
+    bool IsActiveInHierarchy() const; FORMERLY("IsActiveInHierarchy") bool ActiveInHierarchy() const { return IsActiveInHierarchy(); }
     bool IsDescendantOf(const GameObject* o) const;
 
     template <class T> T* Get() const {
@@ -142,10 +158,12 @@ struct Environment {
 };
 
 // The interface of a game while it runs, see UI.h. Lengths are in units of which a screen is 1080 high.
-struct UIState { float width = 1920, pixels = 1080, x = 0, y = 0; bool open = false, keys = false; uint64_t over = 0, held = 0, focus = 0; float wait = 0; };      // open: there is something to click. x, y: the pointer. keys: it is used without one
+struct UIState { float width = 1920, pixels = 1080, x = 0, y = 0; bool open = false, keys = false; uint64_t over = 0, held = 0, focus = 0; float wait = 0;      // open: there is something to click. x, y: the pointer. keys: it is used without one
+    uint64_t board = 0, worldOver = 0, worldHeld = 0; float boardX = 0, boardY = 0; bool ray = false; int hand = 1; Vec4 rayFrom, rayTo; };     // the same for a canvas in the scene, and the line from a controller to what it points at
 
 class Scene {
 public:
+    Scene() = default;
     std::string name = "Untitled";
     Environment env;
     std::vector<std::unique_ptr<GameObject>> roots;
@@ -153,14 +171,15 @@ public:
     // Runtime state, valid while playing.
     float time = 0;
     bool paused = false; float speed = 1;      // set by scripts: the game stands still, or runs slower or faster (0 to 10). A game with others ignores both; loading a scene resets them
-    bool Stopped() const; float Scaled(float dt) const;    // what these two make of the time of a frame
+    bool IsStopped() const; FORMERLY("IsStopped") bool Stopped() const { return IsStopped(); } float Scaled(float dt) const;    // what these two make of the time of a frame
     float clock = 0;                           // like time, but goes on while the game is paused, always at the same speed
     int score = 0;                             // kept when switching scenes
     std::map<std::string, float> globals;      // free-form values for scripts, also kept when switching scenes
     std::shared_ptr<ScriptRuntime> scripts;    // Lua state, created by the first script that starts
     bool hold = false;                         // physics waits during this frame, for example until the real room is known
     std::string nextScene;                     // see LoadScene
-    UIState ui; bool Playing() const { return gameInput && !ui.open; }      // Playing: the player walks and acts, no menu is open
+    UIState ui; bool IsPlaying() const { return gameInput && !ui.open; }      // IsPlaying: the player walks and acts, no menu is open
+    FORMERLY("IsPlaying") bool Playing() const { return IsPlaying(); }
     bool gameInput = false;                    // true when the game view has the mouse and keyboard
     std::shared_ptr<InputTracker> inputs;      // which actions are going on
     std::vector<std::string> hud;              // text lines, rebuilt by components every frame
@@ -168,11 +187,13 @@ public:
     std::shared_ptr<class NetSession> net;     // the game with other machines, if any; kept when switching scenes
     std::string file;                          // the name that LoadScene knows this scene by, set by whoever loads it
     int loads = 0;                             // how many times Load ran
+    bool begun = false;                        // the first Update has come, so the player is there
     // Events and timers for C++. Lua scripts share the events: event("name"):fire(...) there reaches On("name", ...) here, and the other way round.
     // They end by themselves together with the component they belong to.
     using Listener = std::function<void(const Json& /*arguments, a list*/)>;
     void On(const std::string& event, Component* who, Listener call);                       // like event("name") in Lua
     void On(const GameObject& o, const std::string& event, Component* who, Listener call);  // like object:event("name")
+    void Hear(const std::string& key, Component* who, Listener call);                      // any key of CallListeners; see Net::On
     void Fire(const std::string& event, const Json& arguments = Json::MakeArray());
     void Fire(const GameObject& o, const std::string& event, const Json& arguments = Json::MakeArray());
     void After(float seconds, Component* who, std::function<void()> call);
@@ -182,9 +203,17 @@ public:
     GameObject* Create(const std::string& name, GameObject* parent = nullptr);
     GameObject* Find(uint64_t id) const;
     GameObject* Find(const std::string& name) const;
+    std::vector<GameObject*> FindAll(const std::string& name) const;
+    GameObject* FindWithTag(const std::string& tag) const; std::vector<GameObject*> FindAllWithTag(const std::string& tag) const;
+    GameObject* MainCamera() const;            // the object whose Camera shows the game: the one with the tag MainCamera, or without that the first one. Null if there is none
+    static Scene* Current();                   // the scene that is being updated right now, or was last
+    void MakeCurrent(); ~Scene();
     GameObject* FindNear(const GameObject& from, const std::string& name) const;       // the same, but starts below and beside `from`, so that copies of a group find their own parts
     void ForEach(const std::function<void(GameObject&)>& f) const;   // depth first, all objects
     GameObject* SpawnPrefab(const std::string& prefab, const Vec4& position);      // a file in assets/prefabs, without its ending; null if there is none
+    GameObject* SpawnPrefab(const std::string& prefab, const Vec4& position, const Mat4& rotation);
+    GameObject* SpawnPrefab(const GameObject& original, const Vec4& position);        // a copy of an object as it is now, with everything below it. It is on, also when the original is off
+    GameObject* SpawnPrefab(const GameObject& original, const Vec4& position, const Mat4& rotation);
     void Destroy(GameObject& o) { o.destroyed = true; }
     void FlushDestroyed();
     bool Reparent(GameObject& o, GameObject* newParent);              // keeps the world position and rotation
@@ -213,7 +242,7 @@ private:
     bool Alive(uint64_t object, const Component* who) const; void RunTimers(float dt);
 };
 
-struct AssetReferences { std::vector<std::string> scenes, scripts, materials, textures, shaders, meshes, animations, states, sounds; };
+struct AssetReferences { std::vector<std::string> scenes, scripts, materials, textures, shaders, meshes, animations, states, sounds, prefabs; };
 AssetReferences ReferencesOf(const std::function<void(Visitor&)>& reflect);
 
 // A single Reflect() description to and from JSON, for assets that are not part of a scene.

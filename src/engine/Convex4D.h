@@ -13,12 +13,12 @@ struct ConvexShape {
     std::vector<std::pair<int, int>> edges;    // polytopes only
     std::vector<Plane> planes;
     float bound = 0;                           // radius around the local origin
-    Vec4 centroid, moment;                     // centre of mass, and mean squared distance from it per axis
+    Vec4 centroid, moment;                     // center of mass, and mean squared distance from it per axis
 };
 const ConvexShape* GetConvexShape(const std::string& mesh);   // nullptr if the mesh is not convex
 // Objects that are not convex, such as rings, as a set of convex parts with the mass of the whole. nullptr if the mesh has none.
 struct ConvexSet {
-    struct Part { ConvexShape shape; float round = 0; Vec4 centre; float reach = 0, inner = 0; };   // reach: a ball around centre that holds the part, inner: one inside it
+    struct Part { ConvexShape shape; float round = 0; Vec4 center; float reach = 0, inner = 0; };   // reach: a ball around center that holds the part, inner: one inside it
     std::vector<Part> parts; Vec4 centroid, moment; float bound = 0;
 };
 const ConvexSet* GetConvexSet(const std::string& mesh);

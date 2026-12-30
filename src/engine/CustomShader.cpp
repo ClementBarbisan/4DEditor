@@ -119,6 +119,7 @@ void Shaders::Fail(const std::string& name, const std::string& error, int line, 
     it->second.info.node = node;
     it->second.info.ok = false; it->second.info.error = error; it->second.info.line = line; LOG_ERROR("%s:%d: %s", FileName(name).c_str(), line, error.c_str());
 }
+void Shaders::Forget() { Cache().clear(); }
 bool Shaders::Refresh() {
     bool any = false; for (auto& e : Cache()) if (!e.second.live && TimeOf(e.first) != e.second.time) { Load(e.first, e.second); any = true; }
     return any;

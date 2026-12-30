@@ -1,5 +1,7 @@
 #pragma once
 // Segoe Fluent Icons / Segoe MDL2 Assets glyphs, both of which ship with Windows.
+#define ICON_LOCK "\uE72E"
+#define ICON_UNLOCK "\uE785"
 #define ICON_PLAY "\uE768"
 #define ICON_PAUSE "\uE769"
 #define ICON_STOP "\uE71A"
@@ -13,6 +15,7 @@
 #define ICON_DELETE "\uE74D"
 #define ICON_EYE "\uE890"
 #define ICON_CAMERA "\uE722"
+#define ICON_FLAG "\uE7C1"
 #define ICON_LIGHT "\uE706"
 #define ICON_SELECT "\uE8B0"
 #define ICON_MOVE "\uE7C2"

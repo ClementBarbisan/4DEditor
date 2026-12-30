@@ -243,7 +243,7 @@ float4 SlicePS(G2P i) : SV_Target {
     float4 N = normalize(i.n), slope = 0, image = 0;
 #ifdef SPRITE
     float2 at = i.uv * 2 - 1; float disc = length(at), shape = 1;
-    if (oTexture.w > 0.5) image = gImage.Sample(gImageSampler, i.uv); else shape = saturate((1 - disc) / max(oExtra.w, fwidth(disc)));
+    if (oTexture.w > 0.5) { image = gImage.Sample(gImageSampler, i.uv); if (oParticle.z > 0.5) image.rgb = ToLinear(saturate(image.rgb / max(image.a, 0.002))); } else shape = saturate((1 - disc) / max(oExtra.w, fwidth(disc)));
     N = float4(normalize(i.n.xyz - normalize(i.v) * sqrt(saturate(1 - disc * disc)) + 1e-6), 0);   // lit like a ball
     float4 V = float4(-normalize(i.v), 0); float2 particle = i.particle.xy;
 #else

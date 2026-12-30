@@ -11,11 +11,13 @@ const Json* Find(const std::string& name);                      // the prefab as
 void Forget();                                                  // reads files again
 std::vector<std::string> List();
 void Link(Json& object, const std::string& name);               // `object` is the contents of the prefab: makes it a copy
-void Unlink(Json& object);
+void Unpack(Json& object, bool completely);                     // `object` is a copy: makes it an ordinary object that looks the same. Prefabs inside the prefab become copies of their own, unless completely
 void Mark(Json& sceneOrObject);                                 // writes down what differs from the prefabs
 bool Sync(Json& sceneOrObject);                                 // brings everything else up to date; returns whether something changed
 struct Change { uint64_t part; std::string object, what; };     // what: "Collider/Radius", "position", "+Light", "-Light", "+object", "-object"
 std::vector<Change> Changes(const Json& object);                // of a marked copy
 void Revert(Json& object, const Change* only = nullptr);        // of a marked copy; all of them without `only`. Call Sync for the whole scene afterwards
 bool Write(const std::string& name, Json& object, std::string& error);         // makes the prefab like this copy, or a new one. Other prefabs that contain it follow
+bool Replace(const std::string& name, Json contents, std::string& error);      // the contents themselves, as the prefab editor has them: every object keeps its id, so that copies know their parts again
+bool Contains(const std::string& outer, const std::string& name);              // also when both are the same, or through others
 }

@@ -30,8 +30,8 @@ template <int N> struct ConvexHull {
             for (int i = 0; i < (int)p.size(); i++) { P e = Sub(p[i], p[start[0]]); for (auto& b : basis) { double q = Dot(e, b); for (int k = 0; k < N; k++) e[k] -= b[k] * q; } double l = std::sqrt(Dot(e, e)); if (l > best) { best = l; far = i; dir = e; } }
             if (far < 0) return false; for (double& x : dir) x /= best; basis.push_back(dir); start.push_back(far);
         }
-        P centre{}; for (int i : start) for (int k = 0; k < N; k++) centre[k] += p[i][k] / (N + 1);
-        auto add = [&](const std::array<int, N>& v) { Facet f{ v, Normal(p, v), 0 }; double l = std::sqrt(Dot(f.n, f.n)); if (l < 1e-300) return; for (double& x : f.n) x /= l; f.d = Dot(f.n, p[v[0]]); if (Dot(f.n, centre) > f.d) { for (double& x : f.n) x = -x; f.d = -f.d; } facets.push_back(f); };
+        P center{}; for (int i : start) for (int k = 0; k < N; k++) center[k] += p[i][k] / (N + 1);
+        auto add = [&](const std::array<int, N>& v) { Facet f{ v, Normal(p, v), 0 }; double l = std::sqrt(Dot(f.n, f.n)); if (l < 1e-300) return; for (double& x : f.n) x /= l; f.d = Dot(f.n, p[v[0]]); if (Dot(f.n, center) > f.d) { for (double& x : f.n) x = -x; f.d = -f.d; } facets.push_back(f); };
         for (int s = 0; s <= N; s++) { std::array<int, N> v; int k = 0; for (int i = 0; i <= N; i++) if (i != s) v[k++] = start[i]; add(v); }
         for (int i = 0; i < (int)p.size(); i++) {
             if (std::find(start.begin(), start.end(), i) != start.end()) continue;

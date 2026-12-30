@@ -12,6 +12,7 @@ std::string OpenSound();
 std::string SaveFile(const std::string& dir, const std::string& name);
 std::string PickFolder(const std::string& start);
 void Reveal(const std::string& folder);
+bool Recycle(const std::string& fileOrFolder, std::string& error);        // into the recycle bin
 void Launch(const std::string& exe);
 std::string Documents();
 bool StartEditor(const std::string& project, const std::string& scene = "");                             // another copy of this program

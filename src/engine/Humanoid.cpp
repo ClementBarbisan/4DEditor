@@ -57,7 +57,7 @@ Skeleton::HumanMap Human::Detect(const Skeleton& s) {
             if (isupper((unsigned char)c) && before && (!isupper((unsigned char)before) || next)) parts.emplace_back(); parts.back() += (char)tolower((unsigned char)c); before = c;
         }
         auto& w = words[i]; for (auto& p : parts) {
-            if (p.empty() || is(p, { "j", "bip", "bip01", "bip001", "biped", "valve", "valvebiped", "def", "org", "mixamorig", "rig", "c", "bone", "b", "jnt", "joint", "bn", "skel" })) continue;
+            if (p.empty() || is(p, { "j", "bip", "bip01", "bip001", "biped", "valve", "valvebiped", "def", "org", "mixamorig", "rig", "c", "bone", "b", "jnt", "joint", "bn", "skel", "m", "mid" })) continue;
             if (p == "l" || p == "left") { w.side = 1; continue; } if (p == "r" || p == "right") { w.side = 2; continue; }
             for (int side = 1; side < 3; side++) { const std::string t = side == 1 ? "left" : "right"; if (p.size() > t.size() && !p.compare(0, t.size(), t)) { w.side = side; p = p.substr(t.size()); } }
             w.text += p;
@@ -73,7 +73,8 @@ Skeleton::HumanMap Human::Detect(const Skeleton& s) {
     for (int k = 0; k < 2; k++) {
         const int side = k + 1, arm = k ? RightShoulder : LeftShoulder, leg = k ? RightThigh : LeftThigh;
         r[arm] = first(side, { "shoulder", "clavicle", "collar", "collarbone", "clav" }); r[arm + 2] = first(side, { "forearm", "lowerarm", "lowarm", "elbow", "armlower", "lowerarm01" }); r[arm + 3] = first(side, { "hand", "wrist", "palm" });
-        r[arm + 1] = first(side, { "upperarm", "uparm", "armupper", "bicep", "upperarm01" }); if (r[arm + 1] < 0) r[arm + 1] = first(side, { "arm" }); if (r[arm + 1] < 0) { r[arm + 1] = r[arm]; r[arm] = -1; }      // some call the upper arm a shoulder
+        r[arm + 1] = first(side, { "upperarm", "uparm", "armupper", "bicep", "upperarm01" }); if (const int blade = first(side, { "scapula" }); blade >= 0) { if (r[arm + 1] < 0) r[arm + 1] = r[arm]; r[arm] = blade; }      // Advanced Skeleton
+        if (r[arm + 1] < 0) r[arm + 1] = first(side, { "arm" }); if (r[arm + 1] < 0) { r[arm + 1] = r[arm]; r[arm] = -1; }      // some call the upper arm a shoulder
         if (r[arm + 2] < 0 && r[arm + 3] >= 0 && r[arm + 1] >= 0 && s.bones[r[arm + 3]].parent == r[arm + 1]) { r[arm + 2] = r[arm + 3]; r[arm + 3] = -1; }                                                     // arms of two bones
         r[leg] = first(side, { "thigh", "upleg", "upperleg", "legupper", "thigh01" }); r[leg + 1] = first(side, { "shin", "calf", "lowerleg", "lowleg", "knee", "leglower", "calf01" });
         const int plain = first(side, { "leg" }); if (r[leg] < 0) r[leg] = plain; else if (r[leg + 1] < 0) r[leg + 1] = plain; if (r[leg] < 0) { r[leg] = first(side, { "hip" }); }
@@ -222,6 +223,7 @@ REGISTER_COMPONENT(Humanoid, "Animation");
 REGISTER_COMPONENT(BoneAttachment, "Animation");
 static const Model* HumanModel(const GameObject& o) { auto* r = o.Get<MeshRenderer>(); if (!r) return nullptr; auto* m = Models::Find(r->mesh); return m && m->Moves() && Is(m->skeleton) ? m : nullptr; }
 GameObject* FigureOf(GameObject& o) { if (HumanModel(o)) return &o; for (auto& c : o.children) if (!c->destroyed) if (auto* f = FigureOf(*c)) return f; return nullptr; }
+bool FacesBack(GameObject& o) { auto* f = FigureOf(o); if (!f) return false; const Skeleton& s = HumanModel(*f)->skeleton; return (Transpose(o.WorldRotation()) * (f->WorldRotation() * (s.place.m * RigOf(s).axes.Col(2)))).z < 0; }
 bool BonePlace(GameObject& o, int bone, Vec4& at) {
     auto* m = HumanModel(o); if (!m || bone < 0 || m->skeleton.human[bone] < 0) return false; auto* a = o.Get<Animator>(); const size_t i = (size_t)m->skeleton.human[bone];
     const Affine4 now = a && a->bones.size() == m->skeleton.bones.size() ? a->bones[i] : m->skeleton.place * Places(m->skeleton, m->skeleton.Rest())[i]; at = o.World().Point(now.t); return true;
@@ -232,13 +234,14 @@ void Humanoid::Reflect(Visitor& v) {
 }
 void Humanoid::Start(Scene&) { known = false; velocity = {}; inAir = 0; auto* a = owner->Get<Animator>(); if (!a) { a = owner->Add<Animator>(); a->playOnStart = false; } if (automatic) a->inPlace = true; if (!HumanModel(*owner)) LOG_ERROR("Humanoid on '%s': the model on this object is no humanoid", owner->name.c_str()); }
 void Humanoid::Update(Scene& s, float dt) {
-    if (dt <= 0) return; auto follow = [&](Goal& g, const std::string& name) { if (!g.set) { GameObject* o = name.empty() ? nullptr : s.Find(name); g.on = o != nullptr; if (o) g.at = o->World().t; } const float to = g.on ? amount : 0; g.part += std::clamp(to - g.part, -dt * 4, dt * 4); };
+    if (dt <= 0) return; auto follow = [&](Goal& g, const std::string& name) { if (!g.set) { GameObject* o = name.empty() ? nullptr : s.Find(name); g.on = o != nullptr; if (o) g.at = o->WorldPosition(); } const float to = g.on ? amount : 0; g.part += std::clamp(to - g.part, -dt * 4, dt * 4); };
     follow(look, lookAt); for (int k = 0; k < 2; k++) follow(hands[k], hold[k]);
     auto* a = owner->Get<Animator>(); const Model* m = HumanModel(*owner); if (!a || !m || !automatic) { known = false; return; }
     const Affine4 world = owner->World(); if (!known) { last = world.t; known = true; } const Vec4 up = Normalize(world.m.Col(1)); const float tall = Length(world.m.Col(1)); Vec4 v = (world.t - last) / dt; last = world.t; if (Length(v) > 100) v = {};      // a jump through a portal is no run
     GameObject* top = owner; while (top->parent) top = top->parent; QueryFilter f; f.ignore = { top }; RayHit hit; const float down = tall * (0.5f * (m->high.y - m->low.y) + 0.12f) + 0.1f; const bool ground = Raycast(s, world.Point((m->low + m->high) * 0.5f), -up, down, hit, 0, f);
     if (ground && hit.object) if (auto* b = hit.object->Get<Rigidbody>()) v -= b->velocity;
-    inAir = ground ? 0 : inAir + dt; v = v - up * Dot(v, up); velocity = Lerp(velocity, v, 1 - std::exp(-dt * 12)); const float fast = Length(velocity);
+    // Gliding along W is not walking: nobody sees where the legs would go.
+    inAir = ground ? 0 : inAir + dt; v = v - up * Dot(v, up); if (const Vec4 ana = Normalize(world.m.Col(3)); Length(ana) > 0.5f) v = v - ana * Dot(v, ana); velocity = Lerp(velocity, v, 1 - std::exp(-dt * 12)); const float fast = Length(velocity);
     if (!a->states.empty()) return;            // the animation states decide
     // What a script or the Animator plays goes first, until it ends.
     if (!a->body.layers.empty()) if (auto& l = a->body.layers.back(); l.playing && l.clip != idle && l.clip != walk && l.clip != run && l.clip != air) return;
@@ -267,7 +270,8 @@ bool AttachToBone(Scene& s, GameObject& o, GameObject& model, int bone, bool jum
     if (jump) o.SetWorldPosition(BonePlaces(model)[bone].t); return true;
 }
 void DetachFromBone(GameObject& o) { o.components.erase(std::remove_if(o.components.begin(), o.components.end(), [](auto& c) { return dynamic_cast<BoneAttachment*>(c.get()) != nullptr; }), o.components.end()); }
-bool ReleaseFromBone(Scene& s, GameObject& o) {
+bool ReleaseFromBone(Scene& s, GameObject& o) { return DetachFromBone(s, o); }
+bool DetachFromBone(Scene& s, GameObject& o) {
     auto* b = o.Get<BoneAttachment>(); if (!b) return false; if (auto* r = o.Get<Rigidbody>(); r && b->fell) { r->kinematic = false; r->velocity = {}; r->angular = {}; } if (auto* c = o.Get<Collider>(); c && b->pushed) c->isTrigger = false; o.Remove(*b); s.Reparent(o, nullptr); return true;
 }
 int BoneAttachment::Find(const Skeleton& s) const { if (other.empty()) return s.human[std::clamp(bone, 0, Count - 1)]; for (size_t i = 0; i < s.bones.size(); i++) if (s.bones[i].name == other) return (int)i; return -1; }

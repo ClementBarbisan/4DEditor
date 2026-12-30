@@ -7,7 +7,9 @@ namespace Actions { struct Map; }
 bool RenderGame(Renderer& r, RenderTarget& t, const Scene& scene, int w, int h);   // false when the scene has no camera
 // VR: draws both eyes and prepares the text panel. Call FinishVR once per frame, after ImGui has been drawn.
 void RenderVR(Renderer& r, Scene& scene, const std::string& message = "");   // the message replaces the scene's own text
-void FinishVR(Renderer& r);
+void FinishVR(Renderer& r);                   // also draws the interface in the scene, so call it without VR too
+void PrepareBoards(Renderer& r, const Scene& scene, const Camera4& view, int height);      // before a view of the scene that is `height` pixels high is drawn
+void FinishBoards(Renderer& r);                // what FinishVR does for them, where there is no VR
 void DrawTestRoom(ImDrawList* dl, ImVec2 pos, ImVec2 size, int eye, ImVec2 a, ImVec2 b);
 void MirrorVR(ImDrawList* dl, ImVec2 pos, ImVec2 size);      // what the headset shows, for the window on the PC
 bool NetMenu(Scene& scene, ImVec2 button);      // hosting, joining and leaving, for the menu of a game; true when a game was joined or hosted

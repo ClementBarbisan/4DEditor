@@ -34,7 +34,8 @@ Heard Hear(const Listener& l, const SoundParams& p);                    // witho
 
 // `scene` and `object` say to whom a sound belongs. Sounds without a scene (previews in the editor) go on while the game is paused.
 uint64_t Play(std::shared_ptr<const SoundClip> clip, const SoundParams& p, const Scene* scene = nullptr, uint64_t object = 0, float fadeIn = 0);
-bool Playing(uint64_t id);                                              // false from the moment it is told to stop
+bool IsPlaying(uint64_t id);                                              // false from the moment it is told to stop
+FORMERLY("IsPlaying") inline bool Playing(uint64_t id) { return IsPlaying(id); }
 bool Get(uint64_t id, SoundParams& p); void Set(uint64_t id, const SoundParams& p);
 float Position(uint64_t id);                                            // seconds into the file
 void Stop(uint64_t id, float fade = 0); void StopObject(const Scene* scene, uint64_t object, float fade = 0);

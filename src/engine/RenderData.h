@@ -15,13 +15,14 @@ struct DrawItem {
     float worldRadius = 0;
     const ParticleSystem* particles = nullptr;     // drawn instead of `mesh`, which is then empty
     bool outline = true; Vec4 tint{ 1, 1, 1, 1 }; float age = 0, random = 0;
+    bool board = false; Vec4 right, up;            // a picture of the interface in the scene: one quad, from its middle to its edges. `particles` is then an empty system
 };
 
 enum class ViewMode { Slice, Projection, Both };   // cross-section, 4D wireframe, or the two combined
 
 struct RenderOptions {
     ViewMode mode = ViewMode::Slice;
-    bool grid = false, shadows = true, sky = true;
+    bool grid = false, shadows = true, sky = true, lamp = false;      // lamp: some light where the scene has no directional one, to look at a prefab
     float ghostOpacity = 0, ghostRange = 4;        // outlines of off-slice objects
     float wireThickness = 1.6f;
     float time = 0;                                // seconds, for shaders
@@ -43,7 +44,7 @@ struct ObjectData {
     Vec4 offset, scale, color, color2, emissive, material, wire, wireColor, texture, textureOffset, extra, particle;
 };
 struct PropertyData { Vec4 v[Shaders::kMaxProperties]; };
-struct SpriteData { Vec4 centre, x, y, tint, size; };
+struct SpriteData { Vec4 center, x, y, tint, size; };
 
 namespace RenderData {
 constexpr int kShadowSize = 2048;

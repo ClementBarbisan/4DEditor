@@ -35,32 +35,31 @@ void Editor::SetTexture(GameObject& o, const std::string& texture) {
 }
 
 // Copies an image into the project and returns its name there; empty if it is not usable.
-std::string Editor::ImportImage(const std::string& path) {
-    Image im; std::error_code ec; fs::path from = fs::u8path(path), dir = fs::u8path(assetDir + "/textures");
+std::string Editor::ImportImage(const std::string& path, const std::string& folder) {
+    Image im; std::error_code ec; fs::path from = fs::u8path(path), base = fs::u8path(assetDir + "/textures"), dir = folder.empty() ? base : fs::u8path(folder);
     if (!Assets::IsImage(path)) { LOG_WARN("%s is not a supported image (png, jpg, bmp, gif, tif)", path.c_str()); return ""; }
     if (!LoadImageFile(path, im, 64)) { LOG_ERROR("Could not read the image %s", path.c_str()); return ""; }
-    fs::path rel = fs::weakly_canonical(from, ec).lexically_relative(fs::weakly_canonical(dir, ec));
+    fs::path rel = fs::weakly_canonical(from, ec).lexically_relative(fs::weakly_canonical(base, ec));
     if (!rel.empty() && rel.begin()->u8string() != "..") return rel.generic_u8string();            // already part of the project
     fs::path to = dir / from.filename();
     for (int i = 2; fs::exists(to, ec); i++) to = dir / fs::u8path(from.stem().u8string() + " " + std::to_string(i) + from.extension().u8string());
     fs::create_directories(dir, ec); fs::copy_file(from, to, ec);
     if (ec) { LOG_ERROR("Could not copy %s: %s", path.c_str(), ec.message().c_str()); return ""; }
-    LOG_INFO("Imported %s", to.filename().u8string().c_str()); projectDir = assetDir + "/textures";
-    return to.filename().u8string();
+    LOG_INFO("Imported %s", to.filename().u8string().c_str()); projectDir = dir.generic_u8string(); projectFile = to.generic_u8string();
+    return to.lexically_relative(base).generic_u8string();
 }
 // Turns a sound file into one that the engine plays on every platform. Long ones are stored in a quarter of the space.
-std::string Editor::ImportSound(const std::string& path) {
-    std::error_code ec; const fs::path from = fs::u8path(path), dir = fs::u8path(assetDir + "/sounds"); SoundClip c; std::string error;
+std::string Editor::ImportSound(const std::string& path, const std::string& folder) {
+    std::error_code ec; const fs::path from = fs::u8path(path), base = fs::u8path(assetDir + "/sounds"), dir = folder.empty() ? base : fs::u8path(folder); SoundClip c; std::string error;
     if (!ReadSoundFile(path, c, error)) { LOG_ERROR("Could not import %s: %s", path.c_str(), error.c_str()); return ""; }
-    const fs::path rel = fs::weakly_canonical(from, ec).lexically_relative(fs::weakly_canonical(dir, ec)); if (auto same = rel; !rel.empty() && rel.begin()->u8string() != ".." && _stricmp(rel.extension().u8string().c_str(), ".wav") == 0) return same.replace_extension().generic_u8string();
+    const fs::path rel = fs::weakly_canonical(from, ec).lexically_relative(fs::weakly_canonical(base, ec)); if (auto same = rel; !rel.empty() && rel.begin()->u8string() != ".." && _stricmp(rel.extension().u8string().c_str(), ".wav") == 0) return same.replace_extension().generic_u8string();
     fs::create_directories(dir, ec); fs::path to = dir / fs::u8path(from.stem().u8string() + ".wav"); for (int i = 2; fs::exists(to, ec); i++) to = dir / fs::u8path(from.stem().u8string() + " " + std::to_string(i) + ".wav");
     if (!WriteTextFile(to.generic_u8string(), Sounds::WriteWav(c, c.Length() > 10))) { LOG_ERROR("Could not write %s", to.u8string().c_str()); return ""; }
-    LOG_INFO("Imported the sound %s, %.1f seconds", to.stem().u8string().c_str(), c.Length()); projectDir = assetDir + "/sounds"; return to.stem().u8string();
+    LOG_INFO("Imported the sound %s, %.1f seconds", to.stem().u8string().c_str(), c.Length()); projectDir = dir.generic_u8string(); projectFile = to.generic_u8string(); return to.lexically_relative(base).replace_extension().generic_u8string();
 }
 void Editor::PreviewSound(const std::string& name) {      // the same sound again: stop
-    const bool same = previewedSound == name && Audio::Playing(previewVoice); Audio::Stop(previewVoice, 0.05f); previewVoice = 0; previewedSound = name; if (!same) previewVoice = Audio::Play(Sounds::Find(name), {});
+    const bool same = previewedSound == name && Audio::IsPlaying(previewVoice); Audio::Stop(previewVoice, 0.05f); previewVoice = 0; previewedSound = name; if (!same) previewVoice = Audio::Play(Sounds::Find(name), {});
 }
-void Editor::ImportFiles(const std::vector<std::string>& paths) { for (auto& p : paths) if (IsModelFile(p)) OpenImportModel(p); else if (IsSoundFile(p)) ImportSound(p); else ImportImage(p); }
 
 // ---------------------------------------------------------------- editing, with undo
 

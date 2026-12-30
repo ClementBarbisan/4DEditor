@@ -79,6 +79,7 @@ bool Materials::Create(const std::string& name, const Surface& s) {
     fs::create_directories(FileOf(name).parent_path(), ec); Cache().erase(name);
     return WriteTextFile(FileOf(name).u8string(), Text(s));
 }
+void Materials::Forget() { Cache().clear(); Before().clear(); }
 void Materials::Refresh() {
     for (auto& e : Cache()) {
         std::error_code ec; auto t = fs::last_write_time(FileOf(e.first), ec); if (ec) t = {};

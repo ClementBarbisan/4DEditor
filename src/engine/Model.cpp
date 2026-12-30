@@ -168,8 +168,8 @@ Mesh4D Model::Build(int only, ModelRig* rig) const {
 
 void ModelRig::Apply(const std::vector<std::vector<Affine4>>& joints, Mesh4D& out) const {
     static uint64_t versions = 0; out.version = ++versions; const size_t n = corners.size(); const bool one = joints.size() < stations.size();
-    std::vector<Vec4> p(one ? n : n * stations.size()), normal(p.size()), centre(one ? 1 : stations.size()), core(body ? p.size() : 0);
-    for (size_t k = 0; k < centre.size(); k++) {
+    std::vector<Vec4> p(one ? n : n * stations.size()), normal(p.size()), center(one ? 1 : stations.size()), core(body ? p.size() : 0);
+    for (size_t k = 0; k < center.size(); k++) {
         // Bones move the 3D points. The ends along W shrink towards the middle of the model, wherever that went.
         Affine4 mixed; Mat4 turn; const Skeleton::Weight* before = nullptr; Vec4 sum;
         for (size_t i = 0; i < n; i++) {
@@ -179,9 +179,9 @@ void ModelRig::Apply(const std::vector<std::vector<Affine4>>& joints, Mesh4D& ou
             }
             p[k * n + i] = mixed.Point(c.p); if (body) core[k * n + i] = mixed.Point(c.core); normal[k * n + i] = c.n.w != 0 ? c.n : Normalize(turn * c.n); if (i < surface) sum += p[k * n + i] - c.p;
         }
-        centre[k] = sum / (float)std::max(surface, 1u);
+        center[k] = sum / (float)std::max(surface, 1u);
     }
-    auto place = [&](const From& f, const Vec4*& q) { const size_t k = one ? 0 : f.station; q = &p[k * n + f.corner]; return centre[k]; };
+    auto place = [&](const From& f, const Vec4*& q) { const size_t k = one ? 0 : f.station; q = &p[k * n + f.corner]; return center[k]; };
     auto inner = [&](const Vec4* q, const Vec4& c) { return body ? core[q - p.data()] - c : Vec4(); };
     out.radius = 0; out.halfExtent = {};
     for (size_t i = 0; i < verts.size(); i++) {

@@ -5,6 +5,7 @@
 #include "Platform.h"
 #include "../engine/Components.h"
 #include "../engine/Log.h"
+#include <algorithm>
 #include <filesystem>
 #include <imgui.h>
 
@@ -17,13 +18,35 @@ void Editor::OpenModel(const std::string& name) { modelFiles.push_back("\n" + na
 bool Editor::ImportModelFile(const std::string& path, bool place, bool falls) {
     std::string name, notes, error; const ModelOptions o{ modelShape, modelThickness, modelTwist, modelTriangles, modelParts };
     if (!ImportModel(path, o, name, notes, error)) { modelProblem = error; LOG_ERROR("%s could not be imported: %s", path.c_str(), error.c_str()); return false; }
-    LOG_INFO("Imported the model '%s'. %s", name.c_str(), notes.c_str()); projectDir = assetDir + "/models";
+    LOG_INFO("Imported the model '%s'. %s", name.c_str(), notes.c_str()); modelLearner = name; projectDir = assetDir + "/models";
     if (place && play == Play::Stopped) if (auto* g = AddModel(name, nullptr)) { if (falls) g->Add<Rigidbody>(); Select(g->id); Changed(); }
     return true;
 }
 
+// Which movements the file in front holds, and who could learn them.
+void Editor::LookAtModelFile() {
+    const std::string& file = modelFiles.front(); if (modelRead == file) return; modelRead = file; static MovementFile found; found = {}; modelMoves = nullptr; modelOnlyMoves = false; modelLearners.clear(); std::string why; if (file[0] == '\n' || !ReadMovements(file, found, why)) return;
+    modelMoves = &found; modelOnlyMoves = !found.body; for (auto& n : Models::List()) if (auto* m = Models::Find(n); m && CanLearn(*m, found)) modelLearners.push_back(n); const auto has = [&](const std::string& n) { return std::find(modelLearners.begin(), modelLearners.end(), n) != modelLearners.end(); };
+    for (auto* o = Primary(); o; o = o->parent) if (auto* r = o->Get<MeshRenderer>()) if (const std::string n = r->mesh.substr(0, r->mesh.find('#')); has(n)) { modelLearner = n; break; }
+    if (!has(modelLearner)) modelLearner = modelLearners.empty() ? "" : modelLearners[0];
+}
+void Editor::MovementsDialog() {
+    const char* title = "Animations"; if (!ImGui::IsPopupOpen(title)) { ImGui::OpenPopup(title); modelProblem.clear(); } ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f)); if (!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+    const float em = ImGui::GetFontSize(); const std::string file = modelFiles.front(); const auto& f = *modelMoves; const bool human = Human::Is(f.skeleton); bool close = false; ImGui::Text("%s", std::filesystem::u8path(file).filename().u8string().c_str()); ImGui::PushTextWrapPos(em * 26);
+    std::string list; for (size_t i = 0; i < f.names.size() && i < 12; i++) list += (i ? ", " : "") + f.names[i]; if (f.names.size() > 12) list += " and " + std::to_string(f.names.size() - 12) + " more"; ImGui::TextDisabled("%s: %s", f.names.size() == 1 ? "Animation" : "Animations", list.c_str()); ImGui::Spacing();
+    if (modelLearners.empty()) ImGui::TextUnformatted(human ? "These are movements of a human body, and this project has no humanoid yet." : "No model of this project has these bones. Import the model that the animations were made for first."); ImGui::PopTextWrapPos();
+    if (!modelLearners.empty()) { ImGui::SetNextItemWidth(em * 16); if (ImGui::BeginCombo("Add them to", modelLearner.c_str())) { for (auto& n : modelLearners) if (ImGui::Selectable(n.c_str(), n == modelLearner)) modelLearner = n; ImGui::EndCombo(); } ImGui::SetItemTooltip(human ? "All humanoids can use them then, under a name such as %s/%s" : "The models with the same bones", modelLearner.c_str(), f.names[0].c_str()); }
+    if (f.body && ImGui::Checkbox("Only the animations", &modelOnlyMoves)) close = false;
+    if (!modelProblem.empty()) { ImGui::PushTextWrapPos(em * 26); ImGui::TextColored(ImVec4(1, 0.5f, 0.4f, 1), "%s", modelProblem.c_str()); ImGui::PopTextWrapPos(); } ImGui::Spacing();
+    auto teach = [&](const std::string& path) { std::string notes, error; if (AddMovements(path, modelLearner, notes, error)) { LOG_INFO("%s: %s Choose them in its Animator.", modelLearner.c_str(), notes.c_str()); return true; } modelProblem = error; LOG_ERROR("%s: %s", path.c_str(), error.c_str()); return false; };
+    ImGui::BeginDisabled(play != Play::Stopped); bool one = false, all = false; if (modelLearners.empty()) { if (human && ImGui::Button("Add a Mannequin")) { std::string n, e; if (MakeMannequin(n, e)) { modelLearner = n; one = true; } else modelProblem = e; } } else one = ImGui::Button("Add");
+    if (modelFiles.size() > 1 && !modelLearners.empty()) { ImGui::SameLine(); all = ImGui::Button(("Add All " + std::to_string(modelFiles.size())).c_str()); ImGui::SetItemTooltip("Also those of the other files that you dropped. Files that hold a model as well are asked about one by one, unless you chose only the animations for this one."); } ImGui::EndDisabled(); ImGui::SameLine();
+    if (one) close = teach(file); if (all) { std::vector<std::string> left; for (auto& p : modelFiles) { MovementFile other; std::string e; if (p[0] == '\n' || (p != file && (!ReadMovements(p, other, e) || (other.body && !f.body)))) left.push_back(p); else teach(p); } modelFiles = std::move(left); modelFiles.insert(modelFiles.begin(), file); close = true; }
+    if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape)) close = true; if (close) { projectDir = one || all ? assetDir + "/models" : projectDir; modelFiles.erase(modelFiles.begin()); modelRead.clear(); ImGui::CloseCurrentPopup(); } else if (!modelOnlyMoves) ImGui::CloseCurrentPopup(); ImGui::EndPopup();
+}
+
 void Editor::ModelDialog() {
-    if (modelFiles.empty()) return;
+    if (modelFiles.empty()) return; LookAtModelFile(); if (modelMoves && modelOnlyMoves) { MovementsDialog(); return; }
     const std::string file = modelFiles.front(); const bool change = file[0] == '\n'; const std::string name = change ? file.substr(1) : std::filesystem::u8path(file).filename().u8string();
     const char* title = "3D Model to 4D"; if (!ImGui::IsPopupOpen(title)) { ImGui::OpenPopup(title); modelProblem.clear(); if (auto* m = change ? Models::Find(name) : nullptr) { modelShape = m->shape; modelThickness = m->thickness; modelTwist = m->twist; } }
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f)); if (!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
@@ -37,6 +60,7 @@ void Editor::ModelDialog() {
         ImGui::DragInt("Collision parts", &modelParts, 0.1f, 1, 32, "%d", ImGuiSliderFlags_AlwaysClamp); ImGui::SetItemTooltip("For collisions the model is divided into up to this many convex parts. More follow hollows better, and cost more time.");
         ImGui::Checkbox("Put it into the scene", &modelPlace); ImGui::SameLine(); ImGui::BeginDisabled(!modelPlace); ImGui::Checkbox("It can fall", &modelFalls); ImGui::EndDisabled();
     }
+    if (modelMoves) { ImGui::Checkbox("Only the animations", &modelOnlyMoves); ImGui::SetItemTooltip("Leaves the model out, and teaches its %d animations to another one of the project", (int)modelMoves->names.size()); }
     ImGui::PopItemWidth(); if (!modelProblem.empty()) { ImGui::PushTextWrapPos(em * 26); ImGui::TextColored(ImVec4(1, 0.5f, 0.4f, 1), "%s", modelProblem.c_str()); ImGui::PopTextWrapPos(); } ImGui::Spacing();
     bool close = false; ImGui::BeginDisabled(change && play != Play::Stopped);
     if (ImGui::Button(change ? "Apply" : "Import")) {
@@ -44,5 +68,5 @@ void Editor::ModelDialog() {
         else if (auto* m = Models::Find(name)) { Model copy = *m; copy.shape = modelShape; copy.thickness = modelThickness; copy.twist = modelTwist; close = Models::Write(name, copy, modelProblem); } else modelProblem = "The model could not be read.";
     }
     ImGui::EndDisabled(); if (change) { ImGui::SameLine(); if (ImGui::Button("Humanoid...")) { OpenRig(name); close = true; } ImGui::SetItemTooltip("Give the figure bones, choose what they are, and try out movements"); } ImGui::SameLine(); if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape)) close = true;
-    if (close) { modelFiles.erase(modelFiles.begin()); ImGui::CloseCurrentPopup(); } ImGui::EndPopup();
+    if (close) { modelFiles.erase(modelFiles.begin()); modelRead.clear(); ImGui::CloseCurrentPopup(); } else if (modelOnlyMoves) ImGui::CloseCurrentPopup(); ImGui::EndPopup();
 }

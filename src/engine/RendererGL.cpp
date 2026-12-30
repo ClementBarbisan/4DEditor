@@ -78,7 +78,7 @@ void Renderer::BindTextures(const Program& p, bool pixelated) {
     for (size_t i = 0; i < p.samplers.size(); i++) { auto& s = p.samplers[i]; glActiveTexture(GL_TEXTURE0 + (GLenum)i); glBindTexture(GL_TEXTURE_2D, bound[s.t] ? bound[s.t] : white); glBindSampler((GLuint)i, samplers[s.t == 4 || s.t == 5 ? Nearest : s.s == 0 ? Compare : s.s == 2 ? Clamp : pixelated ? Pixelated : Smooth]); }
 }
 TextureView Renderer::Texture(const std::string& name) {
-    if (name.empty()) return {}; auto f = textures.find(name); if (f != textures.end()) return f->second;
+    if (name.empty()) return {}; if (name[0] == '@') { auto p = pictures.find(name); return p == pictures.end() ? TextureView() : p->second; } auto f = textures.find(name); if (f != textures.end()) return f->second;
     TextureView v; Image im; if (Assets::SafeName(name) && LoadImageFile(Assets::Root() + "/textures/" + name, im)) {
         int levels = 1; while (std::max(im.width, im.height) >> levels) levels++; v.width = im.width; v.height = im.height;
         for (GLuint* t : { &v.color, &v.raw }) { glGenTextures(1, t); glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, *t); glTexStorage2D(GL_TEXTURE_2D, levels, t == &v.color ? GL_SRGB8_ALPHA8 : GL_RGBA8, im.width, im.height); glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, im.width, im.height, GL_RGBA, GL_UNSIGNED_BYTE, im.rgba.data()); glGenerateMipmap(GL_TEXTURE_2D); }
@@ -106,7 +106,7 @@ void Renderer::Resize(RenderTarget& t, int w, int h) {
 }
 
 const Surface& Renderer::Visible(const DrawItem& it) {
-    const Surface& s = it.material->Look(); bool lost = !s.texture.empty() && !Texture(s.texture).color;
+    const Surface& s = it.material->Look(); bool lost = !s.texture.empty() && s.texture[0] != '@' && !Texture(s.texture).color;
     if (!lost && !s.shader.empty()) lost = !Shaders::Find(s.shader) || !Has(s.shader + (Clipped(s) ? "|clipped" : "") + (it.particles ? "|sprite" : "")); return lost ? Materials::Missing() : s;
 }
 const Renderer::Slot& Renderer::Cut(size_t index, const DrawItem& it, const Camera4& cam) {

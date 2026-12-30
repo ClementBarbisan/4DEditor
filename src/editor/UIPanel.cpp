@@ -41,6 +41,12 @@ void Editor::UIMenu(GameObject* parent, const std::function<void(GameObject*)>& 
     if (ImGui::MenuItem("Slider")) { auto* o = make("Slider", parent); Element<UISlider>(o, middle, 0, 0); done(o); }
     if (ImGui::MenuItem("Switch")) { auto* o = make("Switch", parent); Element<UIToggle>(o, middle, 0, 0); done(o); }
     if (ImGui::MenuItem("W Radar")) { auto* o = make("W Radar", parent); o->Add<UIRadar>(); done(o); } ImGui::SetItemTooltip("A map of what is near the player along W: kata on the left, ana on the right, ahead at the top");
+    ImGui::SeparatorText("In the world");
+    if (ImGui::MenuItem("Canvas")) {
+        auto* o = make("Canvas", parent); if (!parent) { const Camera4 cam = SceneCamera(); Vec4 ahead = cam.basis.Col(2); o->SetWorldPosition(cam.pos + ahead * 4.0f); ahead.y = 0; ahead -= cam.basis.Col(3) * Dot(ahead, cam.basis.Col(3)); if (Dot(ahead, ahead) > 1e-3f) { ahead = Normalize(ahead); Mat4 turn = cam.basis; turn.SetCol(2, ahead); turn.SetCol(1, Axis(1)); if (std::fabs(cam.basis.Col(0).y) < 1e-3f && std::fabs(cam.basis.Col(3).y) < 1e-3f) o->SetWorldRotation(Orthonormalize(turn)); } } else o->transform.position = { 0, 2, 0, 0 };
+        o->Add<UICanvas>(); auto* w = make("Window", o); Element<UIPanel>(w, middle, 0, 0, 0, 0); auto* t = Element<UIText>(make("Title", w), UIElement::Top, 0, 60, 900, 120); t->text = "Hello"; t->size = 90; t->align = 1; auto* b = Element<UIButton>(make("Button", w), UIElement::Bottom, 0, -70, 500, 130); b->text = "Click me"; b->size = 60; done(o);
+    }
+    ImGui::SetItemTooltip("A surface in the scene, for signs, screens and menus that float in the world. What you put below it in the Hierarchy is shown on it.");
     ImGui::SeparatorText("Ready to use");
     if (ImGui::MenuItem("Health Bar")) { auto* o = make("Health Bar", parent); auto* b = Element<UIBar>(o, UIElement::BottomLeft, 40, -40); b->value = "health"; b->amount = b->max = 100; b->text = "Health"; done(o); }
     ImGui::SetItemTooltip("Shows the game's value \"health\", from 0 to 100. Scripts change it: game.health = 80");

@@ -3,11 +3,18 @@
 #include "../engine/Model.h"
 #include "../engine/Convex4D.h"
 #include "../engine/Script.h"
+#include "../engine/Prefabs.h"
+#include "../engine/Assets.h"
+#include "../engine/Log.h"
 #include "Icons.h"
+#include "ObjectTools.h"
 #include "Widgets.h"
+#include "imgui_internal.h"
 #include "../engine/CustomShader.h"
 #include "Platform.h"
 #include "../game/Behaviours.h"
+#include <filesystem>
+#include <set>
 
 namespace {
 const char* const kAxisName[4] = { "X", "Y", "Z", "W" };
@@ -19,18 +26,32 @@ struct InspectorVisitor : Visitor {
     std::function<std::vector<std::string>()> sceneNames;
     std::function<TextureView(const std::string&)> image; std::function<std::string(const std::string&)> importImage;
     std::function<void(const std::string&)> editScript; std::function<void()> newScript; std::function<void(bool, bool)> newShader;
+    std::set<std::string> differs;             // fields that the selected objects do not have in common
     void Label(const char* n) {
-        ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(n);
+        ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::AlignTextToFramePadding(); if (differs.count(n)) { ImGui::TextColored(ImVec4(1, 0.8f, 0.4f, 1), "%s", n); ImGui::SetItemTooltip("The selected objects differ here. A change sets all of them."); } else ImGui::TextUnformatted(n);
         ImGui::TableNextColumn(); ImGui::SetNextItemWidth(-FLT_MIN); ImGui::PushID(n);
     }
     void End(bool c) { changed |= c; ImGui::PopID(); }
-    void Float(const char* n, float& v, float speed, float min, float max) override { Label(n); End(ImGui::DragFloat("##v", &v, speed, min, max, "%.3g", ImGuiSliderFlags_AlwaysClamp)); }
+    // Numbers also change by dragging their name, which leaves more room for the mouse than the field.
+    bool NameDrag(const char* n, ImGuiDataType type, void* v, float speed, const void* min, const void* max, const char* format, ImGuiSliderFlags flags) {
+        ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::PushID(n); const ImVec2 p = ImGui::GetCursorScreenPos(); ImGui::InvisibleButton("name", ImVec2(std::max(ImGui::GetContentRegionAvail().x, 4.0f), ImGui::GetFrameHeight()));
+        const ImGuiID id = ImGui::GetItemID(); const bool lit = ImGui::IsItemHovered() || ImGui::IsItemActive(), mixed = differs.count(n) > 0; if (lit) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+        const bool c = ImGui::DragBehavior(id, type, v, speed, min, max, format, flags); if (c) ImGui::MarkItemEdited(id);
+        if (mixed) ImGui::SetItemTooltip("The selected objects differ here. A change sets all of them.");
+        const ImVec2 q(ImGui::GetItemRectMax()); ImGui::PushClipRect(p, q, true); ImGui::GetWindowDrawList()->AddText(ImVec2(p.x, p.y + ImGui::GetStyle().FramePadding.y), mixed ? IM_COL32(255, 204, 102, 255) : lit ? IM_COL32_WHITE : ImGui::GetColorU32(ImGuiCol_Text), n, ImGui::FindRenderedTextEnd(n)); ImGui::PopClipRect();
+        ImGui::TableNextColumn(); ImGui::SetNextItemWidth(-FLT_MIN); return c;
+    }
+    // Without limits min and max are both 0. AlwaysClamp would then hold the value at 0, so it is only for fields that have limits.
+    template<class T> static ImGuiSliderFlags Limits(T min, T max) { return min < max ? ImGuiSliderFlags_AlwaysClamp : ImGuiSliderFlags_None; }
+    // Short where that says it all; otherwise with enough digits that looking at a value, or moving a large one a little, does not round it.
+    static const char* Digits(float v) { char b[32]; snprintf(b, sizeof b, "%.3g", v); return std::fabs(v) < 100 && (float)atof(b) == v ? "%.3g" : std::fabs(v) < 100 ? "%.6g" : "%.7g"; }
+    void Float(const char* n, float& v, float speed, float min, float max) override { const bool c = NameDrag(n, ImGuiDataType_Float, &v, speed, &min, &max, Digits(v), Limits(min, max)); End(ImGui::DragFloat("##v", &v, speed, min, max, Digits(v), Limits(min, max)) || c); }
     void Bool(const char* n, bool& v) override { Label(n); End(ImGui::Checkbox("##v", &v)); }
     void Color(const char* n, Vec4& v) override { Label(n); End(ImGui::ColorEdit3("##v", &v.x, ImGuiColorEditFlags_NoInputs)); }
     void Enum(const char* n, int& v, const char* const* names, int count) override { Label(n); End(ImGui::Combo("##v", &v, names, count)); }
     void Text(const char* n, std::string& v) override {
-        Label(n); char b[256]; snprintf(b, sizeof b, "%s", v.c_str());
-        bool c = ImGui::InputText("##v", b, sizeof b); if (c) v = b; End(c);
+        Label(n); std::vector<char> b(std::max<size_t>(v.size() * 2, 4096)); memcpy(b.data(), v.c_str(), v.size());      // zeros follow
+        bool c = ImGui::InputText("##v", b.data(), b.size()); if (c) v = b.data(); End(c);
     }
     void MeshRef(const char* n, std::string& v) override {
         Label(n); bool c = false;
@@ -57,6 +78,19 @@ struct InspectorVisitor : Visitor {
         if (ImGui::BeginDragDropTarget()) { if (auto* p = ImGui::AcceptDragDropPayload("OBJECT")) { v = nameOf ? nameOf(*(const uint64_t*)p->Data) : ""; c = true; } ImGui::EndDragDropTarget(); }
         ImGui::SameLine(0, 0); if (ImGui::BeginCombo("##list", nullptr, ImGuiComboFlags_NoPreview | ImGuiComboFlags_HeightLarge | ImGuiComboFlags_PopupAlignLeft)) { if (ImGui::Selectable("(none)", v.empty())) { v.clear(); c = true; } for (auto& x : list) if (ImGui::Selectable(x.c_str(), x == v)) { v = x; c = true; } ImGui::EndCombo(); } End(c);
     }
+    std::function<std::string(uint64_t)> prefabOf;             // the prefab that an object of the scene is a copy of
+    void PrefabRef(const char* n, std::string& v) override {
+        Label(n); bool c = false; const auto list = Prefabs::List(); const bool lost = !v.empty() && std::find(list.begin(), list.end(), v) == list.end();
+        if (lost) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 0.5f, 0.4f, 1)); const bool open = ImGui::BeginCombo("##v", v.empty() ? "(none)" : v.c_str(), ImGuiComboFlags_HeightLarge); if (lost) ImGui::PopStyleColor();
+        if (open) { if (ImGui::Selectable("(none)", v.empty())) { v.clear(); c = true; } for (auto& x : list) if (ImGui::Selectable(x.c_str(), x == v)) { v = x; c = true; } ImGui::EndCombo(); }
+        else ImGui::SetItemTooltip(lost ? "There is no prefab with this name." : "Drag a prefab from the Project panel here, or a copy of one from the Hierarchy.");
+        if (ImGui::BeginDragDropTarget()) {
+            if (auto* p = ImGui::AcceptDragDropPayload("PREFAB")) { v = std::filesystem::u8path((const char*)p->Data).lexically_relative(std::filesystem::u8path(Assets::Root() + "/prefabs")).replace_extension().generic_u8string(); c = true; }
+            if (auto* p = ImGui::AcceptDragDropPayload("OBJECT")) { const std::string from = prefabOf ? prefabOf(*(const uint64_t*)p->Data) : ""; if (!from.empty()) { v = from; c = true; } else LOG_WARN("This object is not a copy of a prefab. Right-click it and choose Save as Prefab first."); }
+            ImGui::EndDragDropTarget();
+        }
+        End(c);
+    }
     void LayerRef(const char* n, std::string& v, bool several) override {
         Label(n); bool c = false; const auto list = names ? names(true) : std::vector<std::string>();
         if (ImGui::BeginCombo("##v", v.empty() ? several ? "(none)" : "Default" : v.c_str(), ImGuiComboFlags_HeightLarge)) {
@@ -76,7 +110,7 @@ struct InspectorVisitor : Visitor {
     }
     bool Interactive() const override { return true; }
     void Keys(const char* n, std::vector<ParticleKey>& v, bool color) override { Label(n); float w = ImGui::GetContentRegionAvail().x; End(color ? GradientEdit("##k", v, w) : CurveEdit("##k", v, ImVec2(w, ImGui::GetFontSize() * 4))); }
-    void Int(const char* n, int& v, int min, int max) override { Label(n); End(ImGui::DragInt("##v", &v, 0.1f, min, max, "%d", ImGuiSliderFlags_AlwaysClamp)); }
+    void Int(const char* n, int& v, int min, int max) override { const bool c = NameDrag(n, ImGuiDataType_S32, &v, 0.1f, &min, &max, "%d", Limits(min, max)); End(ImGui::DragInt("##v", &v, 0.1f, min, max, "%d", Limits(min, max)) || c); }
     void ShaderRef(const char* n, std::string& v, bool fullscreen) override {
         Label(n); bool c = false; float b = ImGui::GetFrameHeight() + 4;
         ImGui::SetNextItemWidth(std::max(ImGui::GetContentRegionAvail().x - 2 * (b + 3), 30.0f));
@@ -167,18 +201,20 @@ struct InspectorVisitor : Visitor {
             case ScriptProperty::Number: Float(p.name.c_str(), p.number, p.min < p.max ? (p.max - p.min) / 300 : 0.05f, p.min, p.max); break;
             case ScriptProperty::Color: Color(p.name.c_str(), p.vec); break;
             case ScriptProperty::Texture: TextureRef(p.name.c_str(), p.text); break;
+            case ScriptProperty::Prefab: PrefabRef(p.name.c_str(), p.text); break;
             case ScriptProperty::Bool: Bool(p.name.c_str(), p.flag); break;
             case ScriptProperty::String: Text(p.name.c_str(), p.text); break;
             case ScriptProperty::Vector: Vector(p.name.c_str(), p.vec, 0.05f); break;
         }
         ImGui::PopID();
     }
+    int cell = -1; bool grabbed = false;       // which of the cells changed, and whether one was taken hold of
     bool Cells(float* v, int first, int count, const char* const* names, float speed, const char* fmt) {
         bool c = false; float gap = 3, w = (ImGui::GetContentRegionAvail().x - gap * (count - 1)) / count;
         for (int i = 0; i < count; i++) {
             if (i) ImGui::SameLine(0, gap);
             ImGui::PushID(first + i); ImGui::SetNextItemWidth(std::max(w, 10.0f));
-            c |= ImGui::DragFloat("##c", v + i, speed, 0, 0, fmt);
+            if (ImGui::DragFloat("##c", v + i, speed, 0, 0, fmt)) { c = true; cell = first + i; } grabbed |= ImGui::IsItemActivated();
             ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
             ImGui::GetWindowDrawList()->AddRectFilled(a, ImVec2(a.x + 3, b.y), names ? IM_COL32(150, 130, 90, 255) : kAxisColor[i], 1);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", names ? names[i] : kAxisName[i]);
@@ -200,6 +236,20 @@ bool BeginProps() {
 }
 }
 
+bool DrawFields(const std::function<void(Visitor&)>& reflect) { InspectorVisitor v; if (BeginProps()) { reflect(v); ImGui::EndTable(); } return v.changed; }
+
+bool ScaleField(const std::vector<Vec4*>& all, bool& lock, bool differs) {
+    static std::vector<Vec4> from;             // the sizes when the field was taken hold of. Without them the proportions would be lost on the way through 0
+    InspectorVisitor v; if (differs) v.differs.insert("Scale"); std::vector<Vec4> now; for (auto* s : all) now.push_back(*s); v.Label("Scale");
+    const float b = ImGui::GetFrameHeight(); ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0, ImGui::GetStyle().FramePadding.y)); if (ImGui::Button(lock ? ICON_LOCK "###lock" : ICON_UNLOCK "###lock", ImVec2(b, b))) lock = !lock; ImGui::PopStyleVar(); ImGui::SetItemTooltip(lock ? "Locked: the four axes grow and shrink together.\nClick to change them one by one." : "Click to keep the proportions: a change of one axis then changes all four."); ImGui::SameLine(0, 3);
+    Vec4 shown = *all[0]; const bool c = v.Cells(&shown.x, 0, 4, nullptr, 0.02f, "%.2f"); if (v.grabbed || from.size() != all.size()) from = now;
+    if (c) for (size_t i = 0; i < all.size(); i++) {
+        const float to = shown[v.cell], was = from[i][v.cell]; Vec4& s = *all[i];
+        if (!lock) s[v.cell] = to; else if (was != 0) { s = from[i] * (to / was); s[v.cell] = to; } else if (Dot(from[i], from[i]) == 0) s = Vec4(to, to, to, to); else s[v.cell] = to;
+    }
+    v.End(c); return c;
+}
+
 // The fields of a material file. Changes show at once and are saved when the edit is finished.
 bool Editor::EditMaterial(const std::string& name) {
     Surface* s = Materials::Find(name);
@@ -215,11 +265,12 @@ bool Editor::EditMaterial(const std::string& name) {
 void Editor::InspectorPanel() {
     if (!ImGui::Begin("Inspector")) { ImGui::End(); return; }
     InspectorVisitor v;
-    v.previewSound = [this](const std::string& n) { PreviewSound(n); }; v.importSound = [this](const std::string& p) { return ImportSound(p); }; v.soundPlays = [this](const std::string& n) { return n == previewedSound && Audio::Playing(previewVoice); };
+    v.previewSound = [this](const std::string& n) { PreviewSound(n); }; v.importSound = [this](const std::string& p) { return ImportSound(p); }; v.soundPlays = [this](const std::string& n) { return n == previewedSound && Audio::IsPlaying(previewVoice); };
     v.sceneNames = [this] { std::vector<std::string> n; for (auto& p : SceneFiles()) n.push_back(SceneName(p)); return n; };
     v.editScript = [this](const std::string& n) { OpenScriptFile(n); }; v.newScript = [this] { OpenNewScript(true); }; v.newShader = [this](bool full, bool graph) { OpenNewShader(full, graph); };
     v.image = [this](const std::string& n) { return renderer->Texture(n); }; v.importImage = [this](const std::string& p) { return ImportImage(p); };
     v.nameOf = [this](uint64_t id) { auto* x = scene.Find(id); return x ? x->name : std::string(); };
+    v.prefabOf = [this](uint64_t id) { auto* x = scene.Find(id); auto* top = x ? CopyOf(*x) : nullptr; return top ? top->prefab : std::string(); };
     v.names = [this](bool layers) {
         if (layers) return LayerNames(); std::vector<std::string> r; scene.ForEach([&](GameObject& x) { if (std::find(r.begin(), r.end(), x.name) == r.end()) r.push_back(x.name); }); std::sort(r.begin(), r.end()); return r;
     };
@@ -229,6 +280,7 @@ void Editor::InspectorPanel() {
         int n = MaterialUsers(selectedMaterial); ImGui::TextDisabled("Used by %d object%s in this scene", n, n == 1 ? "" : "s");
         EditMaterial(selectedMaterial); ImGui::End(); return;
     }
+    if (!o && InPrefab()) { ImGui::SeparatorText("Prefab"); ImGui::TextWrapped("Select an object of '%s' in the Hierarchy or Scene view to edit it.", PrefabName(scenePath).c_str()); ImGui::End(); return; }
     if (!o) {
         ImGui::SeparatorText("Scene");
         if (BeginProps()) { v.Text("Name", scene.name); scene.env.Reflect(v); ImGui::EndTable(); }
@@ -238,15 +290,20 @@ void Editor::InspectorPanel() {
         ImGui::End();
         return;
     }
+    // With several objects selected, the last one is shown and every change to it is made to the others as well.
+    std::vector<GameObject*> others; for (auto id : selection) if (auto* x = scene.Find(id); x && x != o) others.push_back(x);
     ImGui::PushID((int)o->id);
-    v.changed |= ImGui::Checkbox("##active", &o->active);
+    if (ImGui::Checkbox("##active", &o->active)) { for (auto* x : others) x->active = o->active; v.changed = true; }
     ImGui::SameLine(); ImGui::SetNextItemWidth(-FLT_MIN);
     char name[128]; snprintf(name, sizeof name, "%s", o->name.c_str());
-    if (ImGui::InputText("##name", name, sizeof name)) { o->name = name; v.changed = true; }
-    if (selection.size() > 1) ImGui::TextDisabled("%d objects selected; editing the last one", (int)selection.size());
-    PrefabHeader(*o);
+    if (ImGui::InputText("##name", name, sizeof name)) { o->name = name; for (auto* x : others) x->name = name; v.changed = true; }
+    if (!others.empty()) { ImGui::TextDisabled("%d objects selected. Changes are made to all.", (int)others.size() + 1); ImGui::SetItemTooltip("The values are those of '%s', which was selected last.\nNames in yellow: the objects differ there.", o->name.c_str()); }
+    else PrefabHeader(*o);
+    if (TagAndLayer(*o, others)) v.changed = true;
 
     if (ImGui::CollapsingHeader("Transform 4D", ImGuiTreeNodeFlags_DefaultOpen) && BeginProps()) {
+        const Transform4 before = o->transform; auto differ = [&](const char* name, auto same) { for (auto* x : others) if (!same(x->transform)) v.differs.insert(name); };
+        differ("Position", [&](const Transform4& t) { const Vec4 d = t.position - before.position; return Dot(d, d) < 1e-8f; }); differ("Scale", [&](const Transform4& t) { const Vec4 d = t.scale - before.scale; return Dot(d, d) < 1e-8f; }); differ("Rotation", [&](const Transform4& t) { for (int i = 0; i < 4; i++) { const Vec4 d = t.rotation.Col(i) - before.rotation.Col(i); if (Dot(d, d) > 1e-6f) return false; } return true; });
         v.Vector("Position", o->transform.position, 0.05f);
         // Angles are derived from the rotation matrix. While a field is being dragged keep the typed
         // values, because several angle sets can describe the same rotation.
@@ -254,30 +311,34 @@ void Editor::InspectorPanel() {
         Mat4 m = FromAngles(cached); float diff = 0;
         for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) diff = std::max(diff, std::fabs(m[i][j] - o->transform.rotation[i][j]));
         if (cachedId != o->id || diff > 1e-3f) { cached = ToAngles(o->transform.rotation); cachedId = o->id; }
-        InspectorVisitor r; r.Planes("Rotation", cached);
-        if (r.changed) { o->transform.rotation = FromAngles(cached); v.changed = true; }
-        v.Vector("Scale", o->transform.scale, 0.02f);
-        ImGui::EndTable();
+        InspectorVisitor r; r.differs = v.differs; const Angles6 turned = cached; r.Planes("Rotation", cached);
+        if (r.changed) { for (auto* x : others) { Angles6 a = ToAngles(x->transform.rotation); for (int i = 0; i < 6; i++) if (cached.a[i] != turned.a[i]) a.a[i] = cached.a[i]; x->transform.rotation = FromAngles(a); } o->transform.rotation = FromAngles(cached); v.changed = true; }
+        std::vector<Vec4*> sizes{ &o->transform.scale }; for (auto* x : others) sizes.push_back(&x->transform.scale); if (ScaleField(sizes, lockScale, v.differs.count("Scale") > 0)) v.changed = true;
+        ImGui::EndTable(); v.differs.clear(); for (auto* x : others) for (int i = 0; i < 4; i++) { if (o->transform.position[i] != before.position[i]) x->transform.position[i] = o->transform.position[i]; }
+        const bool whole = o->whole; const float wholeFrom = o->wholeFrom, wholeTo = o->wholeTo;
         // The range is kept relative to the object, so it moves along; people think in the W of the scene, so that is what they edit.
         if (ImGui::Checkbox("Seen Whole", &o->whole)) { if (o->whole && o->wholeFrom == 0 && o->wholeTo == 0) { o->wholeFrom = -2; o->wholeTo = 2; } v.changed = true; }
         ImGui::SetItemTooltip("Between two W values this object and everything below it shows its full size.\nFurther away it shrinks as usual. Collisions follow what you see.");
         auto* above = o->parent ? o->parent->WholeSource() : nullptr;
         if (o->whole) {
-            const float at = o->World().t.w, here = camPos.w, gap = ImGui::GetStyle().ItemInnerSpacing.x, w = (ImGui::GetContentRegionAvail().x - gap * 3 - ImGui::CalcTextSize("Here").x - ImGui::GetStyle().FramePadding.x * 2) / 2;
+            const float at = o->WorldPosition().w, here = camPos.w, gap = ImGui::GetStyle().ItemInnerSpacing.x, w = (ImGui::GetContentRegionAvail().x - gap * 3 - ImGui::CalcTextSize("Here").x - ImGui::GetStyle().FramePadding.x * 2) / 2;
             float from = at + o->wholeFrom, to = at + o->wholeTo; bool edited = false;
             ImGui::SetNextItemWidth(w); edited |= ImGui::DragFloat("##from", &from, 0.05f, -1000, to, "from W %.2f", ImGuiSliderFlags_AlwaysClamp); ImGui::SameLine(0, gap);
             ImGui::SetNextItemWidth(w); edited |= ImGui::DragFloat("##to", &to, 0.05f, from, 1000, "to W %.2f", ImGuiSliderFlags_AlwaysClamp); ImGui::SameLine(0, gap);
             if (ImGui::Button("Here")) { const float half = (to - from) / 2; from = here - half; to = here + half; edited = true; } ImGui::SetItemTooltip("Centers the range on the W you are looking at now (%.2f)", here);
             if (edited) { o->wholeFrom = from - at; o->wholeTo = std::max(from, to) - at; v.changed = true; }
         }
-        else if (above) ImGui::TextDisabled("Seen whole with %s, W %.2f to %.2f", above->name.c_str(), above->World().t.w + above->wholeFrom, above->World().t.w + above->wholeTo);
+        else if (above) ImGui::TextDisabled("Seen whole with %s, W %.2f to %.2f", above->name.c_str(), above->WorldPosition().w + above->wholeFrom, above->WorldPosition().w + above->wholeTo);
+        if (o->whole != whole || o->wholeFrom != wholeFrom || o->wholeTo != wholeTo) for (auto* x : others) { x->whole = o->whole; x->wholeFrom = o->wholeFrom; x->wholeTo = o->wholeTo; }
     }
     int remove = -1;
     for (int i = 0; i < (int)o->components.size(); i++) {
         Component& c = *o->components[i];
         ImGui::PushID(i);
         bool keep = true;
-        bool open = ImGui::CollapsingHeader(c.TypeName(), &keep, ImGuiTreeNodeFlags_DefaultOpen);
+        std::vector<Component*> same; for (auto* x : others) if (auto* k = ObjectTools::Like(*x, *o, c)) same.push_back(k);
+        std::string title = c.TypeName(); if (same.size() < others.size()) title += "  (" + std::to_string(same.size() + 1) + " of " + std::to_string(others.size() + 1) + ")"; title += "###" + std::string(c.TypeName());
+        bool open = ImGui::CollapsingHeader(title.c_str(), &keep, ImGuiTreeNodeFlags_DefaultOpen);
         if (!keep) remove = i;
         const bool ours = CppScripts::Loaded() && std::find(CppScripts::Types().begin(), CppScripts::Types().end(), c.TypeName()) != CppScripts::Types().end(), lost = dynamic_cast<MissingComponent*>(&c) != nullptr;
         if (!dynamic_cast<LuaScript*>(&c) && ImGui::BeginPopupContextItem("code")) {
@@ -286,6 +347,7 @@ void Editor::InspectorPanel() {
         if (lost && open) { ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 0.8f, 0.4f, 1)); ImGui::TextWrapped("%s", cpp.builder.Running() ? "Is being compiled..." : Code::FindScript(assetDir + "/scripts", c.TypeName()).line ? "This C++ script does not compile right now. The Console says why. Its values are kept." : "There is no component with this name any more. Its values are kept."); ImGui::PopStyleColor(); }
         auto* lua = dynamic_cast<LuaScript*>(&c); bool before = v.changed; v.changed = false;
         if (lua && !lua->script.empty()) lua->SyncProperties();
+        Json was; if (!same.empty()) { was = ObjectTools::FieldsOf(c); if (same.size() <= 50) for (auto* k : same) { const Json theirs = ObjectTools::FieldsOf(*k); for (auto& [key, value] : was.obj) { auto* t = theirs.Find(key.c_str()); if (!t || t->Dump() != value.Dump()) v.differs.insert(key == "enabled" ? "Enabled" : key); } } }
         std::string script = lua ? lua->script : ""; auto* animator = dynamic_cast<Animator*>(&c); if (animator) v.modelClips = animator->ModelClips();
         auto* look = dynamic_cast<Drawable*>(&c); std::string texture = look ? look->texture : "";
         if (open && BeginProps()) { v.Bool("Enabled", c.enabled); c.Reflect(v); ImGui::EndTable(); }
@@ -303,6 +365,7 @@ void Editor::InspectorPanel() {
         }
         if (dynamic_cast<Humanoid*>(&c) && open) if (auto* r = o->Get<MeshRenderer>(); r && Models::Find(r->mesh)) if (ImGui::Button("Humanoid Setup...", ImVec2(-FLT_MIN, 0))) OpenRig(r->mesh.substr(0, r->mesh.find('#')));
         if (animator && open) { if (ImGui::Button(ICON_ANIMATION "  Open Animation Panel", ImVec2(-FLT_MIN, 0))) { focusTab = "Animation"; focusDelay = 1; } if (ImGui::Button(ICON_GRAPH "  Animation States", ImVec2(-FLT_MIN, 0))) { if (animator->states.empty()) { focusTab = "States"; focusDelay = 1; } else OpenStates(animator->states); } if (o->Get<Rigidbody>() && !animator->objectClip.empty()) ImGui::TextWrapped("The Rigidbody moves this object as well. If the animation changes its place, put them on different objects."); }
+        v.differs.clear(); if (v.changed && !same.empty()) { const Json now = ObjectTools::FieldsOf(c); for (auto* k : same) ObjectTools::Change(*k, was, now); }
         v.changed |= before;
         if (lua && open && !lua->script.empty()) if (auto& i2 = Scripts::Inspect(lua->script); !i2.ok) { ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 0.45f, 0.4f, 1)); ImGui::TextWrapped("%s", i2.error.c_str()); ImGui::PopStyleColor(); }
         if (auto* j = dynamic_cast<Joint*>(&c); open && j) {
@@ -317,18 +380,18 @@ void Editor::InspectorPanel() {
         }
         ImGui::PopID();
     }
-    if (remove >= 0) { o->components.erase(o->components.begin() + remove); v.changed = true; }
+    if (remove >= 0) { for (auto* x : others) if (auto* k = ObjectTools::Like(*x, *o, *o->components[remove])) x->components.erase(std::find_if(x->components.begin(), x->components.end(), [&](auto& c) { return c.get() == k; })); o->components.erase(o->components.begin() + remove); v.changed = true; }
 
     ImGui::Spacing();
     if (ImGui::Button(ICON_ADD "  Add Component", ImVec2(-FLT_MIN, 0))) ImGui::OpenPopup("add");
     if (ImGui::BeginPopup("add")) {
         for (const char* cat : { "Rendering", "Animation", "Sound", "Physics", "UI", "Scripts" }) {
             ImGui::SeparatorText(cat);
-            for (auto& t : ComponentTypes()) if (t.category == cat && ImGui::MenuItem(t.name.c_str())) { if (dynamic_cast<PlayerController*>(t.create().get())) AddPlayerController(*o, t.name); else o->Add(t.name); v.changed = true; }
+            for (auto& t : ComponentTypes()) if (t.category == cat && ImGui::MenuItem(t.name.c_str())) { if (dynamic_cast<PlayerController*>(t.create().get())) AddPlayerController(*o, t.name); else { o->Add(t.name); for (auto* x : others) { bool has = false; for (auto& c : x->components) has |= t.name == c->TypeName(); if (!has) x->Add(t.name); } } v.changed = true; }
         }
         if (ImGui::MenuItem(ICON_ADD "  New Lua Script...")) OpenNewScript(true);
         if (ImGui::MenuItem(ICON_ADD "  New C++ Script...")) OpenNewCpp(true);
-        for (auto& n : Scripts::List()) if (ImGui::MenuItem((ICON_CODE "  " + n).c_str())) AttachScript(*o, n);
+        for (auto& n : Scripts::List()) if (ImGui::MenuItem((ICON_CODE "  " + n).c_str())) { AttachScript(*o, n); for (auto* x : others) AttachScript(*x, n); }
         ImGui::EndPopup();
     }
     ImGui::PopID();

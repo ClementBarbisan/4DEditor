@@ -35,7 +35,7 @@ function start()
 end
 
 function update(dt)
-    local eye = vr.active() and vr.head() or player.position
+    local eye = vr.is_active() and vr.head() or player.position
     local way, f = eye - self.position, self.forward
     local deep = way:dot(f)                              -- how far behind the door the player is; negative in front of it
     local side = math.abs(way.x * f.z - way.z * f.x)

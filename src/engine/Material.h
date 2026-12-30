@@ -31,6 +31,7 @@ std::string Text(const Surface& s);
 bool SetText(const std::string& name, const std::string& text);   // replaces the current state, for undo
 bool Create(const std::string& name, const Surface& s);           // fails if the file exists
 void Refresh();                                // rereads files that changed on disk
+void Forget();                                 // reads all files again
 const Surface& Missing();                      // bright pink
 }
 namespace Textures { std::vector<std::string> List(); bool Exists(const std::string& name); }

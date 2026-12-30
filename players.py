@@ -2,7 +2,7 @@
 
     python players.py web        needs Emscripten: set EMSCRIPTEN to its folder, or have Unity's WebGL support installed
     python players.py quest      needs the Android NDK: set ANDROID_NDK_ROOT, or have Unity's Android support installed
-    ... --scripts folder --out folder      one that also contains the C++ scripts of a project; the editor asks for it. quest-gl and quest-vulkan make only one of the two
+    ... --scripts folder [--headers folder] --out folder      one that also contains the C++ scripts of a project; the editor asks for it. quest-gl and quest-vulkan make only one of the two
 """
 import glob, hashlib, os, shutil, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
@@ -22,7 +22,7 @@ FLAGS = ['-O3', '-std=c++17', '-fexceptions', '-DIMGUI_IMPL_OPENGL_ES3', '-Isrc'
 
 def option(name):
     return sys.argv[sys.argv.index(name) + 1].replace('\\', '/') if name in sys.argv else None
-SCRIPTS, OUT = option('--scripts'), option('--out')
+SCRIPTS, HEADERS, OUT = option('--scripts'), option('--headers'), option('--out')
 def user_sources():
     return sorted(p.replace('\\', '/') for p in glob.glob(glob.escape(SCRIPTS) + '/**/*.cpp', recursive=True)) if SCRIPTS else []
 
@@ -32,11 +32,11 @@ def run(cmd, env=None):
 
 def compile_all(cc, sources, flags, out, env):
     os.makedirs(out, exist_ok=True); headers = max(os.path.getmtime(p) for p in glob.glob('src/**/*.h', recursive=True)); stamp = hashlib.md5(' '.join(flags).encode()).hexdigest()[:8]
-    if SCRIPTS: headers = max([headers] + [os.path.getmtime(p) for p in glob.glob(glob.escape(SCRIPTS) + '/**/*.h', recursive=True)]) ; mine = max(os.path.getmtime(p) for p in glob.glob('src/**/*.h', recursive=True))
+    if SCRIPTS: headers = max([headers] + [os.path.getmtime(p) for e in ('h', 'cpp') for p in glob.glob(glob.escape(SCRIPTS) + '/**/*.' + e, recursive=True)]) ; mine = max(os.path.getmtime(p) for p in glob.glob('src/**/*.h', recursive=True))
     def one(src):
         own = os.path.isabs(src); obj = f'{out}/{stamp}_' + (hashlib.md5(src.encode()).hexdigest() if own else src.replace('/', '_')) + '.o'
         if os.path.exists(obj) and os.path.getmtime(obj) > max(os.path.getmtime(src), headers if own else (mine if SCRIPTS else headers) if src.startswith('src') else 0): return obj, 0, ''
-        code, text = run(cc + (['-x', 'c++'] if src.endswith('.c') else []) + ['-c', src, '-o', obj] + flags + (['-I' + SCRIPTS] if own else []), env); return obj, code, text
+        code, text = run(cc + (['-x', 'c++'] if src.endswith('.c') else []) + ['-c', src, '-o', obj] + flags + (['-I' + SCRIPTS] + (['-I' + HEADERS] if HEADERS else []) if own else []), env); return obj, code, text
     with ThreadPoolExecutor(max(2, (os.cpu_count() or 4) - 2)) as pool: results = list(pool.map(one, sources))
     for _, code, text in results:
         if text: print(text)

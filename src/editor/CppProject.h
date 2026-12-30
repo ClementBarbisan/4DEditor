@@ -7,9 +7,11 @@
 namespace CppProject {
 std::vector<std::string> Files(const std::string& root);        // .cpp files below assets/scripts, relative to it
 bool GoodName(const std::string& name);                         // for a script: also a name that C++ allows
-std::string Template(const std::string& name);
+std::string Header(const std::string& name); std::string Source(const std::string& name);       // a new script: Name.h and Name.cpp
 std::vector<std::string> TypesIn(const std::string& file);      // the components that a file registers with SCRIPT
 std::string State(const std::string& root);                     // changes whenever compiling again could give something else
+// Lets scripts include each other: #include "Player.h" works for every Player.cpp that has no Player.h of its own. Fails if two include each other that way.
+bool WriteHeaders(const std::string& root, std::string& error);
 bool Write(const std::string& root, std::string& error);        // the project files; they stay as they are if nothing changed
 std::string Library(const std::string& root, bool game);        // where the result is; game: optimized, for a finished game
 bool Steps(const std::string& root, bool game, Code::Builder::Steps& steps, std::string& error);        // compiles for Windows

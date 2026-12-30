@@ -15,7 +15,7 @@ namespace fs = std::filesystem;
 StateMachine::State* StateMachine::Find(const std::string& n) { for (auto& s : states) if (s.name == n) return &s; return nullptr; }
 const std::vector<StateMachine::Known>& StateMachine::Measured() {
     static const std::vector<Known> r = {
-        { "Speed", Number, "How fast the object moves along the ground, in all directions including W, in units per second" }, { "Climb", Number, "How fast it moves up. Negative while it falls" },
+        { "Speed", Number, "How fast the object moves along the ground, in units per second. Moving along W is not walking, see Speed W" }, { "Climb", Number, "How fast it moves up. Negative while it falls" },
         { "Speed W", Number, "How fast it moves along W. Negative towards kata" }, { "On Ground", Switch, "Whether it stands on something. Always on without a Collider" }, { "Time", Number, "Seconds since the present state began" } };
     return r;
 }
@@ -68,6 +68,7 @@ StateMachine* StateMachines::Find(const std::string& n) {
 bool StateMachines::Write(const std::string& n) { auto* m = Find(n); if (!m) return false; if (!WriteTextFile(PathOf(n), m->Save())) { LOG_ERROR("Could not write the animation states '%s'", n.c_str()); return false; } all[n].time = TimeOf(n); return true; }
 bool StateMachines::SetText(const std::string& n, const std::string& text) { auto* m = Find(n); std::string e; return m && m->Load(text, e); }
 bool StateMachines::Create(const std::string& n, const StateMachine& m) { std::error_code ec; if (!Assets::SafeName(n) || fs::exists(fs::u8path(PathOf(n)), ec)) return false; Find(n); fs::create_directories(fs::u8path(PathOf(n)).parent_path(), ec); all.erase(n); return WriteTextFile(PathOf(n), m.Save()); }
+void StateMachines::Forget() { all.clear(); }
 void StateMachines::Refresh() { for (auto& e : all) if (TimeOf(e.first) != e.second.time) Load(e.first, e.second); }
 
 // ---------------------------------------------------------------- running, as a part of Animator
@@ -94,9 +95,9 @@ bool Animator::Enter(const std::string& name, float over, std::string& error) {
 void Animator::RunStates(Scene& scene, float dt) {
     auto* m = StateMachines::Find(states); if (!m || dt <= 0) return; auto* s = m->Find(run.state); std::string e; if (!s) { if (!Enter(m->start, 0, e)) return; s = m->Find(run.state); if (!s) return; }
     // How it moves
-    GameObject* mover = Mover(); const Vec4 at = mover->World().t, g = scene.env.gravity, up = Dot(g, g) > 1e-6f ? Normalize(g) * -1.0f : Vec4(0, 1, 0, 0); Vec4 v = run.known ? (at - run.last) / dt : Vec4(); if (Length(v) > 100) v = {}; run.last = at; run.known = true;      // a jump through a portal is no run
+    GameObject* mover = Mover(); const Vec4 at = mover->WorldPosition(), g = scene.env.gravity, up = Dot(g, g) > 1e-6f ? Normalize(g) * -1.0f : Vec4(0, 1, 0, 0); Vec4 v = run.known ? (at - run.last) / dt : Vec4(); if (Length(v) > 100) v = {}; run.last = at; run.known = true;      // a jump through a portal is no run
     run.velocity = Lerp(run.velocity, v, 1 - std::exp(-dt * 15)); const float climb = Dot(run.velocity, up); run.time += dt; run.air = Stands(scene, *mover) ? 0 : run.air + dt;
-    run.values["Speed"] = Length(run.velocity - up * climb); run.values["Climb"] = climb; run.values["Speed W"] = run.velocity.w; run.values["On Ground"] = run.air < 0.08f; run.values["Time"] = run.time;      // one step without ground is no fall
+    { const Vec4 ana = Normalize(mover->World().m.Col(3)), flat = run.velocity - up * climb; run.values["Speed"] = Length(flat - ana * Dot(flat, ana)); } run.values["Climb"] = climb; run.values["Speed W"] = run.velocity.w; run.values["On Ground"] = run.air < 0.08f; run.values["Time"] = run.time;      // one step without ground is no fall
     // What a script plays with Play goes first, until it ends.
     bool other = false; for (auto* c : { &body, &object }) other |= !c->layers.empty() && c->layers.back().playing && c->layers.back().clip != s->clip; if (other) { run.yielded = true; return; }
     if (run.yielded) { const float t = run.time; Enter(run.state, fade, e); run.time = t; s = m->Find(run.state); }

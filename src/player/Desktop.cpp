@@ -94,13 +94,13 @@ static int Run(const std::vector<std::string>& args) {
     if (!Vk::Ready() && !Vk::Start(true, nullptr, error)) return Fatal("Vulkan could not start: " + error, automated); Screen screen; if (!screen.Init(hwnd, error)) return Fatal(error, automated);
     Results::SetFolder(root + "/Results", Results::DocumentsFolder(title)); Saves::SetFolder(automated ? root + "/Saves" : Saves::GameFolder(title)); static Player game; game.hosts = hosts; game.join = join; game.name = name; if (std::error_code ec; fs::exists(fs::u8path(root + "/Scripts.dll"), ec) && !CppScripts::Load(root + "/Scripts.dll", error)) return Fatal("The scripts of this game could not be loaded: " + error, automated); if (!game.Init(root, error)) return Fatal(error, automated); ImGui_ImplWin32_Init(hwnd); ImGui::GetStyle().ScaleAllSizes(dpi); ImGui::GetStyle().FontScaleDpi = dpi; if (automated || !keys.empty()) { Input::Simulate(keys); Input::SimulateMouse(mx, my); }
     if (!automated) Audio::Open(); else if (!record.empty()) Audio::Record(&recorded);
-    if (!automated) { ShowWindow(hwnd, SW_SHOWNORMAL); UpdateWindow(hwnd); } screen.Fit(!automated && !VR::Active()); RenderTarget window; auto last = std::chrono::steady_clock::now(); int frame = 0, result = 0; bool running = true, quit = false; double spent = 0; int counted = 0;
+    if (!automated) { ShowWindow(hwnd, SW_SHOWNORMAL); UpdateWindow(hwnd); } screen.Fit(!automated && !VR::IsActive()); RenderTarget window; auto last = std::chrono::steady_clock::now(); int frame = 0, result = 0; bool running = true, quit = false; double spent = 0; int counted = 0;
     bool controls = false; if (!automated) Actions::SetUserFile(Actions::UserFile(title));
     while (running && !quit) {
         MSG msg; while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&msg); DispatchMessageW(&msg); } if (g_close) break;
-        const bool visible = g_w > 0 && g_h > 0; if (!visible && !VR::Active()) { Sleep(30); continue; } if (visible && (g_w != screen.w || g_h != screen.h || !screen.chain)) screen.Fit(!automated && !VR::Active());
+        const bool visible = g_w > 0 && g_h > 0; if (!visible && !VR::IsActive()) { Sleep(30); continue; } if (visible && (g_w != screen.w || g_h != screen.h || !screen.chain)) screen.Fit(!automated && !VR::IsActive());
         auto now = std::chrono::steady_clock::now(); float dt = std::chrono::duration<float>(now - last).count(); last = now; if (automated && !game.Online()) dt = 1 / 60.0f; else if (automated) Sleep(15); VRSession::SimulateFrame(frame); VRSession::BeginFrame(); VR::ApplyControls(); Input::NewFrame(hwnd); ImGui_ImplVulkan_NewFrame(); ImGui_ImplWin32_NewFrame(); ImGui::NewFrame();
-        const bool inVr = VR::Active(); auto& headset = VR::Get(); auto* vp = ImGui::GetMainViewport();
+        const bool inVr = VR::IsActive(); auto& headset = VR::Get(); auto* vp = ImGui::GetMainViewport();
         if (inVr) { if (headset.menu && !game.menuHeld) game.menu = !game.menu; game.menuHeld = headset.menu; if (game.menu && headset.hands[1].primary) game.menu = false; if (game.menu && headset.hands[0].primary) game.Restart(); }
         else if (!automated) { if (!game.menu && !Input::MouseCaptured() && GetForegroundWindow() == hwnd) Input::CaptureMouse(true); if (!controls && (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || Input::Pressed(Key::PadStart))) { game.menu = !game.menu; Input::CaptureMouse(!game.menu); } }
         if (!game.menu) ImGui::SetMouseCursor(ImGuiMouseCursor_None); App::Tick(hwnd); game.Update(dt, inVr ? headset.focused : automated || Input::MouseCaptured()); RenderTarget* out = &game.target;
@@ -110,13 +110,13 @@ static int Run(const std::vector<std::string>& args) {
             ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f)); ImGui::Begin("Paused", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings); const ImVec2 b(ImGui::GetFontSize() * 12, ImGui::GetFontSize() * 2.2f);
             if (ImGui::Button("Resume", b)) game.menu = false; ImGui::BeginDisabled(game.Online() && !game.scene.net->IsHost()); if (ImGui::Button("Restart", b)) game.Restart(); ImGui::EndDisabled(); if (ImGui::Button("Controls", b)) controls = true; if (NetMenu(game.scene, b)) game.menu = false; if (ImGui::Button("Quit", b)) quit = true; ImGui::End();
         }
-        quit |= App::Quitting(); ImGui::Render(); Renderer::BeginFlat(*out, nullptr); ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), Vk::Commands()); Renderer::EndFlat(); FinishVR(game.renderer);
+        quit |= App::IsQuitting(); ImGui::Render(); Renderer::BeginFlat(*out, nullptr); ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), Vk::Commands()); Renderer::EndFlat(); FinishVR(game.renderer);
         if (automated && ++frame >= frames) {
             if (!shot.empty()) { Image im; im.width = out->width; im.height = out->height; if (!Vk::Read(out->resolved.image, im.width, im.height, im.rgba) || !SavePngFile(shot, im)) { LOG_ERROR("Could not write %s", shot.c_str()); result = 1; } }
             printf("state: scene %s, score %d, players %d, drawn %d, %.2f ms per frame, %s\n", game.scene.name.c_str(), game.scene.score, game.Online() ? (int)game.scene.net->players.size() : 1, game.renderer.stats.drawn, counted ? spent / counted : 0, Vk::Problem().empty() ? "no problem" : Vk::Problem().c_str()); if (!Vk::Problem().empty()) result = 1;
             if (simulated) { auto& v = SimulatedResult(); printf("vr: %d frames, %d with images, %d with text, %d with the real room, %s\n", v.frames, v.layers, v.quads, v.rooms, v.problem.empty() ? "no problem" : v.problem.c_str()); if (!v.problem.empty() || !v.layers) result = 1; } running = false;
         }
-        if (screen.chain && visible) { if (!screen.Show(*out)) screen.Fit(!automated && !VR::Active()); } else Vk::Submit();
+        if (screen.chain && visible) { if (!screen.Show(*out)) screen.Fit(!automated && !VR::IsActive()); } else Vk::Submit();
         if (Vk::Problem().find("(Vulkan error -4)") != std::string::npos) return Fatal("The graphics card stopped answering. Please restart the game.", automated); if (frame > 20) { spent += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - now).count(); counted++; }
     }
     Audio::Close(); Audio::Record(nullptr); if (!record.empty() && !WriteTextFile(record, Sounds::WriteRecording(recorded))) { LOG_ERROR("Could not write %s", record.c_str()); result = 1; }

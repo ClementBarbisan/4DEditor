@@ -15,6 +15,7 @@ const Help kHelp[] = {
     { "Object", "Position", "Where it is, relative to the object above it." },
     { "Object", "Rotation", "Six angles in degrees, one for each plane: XY, XZ, YZ, XW, YW, ZW. The last three turn it into the fourth dimension." },
     { "Object", "Scale", "Size along each axis." },
+    { "Object", "Tag", "What kind of thing it is, such as `Enemy`. Scripts find all objects with a tag. The Camera of the object with the tag `MainCamera` shows the game." },
     { "Object", "Seen Whole", "Between two W values the object and everything below it is shown and touched at full size, instead of being cut by the slice." },
 
     { "Scene", "Sky Top", "Color of the sky above." },
@@ -171,6 +172,16 @@ const Help kHelp[] = {
     { "UI", "Font Size", "Height of a line." },
     { "UI", "Color", "Its main color." },
     { "UI", "Event", "Fired when it is used; scripts listen with `event(\"name\"):connect(function)`. Scripts on the same object can have a function `on_click()`, or `on_change(value)` for sliders and switches, instead." },
+    { "UICanvas", "", "A surface in the scene for signs, screens and menus that float in the world. The interface below it in the Hierarchy is shown on it. The player points at it with the middle of the screen or with a VR controller, and can walk meanwhile." },
+    { "UICanvas", "Width", "How wide it is, in units of the interface." },
+    { "UICanvas", "Height", "How high it is, in units of the interface." },
+    { "UICanvas", "Units Per Meter", "How many of these units are one meter. Fewer make it larger in the scene. The scale of the object counts too." },
+    { "UICanvas", "Opacity", "How solid it looks, from 0 to 1." },
+    { "UICanvas", "Face Player", "It turns to whoever looks at it, for name tags and hints." },
+    { "UICanvas", "On Top", "It is also seen and clicked through walls." },
+    { "UICanvas", "Clickable", "Whether its buttons, sliders and switches react." },
+    { "UICanvas", "Reach", "From how far away it can be clicked." },
+    { "UICanvas", "Visible Along W", "How far along W it can still be seen. It fades in the second half of that distance." },
     { "UIPanel", "", "A colored area, for windows and frames. Objects below it in the Hierarchy are placed inside of it. See [Interface](../README.md#menus-and-other-interface)." },
     { "UIPanel", "Rounding", "How round its corners are." },
     { "UIText", "", "Text on the screen. Long lines are broken at its width." },
@@ -232,6 +243,7 @@ const Help kHelp[] = {
     { "FirstPersonController", "Speed", "Walking speed in units per second." },
     { "FirstPersonController", "Sprint", "How many times faster running is." },
     { "FirstPersonController", "Jump", "Speed upwards at the start of a jump." },
+    { "FirstPersonController", "Step Height", "Ledges up to this height are climbed by walking against them, also those along W, which cannot be seen. 0: none." },
     { "FirstPersonController", "Mouse Sensitivity", "Degrees that the view turns for each pixel of mouse movement." },
     { "FirstPersonController", "W Per X", "How far the player drifts along W for each unit moved along X." },
     { "FirstPersonController", "W Per Y", "The same for each unit moved up or down." },
@@ -245,6 +257,7 @@ const Help kHelp[] = {
     { "ThirdPersonController", "Shoulder Offset", "Moves that point sideways: positive to the right." },
     { "ThirdPersonController", "Turn Speed", "Degrees per second that the character turns towards where it walks." },
     { "ThirdPersonController", "Face Camera", "The character always looks where the camera looks." },
+    { "ThirdPersonController", "Turn Model Around", "For 3D models that walk backwards. Figures with a human skeleton are recognised and need no change; others may have their front on the other side." },
     { "Navigator", "", "Walks or flies its object to a target and finds the way there, also past walls along W. It works with a Rigidbody (turn on Freeze Rotation) or without one. Things that physics can push do not count as obstacles. On arrival, scripts on the object get `on_arrive()`; without a way `on_no_path()`, and it goes as close as it can." },
     { "Navigator", "Target", "Name of the object to go to. It follows when that moves. Scripts can use `object:go_to` instead." },
     { "Navigator", "Speed", "Units per second." },
@@ -279,6 +292,8 @@ const Help kHelp[] = {
     { "Collectible4D", "", "The player collects the object by touching it and gets one point. Needs a Collider that is a trigger, and a kinematic Rigidbody. It has no fields." },
     { "ScenePortal", "", "Loads another scene when the player touches its Collider, which should be a trigger." },
     { "ScenePortal", "Target Scene", "The scene to load. It has to be part of the build." },
+    { "StartSpot", "", "Where the player appears when the scene starts, looking the way of the arrow. Another player of the scene is switched off then, and so are its other cameras. In a multiplayer game the second spot is for the second player, and so on; all of them get the player of the first." },
+    { "StartSpot", "Player", "The prefab of the player. Its middle comes to the place of the spot, and **End** moves the spot so that the player stands on the floor." },
     { "VRHand", "", "Follows a VR controller or bare hand, and picks up and throws bodies. A first person player in a headset gets two of them by itself." },
     { "VRHand", "Hand", "*Left* or *Right*." },
     { "VRHand", "Can Grab", "Whether it picks things up with the grip button, a fist or a pinch." },
@@ -306,7 +321,8 @@ const Call kCalls[] = {
     { "Functions that you write", "function on_arrive()", "The Navigator of this object has reached its target." },
     { "Functions that you write", "function on_no_path()", "The Navigator found no way. It goes as close as it can and looks again from time to time." },
     { "Functions that you write", "function on_joint_break()", "A Joint of this object broke." },
-    { "Functions that you write", "properties = { speed = 45 }", "Not a function: values that appear in the Inspector. Numbers, texts, true or false, and vec4. Read them with `properties.speed`." },
+    { "Functions that you write", "properties = { speed = 45 }", "Not a function: values that appear in the Inspector. Numbers, texts, true or false, vec4, and prefabs. Read them with `properties.speed`." },
+    { "Functions that you write", "properties = { bullet = prefab(\"Hyperball\") }", "A field for a prefab: drag one onto it in the Inspector. The name in the brackets is what it starts with; `prefab()` starts empty. Use it with `scene.spawn_prefab(properties.bullet, self.position)`." },
 
     { "Vectors", "vec4(x, y, z, w)", "Four numbers; missing ones are 0. `+ -`, `*` with a number or vec4, `/` with a number. Fields `x`, `y`, `z`, `w`." },
     { "Vectors", "v.length", "Its length." },
@@ -314,11 +330,14 @@ const Call kCalls[] = {
     { "Vectors", "v:dot(other)", "Dot product." },
 
     { "Fields of an object", "object.name", "Its name. Can be set." },
+    { "Fields of an object", "object.tag", "Its tag, or an empty text. Can be set." },
+    { "Fields of an object", "object.layer", "The collision layer of its Collider. Can be set. Needs a Collider." },
     { "Fields of an object", "object.active", "Off: the object and everything below it is gone until it is switched on again. Can be set." },
     { "Fields of an object", "object.position", "Place in the world, a vec4. Set it as a whole: changing only `object.position.x` has no effect." },
     { "Fields of an object", "object.local_position", "Place relative to the object above it. Can be set." },
-    { "Fields of an object", "object.rotation", "Six angles in degrees: `{ XY = 0, XW = 45 }`. Missing ones are 0. Can be set." },
-    { "Fields of an object", "object.scale", "Size along each axis. Set a vec4, or one number for all." },
+    { "Fields of an object", "object.rotation", "How it is turned in the world: six angles in degrees, `{ XY = 0, XW = 45 }`. Missing ones are 0. Can be set." },
+    { "Fields of an object", "object.local_rotation", "The same relative to the object above it. Can be set." },
+    { "Fields of an object", "object.scale", "Size along each axis, relative to the object above it. Set a vec4, or one number for all." },
     { "Fields of an object", "object.right, object.up, object.forward, object.ana", "Directions of its axes in the world. `ana` is +W. Read only." },
     { "Fields of an object", "object.parent", "The object above it, or nil. Set it to put the object below another one; nil moves it to the top. It stays where it is in the world." },
     { "Fields of an object", "object.velocity", "Movement in units per second. Can be set. Needs a Rigidbody." },
@@ -339,6 +358,7 @@ const Call kCalls[] = {
     { "Moving and changing objects", "object:exists()", "False once it was destroyed. Use it for objects that you keep in a variable." },
     { "Moving and changing objects", "object:get(component, field)", "Reads a field: `self:get(\"Light\", \"Intensity\")`. Names are those of this page; `\"Enabled\"` works for every component. Also reads properties of scripts and shaders." },
     { "Moving and changing objects", "object:set(component, field, value)", "Changes a field. For a choice, give its name as text." },
+    { "Moving and changing objects", "object:has_tag(tag)", "Whether it has that tag. Capital and small letters are the same." },
     { "Moving and changing objects", "object:has(component)", "Whether it has that component." },
     { "Moving and changing objects", "object:add(component)", "Adds a component. Returns its name." },
     { "Moving and changing objects", "object:remove(component)", "Removes a component. It stops at once and is gone at the end of the frame. Returns whether there was one." },
@@ -353,11 +373,11 @@ const Call kCalls[] = {
     { "Moving and changing objects", "object:start_particles()", "Starts its particles from the beginning." },
     { "Moving and changing objects", "object:stop_particles()", "No new particles; the last ones live on to their end." },
 
-    { "Animations and humanoids", "object:play(clip, options)", "Plays an animation of the model or project. Options: `fade` in seconds, `speed`, `loop` (`true`, `false` or `\"pingpong\"`), `restart`. A number instead of options is the fade. Adds an Animator when it is missing." },
+    { "Animations and humanoids", "object:play_animation(clip, options)", "Plays an animation of the model or project. Options: `fade` in seconds, `speed`, `loop` (`true`, `false` or `\"pingpong\"`), `restart`. A number instead of options is the fade. Adds an Animator when it is missing." },
     { "Animations and humanoids", "object:stop_animation(clip)", "Everything stays as it is at that moment. Without a name: all animations." },
-    { "Animations and humanoids", "object:is_playing(clip)", "Whether it plays. Without a name: whether any does." },
+    { "Animations and humanoids", "object:is_playing_animation(clip)", "Whether it plays. Without a name: whether any does." },
     { "Animations and humanoids", "object:animation_time(clip)", "Where that animation is and how long it is, in seconds, or nil if it was not started. Without a name: the newest one." },
-    { "Animations and humanoids", "object:seek(clip, seconds)", "Jumps to a moment of an animation that was started with `play`. It also shows that moment when the animation is stopped. Returns whether it was there." },
+    { "Animations and humanoids", "object:seek_animation(clip, seconds)", "Jumps to a moment of an animation that was started with `play_animation`. It also shows that moment when the animation is stopped. Returns whether it was there." },
     { "Animations and humanoids", "object:animations()", "List of the names of all animations that it can play." },
     { "Animations and humanoids", "object:look(target)", "Head and neck of a humanoid turn to an object or place. Call it in `update` to follow something. nil lets go." },
     { "Animations and humanoids", "object:reach(hand, target)", "`\"Left Hand\"` or `\"Right Hand\"` reaches for an object or place. nil lets go." },
@@ -394,8 +414,11 @@ const Call kCalls[] = {
 
     { "Scene", "scene.find(name)", "The first object with that name, or nil." },
     { "Scene", "scene.find_all(name)", "List of all objects with that name." },
+    { "Scene", "scene.find_with_tag(tag)", "The first object with that tag, or nil. An active one goes before one that is switched off." },
+    { "Scene", "scene.find_all_with_tag(tag)", "List of all objects with that tag." },
+    { "Scene", "main_camera", "The object whose Camera shows the game, in every script: `main_camera.forward`. It is the one with the tag `MainCamera`, or without that the first active Camera; nil if there is none." },
     { "Scene", "scene.spawn{ mesh = \"24-Cell\", position = vec4(0, 5, 0, 0) }", "Creates an object and returns it. Also: `name`, `scale`, `color`, `material`, `script`, `solid` (adds a Collider), `physics` (adds Collider and Rigidbody). Without `mesh` it is a Tesseract." },
-    { "Scene", "scene.spawn_prefab(name, position)", "Creates a copy of a prefab and returns it." },
+    { "Scene", "scene.spawn_prefab(prefab, position, rotation)", "Creates a copy and returns it. `prefab` is the name of a prefab, or an object: then the copy is like that object is now, with everything below it, and is switched on. `rotation` can be left out; it is six angles like `{ XZ = 90 }`, or an object that is turned the same way." },
     { "Scene", "scene.load(name)", "Switches to another scene. It has to be part of the build." },
     { "Scene", "scene.name()", "Name of the scene." },
     { "Scene", "scene.time()", "Seconds since the scene started." },
@@ -424,6 +447,7 @@ const Call kCalls[] = {
     { "Game", "hud(text)", "Shows a line of text on the screen for this frame. Call it in `update`." },
     { "Game", "after(seconds, function)", "Calls a function once, later." },
     { "Game", "ui.is_open()", "True while there is something to click. Actions such as `Jump` are off then, single keys such as `Tab` are not." },
+    { "Game", "ui.is_pointing()", "True while the player points at something to click on a UICanvas. A click is for that then: `if input.pressed(\"MouseLeft\") and not ui.is_pointing() then shoot() end`." },
     { "Game", "ui.focus(object)", "Chooses a button for those who use keys or a gamepad." },
     { "Game", "log(...)", "Writes to the Console. `print(...)` does the same." },
 
@@ -447,7 +471,7 @@ const Call kCalls[] = {
     { "Results", "results.add(file, line)", "Writes one line. Returns true, or false and the reason." },
     { "Results", "results.folder()", "Folder in which the files are." },
 
-    { "Multiplayer", "net.active()", "Whether this is a game with others." },
+    { "Multiplayer", "net.is_active()", "Whether this is a game with others." },
     { "Multiplayer", "net.is_host()", "True on the machine that hosts, and when playing alone." },
     { "Multiplayer", "net.host(port, name)", "Lets others join. Returns true, or false and the reason. The port is 7777 if left out." },
     { "Multiplayer", "net.join(address, name)", "Joins a game: `net.join(\"192.168.1.5\")`. Returns true, or false and the reason." },
@@ -467,7 +491,7 @@ const Call kCalls[] = {
     { "Multiplayer", "net.owner(object)", "Number of the player whose machine moves it." },
     { "Multiplayer", "event(\"player_joined\"), event(\"player_left\")", "Fire with the number of the player." },
 
-    { "VR", "vr.active()", "Whether the game is shown in a headset." },
+    { "VR", "vr.is_active()", "Whether the game is shown in a headset." },
     { "VR", "vr.head()", "Place, forward and up of the head: three vec4. nil when it is not tracked." },
     { "VR", "vr.hand(hand)", "The same for `\"left\"` or `\"right\"`. Without a name: right, in all functions with a hand." },
     { "VR", "vr.aim(hand)", "The same, held for pointing at things." },
@@ -507,6 +531,7 @@ struct FieldReader : Visitor {
     void MaterialRef(const char* n, std::string& v) override { Named(n, "Material", v); }
     void TextureRef(const char* n, std::string& v) override { Named(n, "Texture", v); }
     void SoundRef(const char* n, std::string& v) override { Named(n, "Sound", v); }
+    void PrefabRef(const char* n, std::string& v) override { Named(n, "Prefab", v); }
     void ActionRef(const char* n, std::string& v) override { Named(n, "Action", v); }
     void ClipRef(const char* n, std::string& v, bool) override { Named(n, "Animation", v); }
     void ShaderRef(const char* n, std::string& v, bool) override { Named(n, "Shader", v); }
@@ -547,7 +572,7 @@ Writer Write() {
     w.out += "- [Script functions](#script-functions)\n"; std::vector<std::string> parts; for (auto& c : kCalls) if (parts.empty() || parts.back() != c.group) parts.push_back(c.group);
     for (auto& p : parts) w.out += "  - [" + p + "](#" + anchor(p) + ")\n";
 
-    w.out += "\n## Objects and scenes\n\n### Object\n\nWhat every object has, even without components.\n\n"; { FieldReader r; Vec4 zero, one(1, 1, 1, 1); Angles6 none; bool off = false; r.Vector("Position", zero, 0); r.Planes("Rotation", none); r.Vector("Scale", one, 0); r.Bool("Seen Whole", off); w.Table("Object", r.all); }
+    w.out += "\n## Objects and scenes\n\n### Object\n\nWhat every object has, even without components.\n\n"; { FieldReader r; Vec4 zero, one(1, 1, 1, 1); Angles6 none; bool off = false; std::string tag; r.Text("Tag", tag); r.Vector("Position", zero, 0); r.Planes("Rotation", none); r.Vector("Scale", one, 0); r.Bool("Seen Whole", off); w.Table("Object", r.all); }
     w.out += "### Scene settings\n\nShown in the Inspector while nothing is selected.\n\n"; { FieldReader r; Environment e; e.Reflect(r); w.Table("Scene", r.all); }
 
     FieldReader look; { Surface s; s.Reflect(look); }

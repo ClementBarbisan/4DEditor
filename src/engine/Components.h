@@ -47,10 +47,11 @@ struct Rigidbody : Component {
     Vec4 startVelocity;
     Angles6 startSpin;         // degrees per second in each plane
     // runtime
-    Vec4 velocity; Bivec angular; bool grounded = false;
+    Vec4 velocity; Bivec angular; bool grounded = false;      // angular: in radians per second; Spin and SetSpin are the same in degrees
+    Angles6 Spin() const; void SetSpin(const Angles6& degrees); void Push(const Vec4& impulse);       // Push: a kick, heavier bodies react less
     bool keepsW = false;       // a player: what it bumps into moves along W, not the player itself, who would see another slice of the world
     bool remote = false;       // another machine moves it, see Net.h
-    bool Held() const { return kinematic || remote; }     // physics does not move it
+    bool IsHeld() const { return kinematic || remote; }     // physics does not move it
     const char* TypeName() const override;
     void Reflect(Visitor& v) override;
     void Start(Scene&) override;
@@ -81,7 +82,7 @@ struct Camera : Component {
     void Reflect(Visitor& v) override;
     Camera4 View() const;
 };
-Camera* FindGameCamera(const Scene& scene);    // the first active one
+Camera* FindGameCamera(const Scene& scene);    // the active one whose object has the tag MainCamera, or else the first active one
 
 struct Light : Component {
     enum { Directional, Point };

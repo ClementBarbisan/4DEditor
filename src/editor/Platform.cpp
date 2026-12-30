@@ -37,6 +37,10 @@ std::string Platform::OpenSound() { return Dialog(CLSID_FileOpenDialog, "", "", 
 std::string Platform::SaveFile(const std::string& dir, const std::string& name) { return Dialog(CLSID_FileSaveDialog, dir, name, false); }
 std::string Platform::PickFolder(const std::string& start) { return Dialog(CLSID_FileOpenDialog, start, "", true); }
 void Platform::Reveal(const std::string& f) { ShellExecuteW(s_hwnd, L"explore", Native(f).c_str(), nullptr, nullptr, SW_SHOWNORMAL); }
+bool Platform::Recycle(const std::string& f, std::string& error) {
+    std::wstring from = Native(f); from.push_back(0); SHFILEOPSTRUCTW op{}; op.hwnd = s_hwnd; op.wFunc = FO_DELETE; op.pFrom = from.c_str(); op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_WANTNUKEWARNING | FOF_SILENT | FOF_NOERRORUI;      // Windows asks when it could only delete it for good
+    const int r = SHFileOperationW(&op); if (r || op.fAnyOperationsAborted) { error = r ? "Windows could not move it to the recycle bin. It may be open in another program." : "Nothing was deleted."; return false; } return true;
+}
 void Platform::Launch(const std::string& e) { auto p = Native(e); ShellExecuteW(s_hwnd, L"open", p.c_str(), nullptr, std::filesystem::path(p).parent_path().c_str(), SW_SHOWNORMAL); }
 
 std::string Platform::Documents() { PWSTR p = nullptr; std::string r; if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, 0, nullptr, &p))) r = std::filesystem::path(p).generic_u8string(); CoTaskMemFree(p); return r; }

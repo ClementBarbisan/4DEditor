@@ -43,9 +43,9 @@ bool Dynamic(const GameObject& o) { auto* b = o.Get<Rigidbody>(); return b && b-
 }
 
 Vec4 Net::ColorOf(int p) { static const Vec4 c[] = { { 0.25f, 0.55f, 0.95f, 1 }, { 1, 0.45f, 0.25f, 1 }, { 0.35f, 0.85f, 0.4f, 1 }, { 1, 0.8f, 0.25f, 1 }, { 0.75f, 0.45f, 1, 1 }, { 0.25f, 0.85f, 0.85f, 1 }, { 1, 0.45f, 0.7f, 1 }, { 0.85f, 0.85f, 0.9f, 1 } }; return c[(unsigned)(p - 1) % 8]; }
-bool Net::Uses(const Scene& s) { bool r = s.net != nullptr; s.ForEach([&](GameObject& o) { r = r || o.Get<NetworkObject>() || o.Get<NetworkPlayer>(); }); return r; }
+bool Net::Uses(const Scene& s) { bool r = s.net != nullptr; s.ForEach([&](GameObject& o) { r = r || o.Get<NetworkObject>() || o.Get<NetworkPlayer>(); if (auto* p = r || s.begun ? nullptr : o.Get<StartSpot>(); p && !p->player.empty()) { std::string t; r = Assets::SafeName(p->player) && ReadTextFile(Assets::Root() + "/prefabs/" + p->player + ".prefab4d", t) && t.find("\"NetworkPlayer\"") != std::string::npos; } }); return r; }
 GameObject* Net::LocalPlayer(const Scene& s) {
-    GameObject *marked = nullptr, *driven = nullptr; s.ForEach([&](GameObject& o) { if (!o.ActiveInHierarchy()) return; if (!marked && o.Get<NetworkPlayer>()) marked = &o; if (!driven && o.Get<PlayerController>()) driven = &o; });
+    GameObject *marked = nullptr, *driven = nullptr; s.ForEach([&](GameObject& o) { if (!o.IsActiveInHierarchy()) return; if (!marked && o.Get<NetworkPlayer>()) marked = &o; if (!driven && o.Get<PlayerController>()) driven = &o; });
     return marked ? marked : driven;
 }
 bool Net::Host(Scene& s, int port, const std::string& name, std::string& error) {
@@ -82,9 +82,9 @@ GameObject* NetSession::PlayerObject(Scene& s, int id) const { return id == me ?
 void NetSession::Fire(Scene& s, const char* event, int id) { Json a = Json::MakeArray(); a.arr.push_back(id); Scripts::Fire(s, std::string("scene/") + event, a); }
 
 NetSession::Pose NetSession::PoseOf(Scene& s, const GameObject& o, bool player) const {
-    Pose p; p.pos = o.World().t; p.rot = Orthonormalize(o.WorldRotation()); p.scale = o.transform.scale; p.active = o.active; if (!player) return p;
-    p.look = p.rot; p.lookPos = p.pos + p.rot.Col(1) * 0.6f; if (auto h = VR::HeadInScene(s); VR::Active() && h.tracked) { p.lookPos = h.pos; p.look = Orthonormalize(h.rot); }
-    else for (auto& c : o.children) if (c->Get<Camera>() && !c->destroyed && !o.Get<ThirdPersonController>()) { p.lookPos = c->World().t; p.look = Orthonormalize(c->WorldRotation()); break; }
+    Pose p; p.pos = o.WorldPosition(); p.rot = Orthonormalize(o.WorldRotation()); p.scale = o.transform.scale; p.active = o.active; if (!player) return p;
+    p.look = p.rot; p.lookPos = p.pos + p.rot.Col(1) * 0.6f; if (auto h = VR::HeadInScene(s); VR::IsActive() && h.tracked) { p.lookPos = h.pos; p.look = Orthonormalize(h.rot); }
+    else for (auto& c : o.children) if (c->Get<Camera>() && !c->destroyed && !o.Get<ThirdPersonController>()) { p.lookPos = c->WorldPosition(); p.look = Orthonormalize(c->WorldRotation()); break; }
     return p;
 }
 static bool Same(const Mat4& a, const Mat4& b) { for (int c = 0; c < 4; c++) if (Length(a.Col(c) - b.Col(c)) > 0.002f) return false; return true; }
@@ -138,13 +138,14 @@ void NetworkObject::OnCollision(Scene& s, GameObject& other) {      // a thing t
 void NetSession::Touches(Scene& s) {                // what my player leans against
     if (now - lastTouch < 0.15 || players.size() < 2) return; lastTouch = now; auto* p = s.Find(self); if (!p || !p->Get<Collider>()) return;
     for (auto* o : Touching(s, *p)) if (auto* n = o->Get<NetworkObject>(); n && n->mover == NetworkObject::Touch && Dynamic(*o)) if (auto i = shared.find(NetIdOf(*o)); i != shared.end() && i->second.owner != me) {
-        Vec4 d = o->World().t - p->World().t; auto* b = p->Get<Rigidbody>(); if (b && Dot(b->velocity, d) > 0.2f * Length(d)) Take(s, *o);       // walking into it, not just next to it
+        Vec4 d = o->WorldPosition() - p->WorldPosition(); auto* b = p->Get<Rigidbody>(); if (b && Dot(b->velocity, d) > 0.2f * Length(d)) Take(s, *o);       // walking into it, not just next to it
     }
 }
 
-// Everyone starts at the same place in the scene file. The second player moves to the first free place beside it, and so on.
+// Everyone starts at the same place in the scene file. With several start spots each player gets one; otherwise the second player moves to the first free place beside the first, and so on.
 void NetSession::Place(Scene& s) {
-    placed = true; auto* p = Net::LocalPlayer(s); self = p ? p->id : 0; if (!p || me <= 1) return; const Affine4 w = p->World(); const Mat4 r = p->WorldRotation(); int free = 1; QueryFilter f; f.ignore = { p };
+    placed = true; auto* p = Net::LocalPlayer(s); self = p ? p->id : 0; if (!p || me <= 1) return; const auto spots = StartSpot::In(s); if (me <= (int)spots.size()) { spots[me - 1]->Put(*p); return; }
+    const Affine4 w = p->World(); const Mat4 r = p->WorldRotation(); int free = std::max(1, (int)spots.size()); QueryFilter f; f.ignore = { p };
     s.ForEach([&](GameObject& o) { if (o.Get<Rigidbody>() || o.Get<NetworkObject>()) f.ignore.push_back(&o); });      // these may already be elsewhere for the others
     RayHit h; const bool ground = Raycast(s, w.t, -Axis(1), 4, h, 0, f); const float height = h.distance;
     for (int ring = 1; ring <= 6; ring++) for (int i = 0; i < 8; i++) {
@@ -304,3 +305,22 @@ void NetSession::End(Scene& s, float) {
     for (auto& [id, x] : shared) if (x.owner == me && !(id & kPlayer)) if (auto* o = s.Find(x.object)) put(id, PoseOf(s, *o, false), x, false);
     if (n) { const int32_t count = n; memcpy(&w.b[at], &count, 4); All(w.b, 0, true); }
 }
+
+// For C++ scripts.
+static bool Together(const Scene& s) { return s.net && s.net->state == NetSession::Running; }
+bool Net::IsHost(const Scene& s) { return !Together(s) || s.net->IsHost(); }
+int Net::Me(const Scene& s) { return Together(s) ? s.net->me : 1; }
+bool Net::IsMine(const Scene& s, const GameObject& o) { return !Together(s) || s.net->Mine(o); }
+int Net::Owner(const Scene& s, const GameObject& o) { const int w = Together(s) ? s.net->OwnerOf(o) : 0; return w ? w : Me(s); }
+GameObject* Net::Player(const Scene& s, int id) { return Together(s) ? s.net->PlayerObject(const_cast<Scene&>(s), id) : id == 1 ? LocalPlayer(s) : nullptr; }
+static bool GoodMessage(const std::string& name, const Json& j) { if (name.empty() || name.size() > 64) LOG_ERROR("Net: the name of a message or value has 1 to 64 letters"); else if (j.Dump().size() > 60000) LOG_ERROR("Net: '%s' is too much for one message", name.c_str()); else return true; return false; }
+void Net::Send(Scene& s, const std::string& name, const Json& arguments, int to) {
+    if (!GoodMessage(name, arguments)) return; Json a = arguments; if (a.type != Json::Array) { a = Json::MakeArray(); a.arr.push_back(arguments); }
+    if (Together(s)) { const auto net = s.net; net->Send(s, name, a, to); } else if (to <= 1) { a.arr.insert(a.arr.begin(), Json(1)); Scripts::Fire(s, "net/" + name, a); }
+}
+void Net::On(Scene& s, const std::string& name, Component* who, std::function<void(int, const Json&)> call) {
+    s.Hear("net/" + name, who, [call = std::move(call)](const Json& all) { Json a = all; int from = 1; if (!a.arr.empty()) { from = (int)a.arr[0].FloatOr(1); a.arr.erase(a.arr.begin()); } call(from, a); });
+}
+void Net::Set(Scene& s, const std::string& name, const Json& value) { if (!GoodMessage(name, value)) return; if (!s.net) s.net = NetSession::Host(""); const auto net = s.net; net->Set(s, name, value); }
+Json Net::Get(const Scene& s, const std::string& name) { if (s.net) if (auto i = s.net->Values().find(name); i != s.net->Values().end()) return i->second; return Json(); }
+void Net::OnChange(Scene& s, const std::string& name, Component* who, std::function<void(const Json&)> call) { s.Hear("value/" + name, who, [call = std::move(call)](const Json& a) { call(a.arr.empty() ? Json() : a.arr[0]); }); }

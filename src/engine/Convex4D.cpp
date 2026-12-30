@@ -197,13 +197,13 @@ bool ExpandFrom(const Hull& A, const Hull& B, std::vector<Point> pts, double lim
         if (!grown) return false;
     }
     if (pts.size() < 5) return false;
-    D4 centre; for (auto& p : pts) centre = centre + p.w * 0.2;
+    D4 center; for (auto& p : pts) center = center + p.w * 0.2;
     std::vector<Facet> facets;
     auto add = [&](int a, int b, int c, int d) {
         Facet f{ { a, b, c, d } }; f.n = cross(pts[b].w - pts[a].w, pts[c].w - pts[a].w, pts[d].w - pts[a].w);
         double l = len(f.n); if (l < 1e-20) return false;
         f.n = f.n * (1 / l); f.d = dot(f.n, pts[a].w);
-        if (dot(f.n, centre) > f.d) { f.n = f.n * -1; f.d = -f.d; }
+        if (dot(f.n, center) > f.d) { f.n = f.n * -1; f.d = -f.d; }
         facets.push_back(f); return true;
     };
     for (int s = 0; s < 5; s++) { int v[4], k = 0; for (int i = 0; i < 5; i++) if (i != s) v[k++] = i; if (!add(v[0], v[1], v[2], v[3])) return false; }
@@ -348,8 +348,8 @@ const ConvexSet* GetConvexSet(const std::string& mesh) {
     if (m && !m->pieces.empty() && !GetConvexShape(mesh)) {
         set = std::make_unique<ConvexSet>(); set->bound = m->radius; Mass(*m, set->centroid, set->moment);
         for (auto& p : m->pieces) {
-            ConvexSet::Part q; q.shape = FromPiece(p); q.round = p.round; for (auto& v : p.verts) q.centre += v * (1.0f / p.verts.size()); for (auto& v : p.verts) q.reach = std::max(q.reach, Length(v - q.centre) + p.round);
-            q.inner = p.round; if (p.round <= 0) { q.inner = q.reach; for (auto& f : p.planes) q.inner = std::min(q.inner, f.second - Dot(f.first, q.centre)); }
+            ConvexSet::Part q; q.shape = FromPiece(p); q.round = p.round; for (auto& v : p.verts) q.center += v * (1.0f / p.verts.size()); for (auto& v : p.verts) q.reach = std::max(q.reach, Length(v - q.center) + p.round);
+            q.inner = p.round; if (p.round <= 0) { q.inner = q.reach; for (auto& f : p.planes) q.inner = std::min(q.inner, f.second - Dot(f.first, q.center)); }
             set->bound = std::max(set->bound, q.shape.bound); set->parts.push_back(std::move(q));
         }
     }

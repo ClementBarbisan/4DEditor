@@ -88,7 +88,7 @@ struct Game {
     void Restart() { if (Online() && !scene.net->IsHost()) { menu = false; return; } Audio::StopAll(); Materials::Restore(); scene.Clear(); Load(start); menu = false; }
     void Frame(Renderer& r, float dt, bool automated) {
         ImGuiViewport* vp = ImGui::GetMainViewport();
-        const bool vr = VR::Active(); auto& headset = VR::Get();
+        const bool vr = VR::IsActive(); auto& headset = VR::Get();
         if (vr) {                               // the menu button of the left controller pauses
             if (headset.menu && !vrMenu) menu = !menu; vrMenu = headset.menu;
             if (menu && headset.hands[1].primary) menu = false; if (menu && headset.hands[0].primary) Restart();
@@ -119,7 +119,8 @@ struct Game {
 
 // Scripted UI input for automated runs: "frame:m x y" moves the mouse, "frame:d" / "frame:u" press and
 // release the left button, "frame:c z" sends Ctrl+Z, "frame:k d" sends Delete ("k n" Enter, "k t" Tab, "k e" End,
-// "k v" Down, "k w" Up), "frame:o s" / "o c" / "o b" hold Shift / Ctrl / both until "frame:o -", "frame:t text" types. Steps are separated by ';'.
+// "k v" Down, "k w" Up, "k f" F2), "frame:o s" / "o c" / "o b" hold Shift / Ctrl / both until "frame:o -", "frame:t text" types,
+// "frame:r" / "frame:R" press and release the right button, "frame:f path" drops a file or folder onto the window. Steps are separated by ';'.
 static void PlayScript(const std::string& script, int frame) {
     ImGuiIO& io = ImGui::GetIO();
     static ImGuiKey held = ImGuiKey_None;
@@ -131,10 +132,12 @@ static void PlayScript(const std::string& script, int frame) {
         const char* arg = s.c_str() + s.find(':') + 2;
         if (op == 'm' && sscanf_s(arg, "%f %f", &x, &y) == 2) io.AddMousePosEvent(x, y);
         else if (op == 'd' || op == 'u') io.AddMouseButtonEvent(0, op == 'd');
+        else if (op == 'r' || op == 'R') io.AddMouseButtonEvent(1, op == 'r');
+        else if (op == 'f') g_dropped.push_back(arg + (*arg == ' '));
         else if (op == 'o' && sscanf_s(arg, " %c", &key, 1) == 1) { io.AddKeyEvent(ImGuiMod_Shift, key == 's' || key == 'b'); io.AddKeyEvent(ImGuiMod_Ctrl, key == 'c' || key == 'b'); }
         else if (op == 't') io.AddInputCharactersUTF8(arg + (*arg == ' '));
         else if (sscanf_s(arg, " %c", &key, 1) == 1) {
-            held = op == 'k' ? key == 'n' ? ImGuiKey_Enter : key == 't' ? ImGuiKey_Tab : key == 'e' ? ImGuiKey_End : key == 'v' ? ImGuiKey_DownArrow : key == 'w' ? ImGuiKey_UpArrow : ImGuiKey_Delete : (ImGuiKey)(ImGuiKey_A + (key - 'a'));
+            held = op == 'k' ? key == 'n' ? ImGuiKey_Enter : key == 't' ? ImGuiKey_Tab : key == 'e' ? ImGuiKey_End : key == 'v' ? ImGuiKey_DownArrow : key == 'w' ? ImGuiKey_UpArrow : key == 'f' ? ImGuiKey_F2 : ImGuiKey_Delete : (ImGuiKey)(ImGuiKey_A + (key - 'a'));
             if (op == 'c') io.AddKeyEvent(ImGuiMod_Ctrl, true);
             io.AddKeyEvent(held, true);
         }
@@ -163,7 +166,7 @@ static int Run(const std::vector<std::string>& args) {
         else if (a == "--script") st.script = next();
         else if (a == "--material") st.material = next(); else if (a == "--sound") record = next();
         else if (a == "--project") project = next(); else if (a == "--samples") samples = true; else if (a == "--projects") welcome = true;
-        else if (a == "--import") st.import = next(); else if (a == "--animation") st.animation = next(); else if (a == "--rig") st.rig = next(); else if (a == "--code") st.code = next(); else if (a == "--recovery") st.recovery = true; else if (a == "--rebuild") st.rebuild = true; else if (a == "--drop") g_dropped.push_back(next());
+        else if (a == "--import") st.import = next(); else if (a == "--animation") st.animation = next(); else if (a == "--rig") st.rig = next(); else if (a == "--prefab") st.prefab = next(); else if (a == "--code") st.code = next(); else if (a == "--recovery") st.recovery = true; else if (a == "--rebuild") st.rebuild = true; else if (a == "--drop") g_dropped.push_back(next());
         else if (a == "--build") st.buildTo = next(); else if (a == "--platform") st.platform = next(); else if (a == "--graphics") st.graphics = next();
         else if (a.rfind("--", 0) != 0) st.scene = a;
         else { LOG_ERROR("Unknown option %s", a.c_str()); return 2; }
@@ -264,7 +267,7 @@ static int Run(const std::vector<std::string>& args) {
         ImGui_ImplDX11_NewFrame(); ImGui_ImplWin32_NewFrame();
         if (!script.empty()) PlayScript(script, frame);
         ImGui::NewFrame();
-        if (isGame) { App::Tick(hwnd); game.Frame(renderer, dt, automated); running = !game.quit && !App::Quitting(); }
+        if (isGame) { App::Tick(hwnd); game.Frame(renderer, dt, automated); running = !game.quit && !App::IsQuitting(); }
         else if (!ready) { g_dropped.clear(); choose.Screen(); if (!choose.chosen.empty()) begin(choose.chosen); }
         else {
             if (!g_dropped.empty()) { editor.ImportFiles(g_dropped); g_dropped.clear(); }
@@ -282,7 +285,7 @@ static int Run(const std::vector<std::string>& args) {
             if (st.vrSimulated) { auto& v = SimulatedResult(); printf("vr: %d frames, %d with images, %d with text, %d with the real room, %s\n", v.frames, v.layers, v.quads, v.rooms, v.problem.empty() ? "no problem" : v.problem.c_str()); if (!v.problem.empty() || !v.layers) result = 1; }
             running = false;
         }
-        hr = g_swap->Present(automated || VR::Active() ? 0 : 1, 0);
+        hr = g_swap->Present(automated || VR::IsActive() ? 0 : 1, 0);
         if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) return Fatal("The graphics device was lost. Please restart.");
         if (hr == DXGI_STATUS_OCCLUDED && !automated) Sleep(30);
     }

@@ -125,12 +125,12 @@ void Renderer::Flush(bool pixelated) {      // hands the constants and textures 
 }
 void Renderer::Constants(int binding, const void* data, size_t size) { constants[binding] = Vk::Upload(data, size); constantSize[binding] = size; }
 TextureView Renderer::Texture(const std::string& name) {
-    if (name.empty()) return {}; auto f = textures.find(name); if (f != textures.end()) return f->second; TextureView v; Image im;
+    if (name.empty()) return {}; if (name[0] == '@') { auto p = pictures.find(name); return p == pictures.end() ? TextureView() : p->second; } auto f = textures.find(name); if (f != textures.end()) return f->second; TextureView v; Image im;
     if (Assets::SafeName(name) && LoadImageFile(Assets::Root() + "/textures/" + name, im)) { v.width = im.width; v.height = im.height; v.color = LoadTexture(im, VK_FORMAT_R8G8B8A8_SRGB).view; v.raw = LoadTexture(im, kColor).view; } else LOG_ERROR("Texture '%s' could not be read", name.c_str());
     return textures[name] = v;
 }
 const Surface& Renderer::Visible(const DrawItem& it) {
-    const Surface& s = it.material->Look(); bool lost = !s.texture.empty() && !Texture(s.texture).color;
+    const Surface& s = it.material->Look(); bool lost = !s.texture.empty() && s.texture[0] != '@' && !Texture(s.texture).color;
     if (!lost && !s.shader.empty()) lost = !Shaders::Find(s.shader) || !Has(s.shader + (Clipped(s) ? "|clipped" : "") + (it.particles ? "|sprite" : "")); return lost ? Materials::Missing() : s;
 }
 const Renderer::Slot& Renderer::Cut(size_t index, const DrawItem& it, const Camera4& cam) {

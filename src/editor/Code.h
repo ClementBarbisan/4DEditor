@@ -7,7 +7,7 @@ namespace Code {
 struct Place { std::string file; int line = 0; };
 bool HasSource(const std::string& home);
 Place Find(const std::string& home, const std::string& type, bool declaration);     // where a component is written; line 0 if it was not found
-Place FindScript(const std::string& folder, const std::string& type);                // the same for a C++ script of a project; an empty type: nothing
+Place FindScript(const std::string& folder, const std::string& type, bool declaration = true);                // the same for a C++ script of a project; an empty type: nothing
 bool Open(const std::string& home, const Place& place, std::string& error, const std::string& project = "4DSpace");         // in the Visual Studio that has the project open, or in a new one; an empty file opens the project only. project: <home>/<project>.vcxproj and .slnx
 void Tick();                                                                       // opens the file once a Visual Studio that was just started is ready
 Place FromMessage(const std::string& home, const std::string& message, const char* folder = "src/");            // of an error like "src/game/Behaviours.cpp(12,3): error C2065: ..."

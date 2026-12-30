@@ -66,6 +66,12 @@
     <ClCompile Include="src\editor\AnimationPanel.cpp" />
     <ClCompile Include="src\editor\SoundImport.cpp" />
     <ClCompile Include="src\editor\Projects.cpp" />
+    <ClCompile Include="src\editor\AssetFiles.cpp" />
+    <ClCompile Include="src\editor\AssetPanel.cpp" />
+    <ClCompile Include="src\editor\ObjectPanel.cpp" />
+    <ClCompile Include="src\editor\ObjectTools.cpp" />
+    <ClCompile Include="src\editor\Rename.cpp" />
+    <ClCompile Include="src\editor\RenamePanel.cpp" />
     <ClCompile Include="src\editor\Platform.cpp" />
     <ClCompile Include="src\editor\SceneView.cpp" />
     <ClCompile Include="src\engine\Assets.cpp" />

@@ -66,17 +66,17 @@ void Navigator::Reflect(Visitor& v) {
     static const char* const ways[] = { "Walk", "Fly" }; v.ObjectRef("Target", target); v.Float("Speed", speed, 0.05f, 0, 1000); v.Float("Stop Distance", stop, 0.05f, 0, 1000); v.Float("Notice Distance", notice, 0.1f, 0, 10000);
     v.Enum("Movement", movement, ways, 2); v.Bool("Along W", alongW); v.Bool("Turn", turn); v.Float("Radius", radius, 0.01f, 0.01f, 100); v.Float("Height", height, 0.02f, 0.02f, 100); v.Float("Step Height", step, 0.01f, 0, 10); v.Float("Cell Size", cell, 0.02f, 0.1f, 20);
 }
-void Navigator::Start(Scene&) { wait = (owner->id % 7) * 0.05f; last = owner->World().t; }       // not all in the same frame
+void Navigator::Start(Scene&) { wait = (owner->id % 7) * 0.05f; last = owner->WorldPosition(); }       // not all in the same frame
 void Navigator::GoTo(const Vec4& p) { aim = Place; place = p; path = {}; next = 0; wait = 0; arrived = told = false; going = true; }
 void Navigator::GoTo(GameObject& o) { aim = Object; object = o.id; path = {}; next = 0; wait = 0; arrived = told = false; going = true; }
 void Navigator::Stop() { aim = Nowhere; path = {}; next = 0; going = false; }
 bool Navigator::Aim(Scene& s) {
     if (aim == Place) { goal = place; return true; } if (aim == Nowhere) return false;
-    GameObject* o = aim == Object ? s.Find(object) : target.empty() ? nullptr : s.FindNear(*owner, target); if (!o || o->destroyed || !o->ActiveInHierarchy()) return false; if (aim == ByName) object = o->id;
-    goal = o->World().t; return notice <= 0 || Length(goal - owner->World().t) <= (going ? notice * 1.2f : notice);
+    GameObject* o = aim == Object ? s.Find(object) : target.empty() ? nullptr : s.FindNear(*owner, target); if (!o || o->destroyed || !o->IsActiveInHierarchy()) return false; if (aim == ByName) object = o->id;
+    goal = o->WorldPosition(); return notice <= 0 || Length(goal - owner->WorldPosition()) <= (going ? notice * 1.2f : notice);
 }
 void Navigator::Move(Scene&, const Vec4& v, float dt, const Vec4& up) {
-    auto* rb = owner->Get<Rigidbody>(); const Vec4 at = owner->World().t; const bool walk = movement == Walk && Dot(up, up) > 0;
+    auto* rb = owner->Get<Rigidbody>(); const Vec4 at = owner->WorldPosition(); const bool walk = movement == Walk && Dot(up, up) > 0;
     hop = std::max(hop - dt, 0.0f); if (rb && rb->enabled && !rb->kinematic) {
         if (!walk) { rb->velocity = v; return; }
         const Vec4 flat = v - up * Dot(v, up); float rise = Dot(rb->velocity, up); bool blocked = false; stuck += dt; if (stuck >= 0.2f) { const Vec4 went = at - last; blocked = Length(flat) > 1e-3f && Length(went - up * Dot(went, up)) < Length(flat) * stuck * 0.35f; last = at; stuck = 0; }      // over a while: what leans against something trembles
@@ -87,7 +87,7 @@ void Navigator::Move(Scene&, const Vec4& v, float dt, const Vec4& up) {
 }
 void Navigator::Update(Scene& s, float dt) {
     if (dt <= 0) return; auto* rb = owner->Get<Rigidbody>(); if (rb && rb->remote) return;
-    const Vec4 g = s.env.gravity; const bool fly = movement == Fly || Dot(g, g) < 1e-6f; const Vec4 up = fly ? Vec4() : Normalize(-g), at = owner->World().t; auto flat = [&](const Vec4& v) { return v - up * Dot(v, up); };
+    const Vec4 g = s.env.gravity; const bool fly = movement == Fly || Dot(g, g) < 1e-6f; const Vec4 up = fly ? Vec4() : Normalize(-g), at = owner->WorldPosition(); auto flat = [&](const Vec4& v) { return v - up * Dot(v, up); };
     auto halt = [&] { if (moved) { Move(s, Vec4(), dt, up); moved = false; } stuck = 0; last = at; };
     if (!Aim(s)) { if (aim == Object) Stop(); going = false; path = {}; halt(); return; }
     const Vec4 off = goal - at; const float far = Length(flat(off)), away = fly ? 0 : std::fabs(Dot(off, up));
@@ -105,7 +105,7 @@ void Navigator::Update(Scene& s, float dt) {
     const Vec4 whole = path.points[next] - at; Vec4 v = Normalize(way) * speed; if (!fly && !(rb && rb->enabled && !rb->kinematic)) v += up * (Dot(whole, up) / std::max(Length(way), 0.05f) * speed);
     if (!moved) { last = at; stuck = 0; } Move(s, v, dt, up); moved = true;
     if (turn && way.x * way.x + way.z * way.z > 1e-3f) {
-        const float want = std::atan2(-way.x, way.z); const Vec4 f = owner->WorldRotation().Col(2); float off4 = want - std::atan2(-f.x, f.z); while (off4 > kPi) off4 -= 2 * kPi; while (off4 < -kPi) off4 += 2 * kPi;
+        const float want = std::atan2(-way.x, way.z); const Vec4 f = owner->Forward(); float off4 = want - std::atan2(-f.x, f.z); while (off4 > kPi) off4 -= 2 * kPi; while (off4 < -kPi) off4 += 2 * kPi;
         owner->SetWorldRotation(RotatePlane(XZ, want - off4 * std::exp(-10 * dt))); if (rb) rb->angular = {};
     }
 }

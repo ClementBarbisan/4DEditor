@@ -3,6 +3,7 @@
 #include "../engine/Layers.h"
 #include "../engine/Log.h"
 #include "Icons.h"
+#include "../engine/Prefabs.h"
 #include "imgui_internal.h"
 #include <algorithm>
 
@@ -10,6 +11,33 @@ std::vector<std::string> Editor::LayerNames() const {        // those of the pro
     std::vector<std::string> r; auto add = [&](const std::string& n) { if (!n.empty() && std::none_of(r.begin(), r.end(), [&](auto& x) { return !_stricmp(x.c_str(), n.c_str()); })) r.push_back(n); }; add("Default"); for (auto& n : Layers::Project().names) add(n); const size_t own = r.size();
     scene.ForEach([&](GameObject& x) { for (auto& c : x.components) if (auto* k = dynamic_cast<Collider*>(c.get())) { add(k->layer); for (size_t p = 0; p < k->passes.size();) { size_t e = std::min(k->passes.find(',', p), k->passes.size()), a = p, b = e; while (a < b && k->passes[a] == ' ') a++; while (b > a && k->passes[b - 1] == ' ') b--; add(k->passes.substr(a, b - a)); p = e + 1; } } });
     std::sort(r.begin() + own, r.end()); return r;
+}
+std::vector<std::string> Editor::TagNames() const {          // the usual ones, and those that this scene and the prefabs use
+    std::vector<std::string> r{ kMainCamera, "Player", "Enemy" }; auto add = [&](const std::string& n) { if (!n.empty() && std::none_of(r.begin(), r.end(), [&](auto& x) { return !_stricmp(x.c_str(), n.c_str()); })) r.push_back(n); }; const size_t own = r.size();
+    std::function<void(const Json&)> look = [&](const Json& j) { if (auto* t = j.Find("tag")) add(t->str); if (auto* c = j.Find("children")) for (auto& x : c->arr) look(x); };
+    scene.ForEach([&](GameObject& x) { add(x.tag); }); for (auto& p : Prefabs::List()) if (auto* j = Prefabs::Find(p)) look(*j); std::sort(r.begin() + own, r.end()); return r;
+}
+// The row below the name in the Inspector. The layer belongs to the Collider, and is shown here too since it is looked for here.
+bool Editor::TagAndLayer(GameObject& o, const std::vector<GameObject*>& others) {
+    bool changed = false; const ImVec4 mixed(1, 0.8f, 0.4f, 1); const float gap = ImGui::GetStyle().ItemSpacing.x, half = (ImGui::GetContentRegionAvail().x - gap) / 2, start = ImGui::GetCursorPosX();
+    auto label = [&](const char* text, bool differs) { ImGui::AlignTextToFramePadding(); if (differs) ImGui::TextColored(mixed, "%s", text); else ImGui::TextUnformatted(text); ImGui::SameLine(0, 6); };
+    auto fresh = [&](char* text, size_t size, const char* hint) {      // a name that is not in the list yet
+        ImGui::Separator(); ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9); const bool enter = ImGui::InputTextWithHint("##new", hint, text, size, ImGuiInputTextFlags_EnterReturnsTrue); ImGui::SameLine(); std::string n = text; n.erase(std::remove(n.begin(), n.end(), ','), n.end()); while (!n.empty() && n.back() == ' ') n.pop_back(); while (!n.empty() && n[0] == ' ') n.erase(0, 1);
+        if ((ImGui::Button("Add") || enter) && !n.empty()) { text[0] = 0; ImGui::CloseCurrentPopup(); return n; } return std::string();
+    };
+    bool differs = false; for (auto* x : others) differs |= x->tag != o.tag; label("Tag", differs); ImGui::SetNextItemWidth(start + half - ImGui::GetCursorPosX());
+    if (ImGui::BeginCombo("##tag", o.tag.empty() ? "(none)" : o.tag.c_str(), ImGuiComboFlags_HeightLarge)) {
+        static char text[64] = ""; std::string pick = o.tag; bool chosen = false; if (ImGui::Selectable("(none)", o.tag.empty())) { pick.clear(); chosen = true; }
+        for (auto& n : TagNames()) if (ImGui::Selectable(n.c_str(), o.HasTag(n))) { pick = n; chosen = true; } if (const std::string n = fresh(text, sizeof text, "New tag"); !n.empty()) { pick = n; chosen = true; }
+        if (chosen) { o.tag = pick; for (auto* x : others) x->tag = pick; changed = true; } ImGui::EndCombo();
+    } else ImGui::SetItemTooltip("What kind of thing it is. Scripts find it with scene.FindWithTag(\"Enemy\"), and the search above the Hierarchy with tag:Enemy.\nThe Camera with the tag MainCamera shows the game; scripts reach it as mainCamera.");
+    auto* c = o.Get<Collider>(); differs = false; for (auto* x : others) if (auto* k = x->Get<Collider>()) differs |= c && k->layer != c->layer; ImGui::SameLine(start + half + gap); label("Layer", differs); ImGui::SetNextItemWidth(-FLT_MIN); ImGui::BeginDisabled(!c);
+    if (ImGui::BeginCombo("##layer", !c ? "(no Collider)" : c->layer.empty() ? "Default" : c->layer.c_str(), ImGuiComboFlags_HeightLarge)) {
+        static char text[64] = ""; std::string pick; bool chosen = false; for (auto& n : LayerNames()) if (ImGui::Selectable(n.c_str(), !_stricmp(n.c_str(), c->layer.empty() ? "Default" : c->layer.c_str()))) { pick = n == "Default" ? "" : n; chosen = true; }
+        if (const std::string n = fresh(text, sizeof text, "New layer"); !n.empty()) { pick = n; chosen = true; Layers::Table t = Layers::Project(); if (play == Play::Stopped && !t.Has(n)) { t.Add(n); Layers::SaveProject(t); } }
+        ImGui::Separator(); if (ImGui::Selectable("Which Layers Collide...")) { layersOpen = true; focusTab = "Collision Layers"; }
+        if (chosen) { c->layer = pick; for (auto* x : others) if (auto* k = x->Get<Collider>()) k->layer = pick; changed = true; } ImGui::EndCombo();
+    } else ImGui::SetItemTooltip("%s", c ? "Which objects it collides with depends on its layer: see Which Layers Collide... in this list, or Window > Collision Layers." : "Add a Collider to choose a layer."); ImGui::EndDisabled(); return changed;
 }
 void Editor::LayersWindow() {
     if (focusTab == "Collision Layers") layersOpen = true; if (!layersOpen) return; const float em = ImGui::GetFontSize(); auto* vp = ImGui::GetMainViewport();

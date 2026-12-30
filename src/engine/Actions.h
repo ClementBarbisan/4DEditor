@@ -38,9 +38,9 @@ void SetUserStore(void (*save)(const std::string&), const std::string& text); vo
 std::string UserFile(const std::string& game);                 // Windows: a file in the user's profile
 
 struct Amount { float held = 0, moved = 0; };                  // held: -1 to 1, as long as it lasts. moved: in this frame; a notch of the wheel or 100 pixels are 1
-Amount Value(const char* action); Amount Value(const char* action, Device only);
+Amount Value(const std::string& action); Amount Value(const std::string& action, Device only);
 bool Exists(const std::string& action); bool Down(const std::string& action); bool Pressed(const std::string& action);
-std::string Hint(const char* action, Device d);                // "Q/E or mouse wheel"; empty without bindings on that device
+std::string Hint(const std::string& action, Device d);                // "Q/E or mouse wheel"; empty without bindings on that device
 std::string Listen(bool axis);                                 // the binding for what was pressed just now; "" if nothing was
 
 struct WMove { int last = 0; void Read(float& glide, float& steps); };     // Move W with the chosen style. glide: -speed to speed; steps: how many in this frame

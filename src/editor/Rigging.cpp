@@ -51,8 +51,8 @@ bool GuessJoints(const Model& m, bool turned, Joints& j, std::string& error) {
     // Middles of slices through the inside of the body say more than its surface.
     const Cubes c(m, 72); auto slice = [&](Vec4 from, Vec4 to, Vec4& out) { Vec4 sum; int count = 0; const int a[3] = { c.Cell(from, 0), c.Cell(from, 1), c.Cell(from, 2) }, b[3] = { c.Cell(to, 0), c.Cell(to, 1), c.Cell(to, 2) }; for (int z = a[2]; z <= b[2]; z++) for (int y = a[1]; y <= b[1]; y++) for (int x = a[0]; x <= b[0]; x++) if (c.solid[c.At(x, y, z)]) { sum += c.low + Vec4(x + 0.5f, y + 0.5f, z + 0.5f, 0) * c.size; count++; } if (count) out = sum / (float)count; return count; };
     auto y = [&](float part) { return lo.y + H * part; }; Vec4 body = (lo + hi) * 0.5f; slice({ lo.x, y(0.5f), lo.z, 0 }, { hi.x, y(0.8f), hi.z, 0 }, body); const float mid = body.x;
-    auto centre = [&](float part, float wide) { Vec4 p(mid, y(part), body.z, 0); slice({ mid - wide * H, y(part) - c.size, lo.z, 0 }, { mid + wide * H, y(part) + c.size, hi.z, 0 }, p); p.x = mid; p.y = y(part); return p; };
-    j[Hips] = centre(0.53f, 0.09f); j[Spine] = centre(0.60f, 0.09f); j[Chest] = centre(0.70f, 0.09f); j[Neck] = centre(0.84f, 0.05f); j[Head] = centre(0.885f, 0.05f);
+    auto center = [&](float part, float wide) { Vec4 p(mid, y(part), body.z, 0); slice({ mid - wide * H, y(part) - c.size, lo.z, 0 }, { mid + wide * H, y(part) + c.size, hi.z, 0 }, p); p.x = mid; p.y = y(part); return p; };
+    j[Hips] = center(0.53f, 0.09f); j[Spine] = center(0.60f, 0.09f); j[Chest] = center(0.70f, 0.09f); j[Neck] = center(0.84f, 0.05f); j[Head] = center(0.885f, 0.05f);
     for (int k = 0; k < 2; k++) {
         const float s = k ? -left : left; const int arm = k ? RightShoulder : LeftShoulder, leg = k ? RightThigh : LeftThigh; auto part = [&](float inner, float outer, float y0, float y1, Vec4& out) { const float a = mid + s * inner, b = mid + s * outer; return slice({ std::min(a, b), y0, lo.z, 0 }, { std::max(a, b), y1, hi.z, 0 }, out); };
         // The tip of the hand is what lies farthest to the side, above the knees.

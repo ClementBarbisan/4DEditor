@@ -19,6 +19,7 @@ public:
     bool Init(const Json& shaders);
     void Resize(RenderTarget& t, int w, int h); static void Free(RenderTarget& t);
     void Render(RenderTarget& t, const Camera4& cam, const Scene& scene, const RenderOptions& opt);
+    std::map<std::string, TextureView> pictures;     // of the interface in the scene, with names that start with @
     TextureView Texture(const std::string& name);
     static void Copy(GLuint from, GLuint to, int w, int h, bool flip);   // `to` is an sRGB texture, or 0 for the screen
     RenderStats stats;

@@ -13,8 +13,8 @@ constexpr float kStep = 1.0f / 120.0f;
 struct Body {
     GameObject* go; Collider* col; Rigidbody* rb;
     int shape = Collider::Hyperbox;            // Convex falls back to Hypersphere when the mesh is not convex
-    Vec4 pos; Mat4 rot; Vec4 half; float radius = 0, bound = 0;   // pos is the centre of mass
-    ConvexInstance convex; const ConvexSet* set = nullptr; Vec4 com;           // com: centre of mass relative to the object, in its axes
+    Vec4 pos; Mat4 rot; Vec4 half; float radius = 0, bound = 0;   // pos is the center of mass
+    ConvexInstance convex; const ConvexSet* set = nullptr; Vec4 com;           // com: center of mass relative to the object, in its axes
     float invMass = 0; Bivec invInertia;       // per plane, in the body frame
     Vec4 vel; Bivec ang; Vec4 push, moved; Bivec turned;   // moved, turned: the part of the speed that comes from a script, which has already changed the position
     float wholeFrom = 0, wholeTo = 0;          // see GameObject::whole
@@ -32,7 +32,7 @@ struct Body {
         for (int i = 0; i < 6; i++) b.b[i] *= invInertia.b[i];
         return FromMatrix(rot * ToMatrix(b) * Transpose(rot));
     }
-    Vec4 VelocityAt(const Vec4& r) const { return vel + Spin(ang, r); }
+    Vec4 VelocityAt(const Vec4& r) const { return vel + PointVelocity(ang, r); }
 };
 
 // Two things that let each other through.
@@ -58,7 +58,7 @@ bool BoxSphere(const Body& box, const Body& s, Manifold& m) {
     Vec4 d = l - q; float dist = Length(d);
     if (dist > s.radius) return false;
     if (dist > 1e-6f) { m.n = box.rot * (d / dist); m.c = { { box.pos + box.rot * q, s.radius - dist } }; return true; }
-    int best = 0; float gap = 1e30f;           // centre inside the box: leave through the nearest cell
+    int best = 0; float gap = 1e30f;           // center inside the box: leave through the nearest cell
     for (int i = 0; i < 4; i++) { float g = box.half[i] - std::fabs(l[i]); if (g < gap) { gap = g; best = i; } }
     m.n = box.rot * (Axis(best) * (l[best] < 0 ? -1.0f : 1.0f));
     m.c = { { s.pos, gap + s.radius } };
@@ -138,7 +138,7 @@ bool BoxBox(const Body& a, const Body& b, Manifold& m) {
     ClipEdges(a, b, pa); ClipEdges(b, a, pb);
     for (auto& p : pa) { float q = Dot(p, best) - bBottom; if (q > pen - 0.05f) m.c.push_back({ p, std::min(q, pen) }); }
     for (auto& p : pb) { float q = aTop - Dot(p, best); if (q > pen - 0.05f) m.c.push_back({ p, std::min(q, pen) }); }
-    if (m.c.empty()) {                          // crossing faces with no edge inside: use the overlap centre
+    if (m.c.empty()) {                          // crossing faces with no edge inside: use the overlap center
         Vec4 sa = a.pos, sb = b.pos;
         for (int i = 0; i < 4; i++) {
             float u = Dot(a.rot.Col(i), best), v = Dot(b.rot.Col(i), best);
@@ -184,7 +184,7 @@ bool TerrainContact(const Body& t, const Body& b, Manifold& m) {
 // One convex part of an object that has several, as a body of its own.
 Body PartOf(const Body& b, const ConvexSet::Part& q) {
     Body p = b; const Vec4 s = b.convex.scale; p.set = nullptr; p.shape = Collider::Convex; p.convex.shape = &q.shape; p.convex.radius = b.convex.radius + q.round * (s.x + s.y + s.z + s.w) / 4;
-    p.pos = b.convex.origin + b.rot * (q.centre * s); p.bound = q.reach * std::max({ s.x, s.y, s.z, s.w }) + b.convex.radius; return p;
+    p.pos = b.convex.origin + b.rot * (q.center * s); p.bound = q.reach * std::max({ s.x, s.y, s.z, s.w }) + b.convex.radius; return p;
 }
 
 bool Collide(Body*& a, Body*& b, Manifold& m) {
@@ -247,7 +247,7 @@ std::vector<Body> Gather(const Scene& scene, const std::function<bool(GameObject
     scene.ForEach([&](GameObject& o) {
         if (wanted && !wanted(o)) return;
         auto* col = o.Get<Collider>();
-        if (!col || !col->enabled || !o.ActiveInHierarchy()) return;
+        if (!col || !col->enabled || !o.IsActiveInHierarchy()) return;
         auto* rb = o.Get<Rigidbody>();
         if (rb && !rb->enabled) rb = nullptr;
         Body b{ &o, col, rb }; b.layer = bit(col->layer);
@@ -265,7 +265,7 @@ std::vector<Body> Gather(const Scene& scene, const std::function<bool(GameObject
         else if (set) {
             for (int i = 0; i < 4; i++) s[i] = std::max(0.001f, std::fabs(col->size[i] * s[i]));
             b.set = set; b.convex.origin = w.t; b.convex.rot = b.rot; b.convex.scale = s; b.com = set->centroid * s; b.pos = w.t + b.rot * b.com;
-            b.bound = set->bound * std::max({ s.x, s.y, s.z, s.w }) + Length(b.com); auto& q = set->parts[0]; b.inner = 0.5f * q.inner * std::min({ s.x, s.y, s.z, s.w }); b.core = w.t + b.rot * (q.centre * s);
+            b.bound = set->bound * std::max({ s.x, s.y, s.z, s.w }) + Length(b.com); auto& q = set->parts[0]; b.inner = 0.5f * q.inner * std::min({ s.x, s.y, s.z, s.w }); b.core = w.t + b.rot * (q.center * s);
         }
         else if (cs) {
             for (int i = 0; i < 4; i++) s[i] = std::max(0.001f, std::fabs(col->size[i] * s[i]));
@@ -282,7 +282,7 @@ std::vector<Body> Gather(const Scene& scene, const std::function<bool(GameObject
         if (auto* w4 = o.WholeSource()) { b.wholeFrom = w4->wholeFrom; b.wholeTo = std::max(w4->wholeFrom, w4->wholeTo); }
         if (rb) {
             b.vel = rb->velocity; b.ang = rb->angular;
-            if (!rb->Held()) {
+            if (!rb->IsHeld()) {
                 b.invMass = 1 / rb->mass;
                 // Second moments S_i = integral of x_i^2; the inertia of plane ij is S_i + S_j.
                 Vec4 S;
@@ -306,7 +306,7 @@ bool RayBody(const Body& b, const Vec4& from, const Vec4& dir, float maxDistance
 // Objects of several parts have a core in each, so that all of them stay on their side of a wall.
 float FreeWay(const Body& b, const std::vector<Body>& all, float h, const std::set<std::pair<uint64_t, uint64_t>>& joined) {
     float free = 1; std::vector<std::pair<Vec4, float>> cores; const Vec4& s = b.convex.scale;
-    if (b.set) for (auto& q : b.set->parts) cores.push_back({ b.convex.origin + b.convex.rot * (q.centre * s), 0.5f * q.inner * std::min({ s.x, s.y, s.z, s.w }) }); else cores.push_back({ b.core, b.inner });
+    if (b.set) for (auto& q : b.set->parts) cores.push_back({ b.convex.origin + b.convex.rot * (q.center * s), 0.5f * q.inner * std::min({ s.x, s.y, s.z, s.w }) }); else cores.push_back({ b.core, b.inner });
     float least = 1e9f; for (auto& c : cores) least = std::min(least, c.second);
     for (auto& real : all) {
         if (&real == &b || real.col->isTrigger || Ignore(real, b) || (!joined.empty() && joined.count(std::minmax(real.go->id, b.go->id)))) continue; Body near4; if (Reaches(real, b)) near4 = Shifted(real, Meet(real, b)); const Body& o = Reaches(real, b) ? near4 : real; const Vec4 way = (b.vel - o.vel + o.moved) * h; const float l = Length(way); if (l <= least || (o.shape != Collider::Terrain && Length(o.pos - b.pos) > b.bound + o.bound + l)) continue;
@@ -358,13 +358,13 @@ constexpr float kPull = 0.2f;                  // how much of an error is taken 
 void Prepare(Scene& scene, Joint& j, std::vector<Body>& bodies, std::unordered_map<uint64_t, size_t>& where, std::deque<Body>& others, std::vector<Hold>& rows, float h) {
     GameObject& o = *j.owner; const bool line = j.kind == Joint::Rope || j.kind == Joint::Spring; char now[160]; snprintf(now, sizeof now, "%d %d %d %g %g %g %g ", j.kind, j.plane, j.axis, j.anchor.x, j.anchor.y, j.anchor.z, j.anchor.w);
     if (const std::string key = now + j.to; j.built != key) { j.built = key; j.ready = false; }          // a script changed it: it holds things as they are now
-    GameObject* to = j.ready ? j.other ? scene.Find(j.other) : nullptr : j.to.empty() ? nullptr : scene.FindNear(o, j.to); if (to && (to->destroyed || !to->ActiveInHierarchy())) to = nullptr;
+    GameObject* to = j.ready ? j.other ? scene.Find(j.other) : nullptr : j.to.empty() ? nullptr : scene.FindNear(o, j.to); if (to && (to->destroyed || !to->IsActiveInHierarchy())) to = nullptr;
     if (!to && (j.ready ? j.other != 0 : !j.to.empty())) { if (!j.ready && !j.broken) { LOG_WARN("The Joint of '%s' found no object named '%s'.", o.name.c_str(), j.to.c_str()); j.broken = true; } j.force = 0; j.ready = j.ready && j.other; return; }       // nothing left to hold on to
     auto body = [&](GameObject* g) -> Body* {
         if (g) if (auto i = where.find(g->id); i != where.end()) return &bodies[i->second];
-        Body b{}; b.go = g; if (g) { b.pos = g->World().t; b.rot = g->WorldRotation(); } others.push_back(b); return &others.back();
+        Body b{}; b.go = g; if (g) { b.pos = g->WorldPosition(); b.rot = g->WorldRotation(); } others.push_back(b); return &others.back();
     };
-    Body *a = body(to), *b = body(&o); const Affine4 own = o.World(); const Vec4 pb = own.Point(j.anchor), ta = to ? to->World().t : Vec4(); const Mat4 ra = to ? to->WorldRotation() : Mat4(), rb = o.WorldRotation();
+    Body *a = body(to), *b = body(&o); const Affine4 own = o.World(); const Vec4 pb = own.Point(j.anchor), ta = to ? to->WorldPosition() : Vec4(); const Mat4 ra = to ? to->WorldRotation() : Mat4(), rb = o.WorldRotation();
     if (!j.ready) { j.ready = true; j.broken = false; j.other = to ? to->id : 0; j.there = Transpose(ra) * (pb - ta); j.rest = Transpose(ra) * rb; j.at = 0; for (float& w : j.warm) w = 0; if (line) j.span = Length((to ? to->World().Point(j.anchorThere) : j.anchorThere) - pb); }
     const Vec4 pa = line ? to ? to->World().Point(j.anchorThere) : j.anchorThere : ta + ra * j.there; if (!a->Dynamic() && !b->Dynamic()) return;
     int slot = 0; auto add = [&](Row r, float target, float lo = -1e30f, float hi = 1e30f, bool keep = true) -> Hold& { Hold x; x.a = a; x.b = b; x.r = r; x.r.target = target; x.lo = lo; x.hi = hi; x.joint = &j; x.turns = Dot(r.d, r.d) < 0.5f; if (keep && slot < 10) x.warm = &j.warm[slot++]; rows.push_back(x); return rows.back(); };
@@ -406,7 +406,7 @@ void Physics4D::Step(Scene& scene, float h) {
     }
 
     std::vector<Hold> holds; std::deque<Body> others; std::vector<Joint*> joints; std::set<std::pair<uint64_t, uint64_t>> joined;
-    scene.ForEach([&](GameObject& o) { for (auto& c : o.components) if (auto* j = dynamic_cast<Joint*>(c.get())) { if (j->enabled && !j->removed && !o.destroyed && o.ActiveInHierarchy()) joints.push_back(j); else j->ready = false; } });
+    scene.ForEach([&](GameObject& o) { for (auto& c : o.components) if (auto* j = dynamic_cast<Joint*>(c.get())) { if (j->enabled && !j->removed && !o.destroyed && o.IsActiveInHierarchy()) joints.push_back(j); else j->ready = false; } });
     if (!joints.empty()) {
         std::unordered_map<uint64_t, size_t> where; for (size_t i = 0; i < bodies.size(); i++) where[bodies[i].go->id] = i;
         for (auto* j : joints) { Prepare(scene, *j, bodies, where, others, holds, h); if (j->ready && j->other && !j->collide) joined.insert(std::minmax(j->other, j->owner->id)); }
@@ -505,7 +505,7 @@ void Physics4D::Step(Scene& scene, float h) {
         GameObject *a = scene.Find(key.first), *b = scene.Find(key.second);
         if (!a || !b) continue;
         for (auto [self, other] : { std::pair(a, b), std::pair(b, a) })
-            for (size_t i = 0; i < self->components.size(); i++) if (self->components[i]->enabled && !self->destroyed && !other->destroyed) self->components[i]->OnCollisionExit(scene, *other);
+            for (size_t i = 0; i < self->components.size(); i++) if (self->components[i]->enabled && !self->destroyed && !other->destroyed) self->components[i]->OnCollisionEnd(scene, *other);
     }
     touching = std::move(now);
     for (uint64_t id : snapped) if (auto* o = scene.Find(id); o && !o->destroyed) Scripts::Send(scene, *o, "on_joint_break", Json::MakeArray());
@@ -514,18 +514,19 @@ void Physics4D::Step(Scene& scene, float h) {
 void Physics4D::Follow(Scene& scene, float dt) {
     for (auto& [id, p] : places) {
         p.vel = {}; p.ang = {}; auto* o = scene.Find(id); if (!o || dt < 1e-4f) continue;
-        p.vel = (o->World().t - p.pos) / dt; if (Length(p.vel) > 60) { p.vel = {}; continue; }      // put somewhere else rather than moved
+        p.vel = (o->WorldPosition() - p.pos) / dt; if (Length(p.vel) > 60) { p.vel = {}; continue; }      // put somewhere else rather than moved
         Mat4 r = o->WorldRotation() * Transpose(p.rot); p.ang = FromMatrix(r) * (1 / dt); for (float& x : p.ang.b) if (std::fabs(x) < 1e-3f) x = 0;
     }
 }
 void Physics4D::Remember(Scene& scene) {
     for (auto& [id, p] : places) p.seen = false;
-    scene.ForEach([&](GameObject& o) { auto* c = o.Get<Collider>(); if (!c || !c->enabled || !o.ActiveInHierarchy()) return; auto* rb = o.Get<Rigidbody>(); if (rb && rb->enabled && !rb->Held()) return; places[o.id] = { o.World().t, o.WorldRotation() }; });
+    scene.ForEach([&](GameObject& o) { auto* c = o.Get<Collider>(); if (!c || !c->enabled || !o.IsActiveInHierarchy()) return; auto* rb = o.Get<Rigidbody>(); if (rb && rb->enabled && !rb->IsHeld()) return; places[o.id] = { o.WorldPosition(), o.WorldRotation() }; });
     for (auto i = places.begin(); i != places.end();) i = i->second.seen ? std::next(i) : places.erase(i);
 }
 void Physics4D::Update(Scene& scene, float dt) {
+    scene.MakeCurrent();
     if (scene.hold) { accumulator = 0; places.clear(); scene.FlushDestroyed(); return; }
-    if (scene.Stopped()) { Remember(scene); scene.FlushDestroyed(); return; }
+    if (scene.IsStopped()) { Remember(scene); scene.FlushDestroyed(); return; }
     const float own = scene.Scaled(dt), rate = dt > 0 ? own / dt : 1, slow = std::min(rate, 1.0f), fast = std::max(rate, 1.0f);      // slow motion takes as many steps as ever, but smaller ones, so that it stays smooth
     accumulator = std::min(accumulator + dt * fast, 0.1f * fast);   // drop time instead of spiralling when frames are slow
     Follow(scene, own); while (accumulator >= kStep) { Step(scene, kStep * slow); accumulator -= kStep; } Remember(scene);

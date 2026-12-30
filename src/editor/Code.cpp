@@ -99,9 +99,9 @@ void Code::Tick() {
     const ULONGLONG now = GetTickCount64(); if (!waiting.until || now < waiting.next) return; waiting.next = now + 1000; if (now > waiting.until) { waiting.until = 0; return; }
     if (auto s = FindStudio(P(waiting.home), waiting.project); s && Show(s.Get(), waiting.place)) waiting.until = 0;
 }
-Code::Place Code::FindScript(const std::string& folder, const std::string& type) {
+Code::Place Code::FindScript(const std::string& folder, const std::string& type, bool declaration) {
     std::vector<fs::path> files; std::error_code ec; for (fs::recursive_directory_iterator it(P(folder), ec), end; !ec && it != end; it.increment(ec)) if (auto x = it->path().extension(); x == ".cpp" || x == ".h") files.push_back(it->path());
-    std::sort(files.begin(), files.end()); return type.empty() ? Place() : Search(files, "struct " + type, true);
+    std::sort(files.begin(), files.end()); if (type.empty()) return {}; if (!declaration) if (const Place p = Search(files, "void " + type + "::", false); p.line) return p; const Place p = Search(files, "struct " + type, true); return p.line ? p : Search(files, "class " + type, true);
 }
 Code::Place Code::FromMessage(const std::string& home, const std::string& m, const char* folder) {
     const size_t a = m.find(folder), b = m.find('(', a); std::error_code ec; if (a == std::string::npos || b == std::string::npos || m.find('\n', a) < b) return {};

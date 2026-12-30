@@ -7,7 +7,7 @@
 VR::State& VR::Get() { static State s; return s; }
 VR::Rig VR::RigOf(const Scene& s) {
     Rig r; auto* c = FindGameCamera(s); if (!c) return r;
-    r.valid = true; r.pos = c->owner->World().t; Mat4 b = c->owner->WorldRotation();
+    r.valid = true; r.pos = c->owner->WorldPosition(); Mat4 b = c->owner->WorldRotation();
     // Keep the player's head upright: "up" is the scene's up, and "forward" loses its slope. Ana stays as it is where possible.
     Vec4 up = Axis(1), f = b.Col(2) - up * b.Col(2).y; if (Dot(f, f) < 1e-4f) f = b.Col(1) * (b.Col(2).y > 0 ? -1.0f : 1.0f), f = f - up * f.y;
     f = Normalize(f); Vec4 a = b.Col(3); a = a - up * a.y; a = a - f * Dot(a, f); if (Dot(a, a) < 1e-4f) { a = Axis(3); a = a - f * a.w; }

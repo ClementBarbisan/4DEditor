@@ -76,9 +76,9 @@ void ParticleSystem::Simulate(const Environment& env, float dt) {
     particles.erase(std::remove_if(particles.begin(), particles.end(), [](auto& p) { return p.age >= p.life; }), particles.end());
     if (!looping && time >= duration) emitting = false;
     if (emitting) { carry += rate * dt; int n = (int)std::min(carry, 1e6f); carry -= n; Emit(n, dt); }
-    if (owner) { lastOrigin = owner->World().t; hasOrigin = true; }
+    if (owner) { lastOrigin = owner->WorldPosition(); hasOrigin = true; }
 }
-void ParticleSystem::Update(Scene& s, float dt) { Simulate(s.env, dt); if (destroyWhenFinished && !looping && Finished() && time >= duration) s.Destroy(*owner); }
+void ParticleSystem::Update(Scene& s, float dt) { Simulate(s.env, dt); if (destroyWhenFinished && !looping && IsFinished() && time >= duration) s.Destroy(*owner); }
 
 Vec4 ParticleSystem::PositionOf(const Particle& p) const { if (!followObject || !owner) return p.pos; Affine4 w = owner->World(); return owner->WorldRotation() * p.pos + w.t; }
 Vec4 ParticleSystem::VelocityOf(const Particle& p) const { return followObject && owner ? owner->WorldRotation() * p.velocity : p.velocity; }
@@ -89,7 +89,7 @@ Mat4 ParticleSystem::RotationOf(const Particle& p) const {
 float ParticleSystem::SizeOf(const Particle& p) const { return p.size * std::max(ParticleKeys::At(sizeOverLife, p.age / p.life).x, 0.0f); }
 Vec4 ParticleSystem::ColorOf(const Particle& p) const { return ParticleKeys::At(colorOverLife, p.age / p.life); }
 float ParticleSystem::Reach() const {
-    Vec4 o = owner ? owner->World().t : Vec4(); float r = 0; for (auto& p : particles) r = std::max(r, Length(PositionOf(p) - o) + p.size); return r;
+    Vec4 o = owner ? owner->WorldPosition() : Vec4(); float r = 0; for (auto& p : particles) r = std::max(r, Length(PositionOf(p) - o) + p.size); return r;
 }
 
 const char* const ParticlePresets::names[] = { "Fire", "Smoke", "Sparks", "Fountain", "Snow", "4D Burst", "Magic", "Tumbling Tesseracts" };
