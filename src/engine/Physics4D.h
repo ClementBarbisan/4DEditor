@@ -48,5 +48,5 @@ private:
     // Where objects that physics does not move were last time. The difference is the speed with which a script moves them, so that they push and carry.
     struct Place { Vec4 pos; Mat4 rot; Vec4 vel; Bivec ang; bool seen = true; }; std::unordered_map<uint64_t, Place> places;
     void Follow(Scene& scene, float dt); void Remember(Scene& scene);
-    std::set<std::pair<uint64_t, uint64_t>> touching;
+    std::set<std::pair<uint64_t, uint64_t>> touching; Vec4 lastGravity;
 };

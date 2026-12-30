@@ -180,6 +180,8 @@ Scene::~Scene() { if (s_current == this) s_current = nullptr; }
 GameObject* Scene::MainCamera() const { auto* c = FindGameCamera(*this); return c ? c->owner : nullptr; }
 std::vector<GameObject*> Scene::FindAll(const std::string& n) const { std::vector<GameObject*> r; ForEach([&](GameObject& o) { if (!o.destroyed && o.name == n) r.push_back(&o); }); return r; }
 std::vector<GameObject*> Scene::FindAllWithTag(const std::string& t) const { std::vector<GameObject*> r; ForEach([&](GameObject& o) { if (!o.destroyed && o.HasTag(t)) r.push_back(&o); }); return r; }
+std::vector<GameObject*> Scene::FindAllWithComponent(const std::string& type) const { const char* t = CurrentTypeName(type.c_str()); std::vector<GameObject*> r; ForEach([&](GameObject& o) { if (o.destroyed) return; for (auto& c : o.components) if (!c->removed && !_stricmp(c->TypeName(), t)) { r.push_back(&o); return; } }); return r; }
+GameObject* Scene::FindWithComponent(const std::string& type) const { GameObject* off = nullptr; for (auto* o : FindAllWithComponent(type)) { if (o->IsActiveInHierarchy()) return o; if (!off) off = o; } return off; }
 GameObject* Scene::FindWithTag(const std::string& t) const {
     GameObject *r = nullptr, *inactive = nullptr;   // as in Find
     ForEach([&](GameObject& o) { if (r || o.destroyed || !o.HasTag(t)) return; if (o.IsActiveInHierarchy()) r = &o; else if (!inactive) inactive = &o; });

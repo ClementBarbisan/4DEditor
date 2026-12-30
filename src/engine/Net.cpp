@@ -18,7 +18,7 @@ void NetworkPlayer::Reflect(Visitor& v) { v.MeshRef("Shape For Others", mesh); v
 
 namespace {
 constexpr double kRate = 1 / 20.0; constexpr uint64_t kPlayer = 1ull << 48; constexpr size_t kMostShared = 4096;
-enum Kind : uint8_t { Hello = 1, Welcome, Refused, Joined, Left, SceneIs, Ready, States, Spawn, Gone, Owner, Event, Value, Ping, Pong, AskScene };
+enum Kind : uint8_t { Hello = 1, Welcome, Refused, Joined, Left, SceneIs, Ready, States, Spawn, Gone, Owner, Event, Value, Ping, Pong, AskScene, Moves };
 
 // Messages are bytes, little endian. A reader never goes past the end and never returns numbers that are not finite.
 struct Writer {
@@ -89,6 +89,8 @@ NetSession::Pose NetSession::PoseOf(Scene& s, const GameObject& o, bool player) 
 }
 static bool Same(const Mat4& a, const Mat4& b) { for (int c = 0; c < 4; c++) if (Length(a.Col(c) - b.Col(c)) > 0.002f) return false; return true; }
 
+static Animator* Figure(GameObject& o) { if (auto* a = o.Get<Animator>(); a && !a->states.empty()) return a; for (auto& c : o.children) if (!c->destroyed) if (auto* a = Figure(*c)) return a; return nullptr; }
+
 // What the owner sent, `delay` ago: between two states, or the last one.
 bool NetSession::At(Shared& x, double t, Pose& p) const {
     if (x.samples.empty()) return false; while (x.samples.size() > 1 && x.samples[1].time <= t) x.samples.pop_front();
@@ -102,7 +104,7 @@ bool NetSession::At(Shared& x, double t, Pose& p) const {
 
 void NetSession::Forget(Scene& s, uint64_t id, bool destroy) {
     auto i = shared.find(id); if (i == shared.end()) return; if (destroy) if (auto* o = s.Find(i->second.object)) s.Destroy(*o);
-    byObject.erase(i->second.object); shared.erase(i);
+    byObject.erase(i->second.object); shared.erase(i); told.erase(id);
 }
 void NetSession::Register(Scene& s) {
     s.ForEach([&](GameObject& o) {              // those that are in the scene file have the same number on every machine
@@ -162,7 +164,7 @@ GameObject* NetSession::Avatar(Scene& s, int id) {
     if (!look->mesh.empty()) { auto* v = s.Create("Shape", o); v->transform.scale = look->size; auto* m = v->Add<MeshRenderer>(); m->mesh = look->mesh; m->color = color; visible = true; if (FigureOf(*v)) { v->Add<Animator>()->playOnStart = false; v->Add<Humanoid>(); } }
     else if (p) {
         std::function<bool(const GameObject&, GameObject&)> copy = [&](const GameObject& from, GameObject& to) {
-            bool any = false; auto keep = [&](const GameObject& c) { for (auto& x : c.components) if (auto* m = dynamic_cast<MeshRenderer*>(x.get()); m && m->enabled) { auto* n = to.Add<MeshRenderer>(); *n = *m; n->owner = &to; n->posed.reset(); any = true; } if (any) { if (auto* a = c.Get<Animator>()) { auto* n = to.Add<Animator>(); *n = *a; n->owner = &to; n->started = false; n->bones.clear(); } if (auto* a = c.Get<Humanoid>()) { auto* n = to.Add<Humanoid>(); *n = *a; n->owner = &to; n->started = false; } } if (auto* a = c.Get<BoneAttachment>()) { auto* n = to.Add<BoneAttachment>(); *n = *a; n->owner = &to; n->started = false; } }; keep(from);
+            bool any = false; auto keep = [&](const GameObject& c) { for (auto& x : c.components) if (auto* m = dynamic_cast<MeshRenderer*>(x.get()); m && m->enabled) { auto* n = to.Add<MeshRenderer>(); *n = *m; n->owner = &to; n->posed.reset(); any = true; } if (any) { if (auto* a = c.Get<Animator>()) { auto* n = to.Add<Animator>(); *n = *a; n->owner = &to; n->started = false; n->bones.clear(); n->body = n->object = {}; n->run = {}; } if (auto* a = c.Get<Humanoid>()) { auto* n = to.Add<Humanoid>(); *n = *a; n->owner = &to; n->started = false; } } if (auto* a = c.Get<BoneAttachment>()) { auto* n = to.Add<BoneAttachment>(); *n = *a; n->owner = &to; n->started = false; } }; keep(from);
             for (auto& c : from.children) if (!c->destroyed && c->active && !c->Get<Camera>()) { auto* k = s.Create(c->name, &to); k->transform = c->transform; any |= copy(*c, *k); } return any;
         };
         visible = copy(*p, *o);
@@ -175,7 +177,7 @@ GameObject* NetSession::Avatar(Scene& s, int id) {
 // ---------------------------------------------------------------- scenes
 
 void NetSession::Loaded(Scene& s) {                 // the scene on this machine was replaced
-    loads = s.loads; shared.clear(); byObject.clear(); gone.clear(); clocks.clear(); self = 0; placed = false; lastTouch = now; mySelf = {};
+    loads = s.loads; shared.clear(); byObject.clear(); gone.clear(); clocks.clear(); told.clear(); self = 0; placed = false; lastTouch = now; mySelf = {};
     if (IsHost()) { generation++; Writer w(SceneIs); w.I32(generation); w.Str(s.file); for (auto& p : peers) if (p.id) Out(p, w.b); }
     else if (asked >= 0 && s.file == wanted) { generation = asked; asked = -1; Writer w(Ready); w.I32(generation); All(w.b); }
 }
@@ -187,6 +189,7 @@ void NetSession::Snapshot(Scene& s, Peer& p) {
     for (auto& [who, ids] : by) for (uint64_t id : ids) {
         const bool player = id & kPlayer; auto* o = id == (kPlayer | 1) ? s.Find(self) : ByNetId(s, id); if (!o) continue; Pose q = PoseOf(s, *o, player && who == 1); if (auto i = shared.find(id); i != shared.end() && who != 1 && !i->second.samples.empty()) q = i->second.samples.back().p;
         Writer w(States); w.U8(who); w.I32(generation); w.D(who == 1 ? now : clocks.count(who) ? now - clocks[who].offset : now); w.I32(1); w.U64(id); w.U8((q.active ? 1 : 0) | 2 | (player ? 4 : 0)); w.V(q.pos); w.R(q.rot); w.V(q.scale); if (player) { w.V(q.lookPos); w.R(q.look); } Out(p, w.b);
+        if (auto t = told.find(id); t != told.end() && !t->second.last.empty()) { Writer m(Moves); m.U8(who); m.I32(generation); m.U64(id); m.Str(t->second.last); Out(p, m.b); }
     }
 }
 bool NetSession::Redirect(Scene&, const std::string& scene) {      // only the host changes the scene, for everyone
@@ -262,6 +265,10 @@ void NetSession::Handle(Scene& s, Peer& from, const std::string& m) {
         }
         if (relay) { std::string copy = m; copy[1] = (char)who; All(copy, from.id, true); } break;
     }
+    case Moves: {
+        int who = r.U8(); if (relay) who = from.id; const int g = r.I32(); const uint64_t id = r.U64(); const std::string t = r.Str(1 << 14); if (!r.ok || ((id & kPlayer) && id != (kPlayer | (uint64_t)who))) return bad(); if (g != generation || who == me || !Find(who)) return;
+        if (!(id & kPlayer)) if (auto i = shared.find(id); i == shared.end() || i->second.owner != who) return; auto& x = told[id]; x.last = t; x.next.push_back({ now + delay, t }); if (x.next.size() > 16) x.next.pop_front(); if (relay) { std::string copy = m; copy[1] = (char)who; All(copy, from.id, true); } break;
+    }
     default: bad();
     }
 }
@@ -283,11 +290,12 @@ void NetSession::Begin(Scene& s, float dt) {
     if (state == Running && !placed && (IsHost() || generation > 0)) Place(s);
 }
 void NetSession::Release(Scene& s) {        // alone again: this machine moves everything
-    for (auto& x : shared) if (auto* o = s.Find(x.second.object)) { if (x.first & kPlayer) s.Destroy(*o); else if (auto* b = o->Get<Rigidbody>()) b->remote = false; } shared.clear(); byObject.clear(); peers.clear(); if (players.size() > 1) players.resize(1);
+    for (auto& x : shared) if (auto* o = s.Find(x.second.object)) { if (x.first & kPlayer) s.Destroy(*o); else { if (x.second.led) if (auto* a = Figure(*o)) a->run.led = false; if (auto* b = o->Get<Rigidbody>()) b->remote = false; } } shared.clear(); byObject.clear(); told.clear(); peers.clear(); if (players.size() > 1) players.resize(1);
 }
 void NetSession::Apply(Scene& s) {
     std::vector<uint64_t> lost; for (auto& [id, x] : shared) {
-        auto* o = s.Find(x.object); if (!o || o->destroyed) { if (id & kPlayer) lost.push_back(id); continue; } auto* b = o->Get<Rigidbody>(); const bool mine = x.owner == me; if (b) b->remote = !mine; if (mine) continue;
+        auto* o = s.Find(x.object); if (!o || o->destroyed) { if (id & kPlayer) lost.push_back(id); continue; } auto* b = o->Get<Rigidbody>(); const bool mine = x.owner == me; if (b) b->remote = !mine; if (mine) { if (x.led) { x.led = false; if (auto* a = Figure(*o)) a->run.led = false; } continue; }
+        if (auto t = told.find(id); t != told.end()) for (auto& next = t->second.next; !next.empty() && next.front().first <= now; next.pop_front()) if (auto* a = Figure(*o)) { a->Follow(next.front().second); x.led = true; }
         Pose p; auto c = clocks.find(x.owner); if (b) { b->velocity = {}; b->angular = {}; } if (!At(x, now - (c == clocks.end() ? 0 : c->second.offset) - delay, p)) continue; o->active = p.active; o->SetWorldPosition(p.pos); o->SetWorldRotation(p.rot); o->transform.scale = p.scale;
         if (!(id & kPlayer)) continue; for (auto& k : o->children) if (k->name == "Look") { k->SetWorldPosition(p.lookPos - p.look.Col(1) * 0.02f); k->SetWorldRotation(p.look); }
         auto* mine2 = s.Find(self); auto* look = mine2 ? mine2->Get<NetworkPlayer>() : nullptr; if (auto* who = Find(x.owner); who && p.active && (!look || look->showName)) s.labels.push_back({ p.lookPos + p.rot.Col(1) * 0.55f, who->name, Net::ColorOf(x.owner) });
@@ -304,6 +312,8 @@ void NetSession::End(Scene& s, float) {
     if (auto* p = s.Find(self); p && !p->destroyed) put(kPlayer | (uint64_t)me, PoseOf(s, *p, true), mySelf, true);
     for (auto& [id, x] : shared) if (x.owner == me && !(id & kPlayer)) if (auto* o = s.Find(x.object)) put(id, PoseOf(s, *o, false), x, false);
     if (n) { const int32_t count = n; memcpy(&w.b[at], &count, 4); All(w.b, 0, true); }
+    auto tell = [&](uint64_t id, GameObject& o) { auto* a = Figure(o); if (!a) return; const std::string t = a->Told(); auto& x = told[id]; x.next.clear(); if (t.empty() || t == x.last) return; x.last = t; Writer m(Moves); m.U8(me); m.I32(generation); m.U64(id); m.Str(t); All(m.b, 0, true); };
+    if (auto* p = s.Find(self); p && !p->destroyed) tell(kPlayer | (uint64_t)me, *p); for (auto& [id, x] : shared) if (x.owner == me && !(id & kPlayer)) if (auto* o = s.Find(x.object); o && !o->destroyed) tell(id, *o);
 }
 
 // For C++ scripts.

@@ -12,13 +12,15 @@
 #include "../engine/Model.h"
 #include "../engine/Prefabs.h"
 #include "../engine/States.h"
+#include "imgui_internal.h"
+#include <algorithm>
 #include <set>
 
 namespace fs = std::filesystem;
 static std::string FileName(const std::string& p) { return fs::u8path(p).filename().u8string(); }
 static std::string Count(int n, const char* what) { return std::to_string(n) + " " + what + (n == 1 ? "" : "s"); }
 
-void Editor::ForgetAssets() { Materials::Forget(); Animations::Forget(); StateMachines::Forget(); Shaders::Forget(); Sounds::Refresh(); Models::Forget(); Prefabs::Forget(); renderer->ForgetTextures(); thumbnails.clear(); }
+void Editor::ForgetAssets() { Materials::Forget(); Animations::Forget(); StateMachines::Forget(); Shaders::Forget(); Sounds::Refresh(); Models::Forget(); Prefabs::Forget(); renderer->ForgetTextures(); thumbnails.clear(); filePreview.reset(); }
 void Editor::SettleAssets() { HideAnimation(); CommitMaterial(); CommitAnimation(); CommitStates(); if (dirty) CommitUndo(); }
 // Jobs wait for the start of a frame, when nothing is being drawn.
 void Editor::RunAssetJobs() { auto jobs = std::move(assetJobs); assetJobs.clear(); for (auto& j : jobs) j(); }
@@ -101,4 +103,29 @@ void Editor::ImportFiles(const std::vector<std::string>& paths) {
         if (skipped) LOG_INFO("%s next to 3D models came with the models. Drop them by themselves if you need them as well.", Count(skipped, "image").c_str());
         if (!unknown.empty()) { std::string list; for (auto& u : unknown) list += (list.empty() ? "" : ", ") + u; LOG_WARN("The editor does not use such files: %s", list.c_str()); } if (play == Play::Stopped) ForgetAssets();
     });
+}
+
+// ---------------------------------------------------------------- files that Explorer or another program put into the project
+
+// Converts one file at a time, so that the editor goes on in between, and never while something else is going on.
+void Editor::WatchAssets() {
+    if (play != Play::Stopped || !modelFiles.empty() || !assetJobs.empty() || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel) || ImGui::IsMouseDown(0)) return;
+    if (assetsToConvert.empty()) { if (ImGui::GetTime() < nextAssetLook) return; nextAssetLook = ImGui::GetTime() + 1; assetsToConvert = assetWatch.Look(); if (assetsToConvert.empty()) return; if (assetsToConvert.size() > 1) LOG_INFO("%d new files in the project are being taken in...", (int)assetsToConvert.size()); }
+    const AssetWatch::Item item = assetsToConvert.front(); assetsToConvert.erase(assetsToConvert.begin()); if (item.kind != AssetWatch::Elsewhere && !assetWatch.Begin(item.path)) return;
+    const std::string dir = projectDir, file = projectFile; const std::string made = ConvertAsset(item); projectDir = dir; if (made.empty()) projectFile = file; assetWatch.Done(item.path, item.kind == AssetWatch::Elsewhere ? "" : made);
+}
+std::string Editor::ConvertAsset(const AssetWatch::Item& item) {        // what it became
+    const std::string& path = item.path; std::error_code ec; const std::string name = FileName(path), rel = fs::u8path(path).lexically_relative(fs::u8path(assetDir)).parent_path().generic_u8string();
+    if (item.kind == AssetWatch::Elsewhere) {        // into the folder where the editor looks for such files. The folder it is in comes along
+        SettleAssets(); const std::string to = assetDir + "/" + AssetFiles::FolderFor(path) + (rel.empty() ? "" : "/" + rel); std::string error; const std::string made = AssetFiles::CopyInto(path, to, error); if (made.empty()) { LOG_WARN("%s stays where it is. %s", name.c_str(), error.c_str()); return ""; }
+        if (!fs::remove(fs::u8path(path), ec)) LOG_WARN("%s is in use, so it was copied and not moved", name.c_str()); LOG_INFO("Moved %s to %s", name.c_str(), made.substr(assetDir.size() + 1).c_str()); ForgetAssets(); return made;
+    }
+    if (item.kind == AssetWatch::Sound) { const std::string sounds = "sounds", in = rel.compare(0, 6, sounds) ? "/" + rel : rel.substr(6); return ImportSound(path, assetDir + "/sounds" + (in == "/" ? "" : in)); }
+    if (item.early) for (auto& n : Models::List()) if (auto* m = Models::Find(n); m && m->source == name) return n;        // imported by hand, before the editor kept a record
+    MovementFile moves; std::string why, notes; if (ReadMovements(path, moves, why) && !moves.body) {
+        std::vector<std::string> can; for (auto& n : Models::List()) if (auto* m = Models::Find(n); m && CanLearn(*m, moves)) can.push_back(n);
+        if (can.empty() || (can.size() > 1 && !Human::Is(moves.skeleton))) { OpenImportModel(path); return "?"; }       // only the user knows for which one. Humanoids share theirs anyway
+        const std::string who = std::find(can.begin(), can.end(), modelLearner) != can.end() ? modelLearner : can[0]; if (!AddMovements(path, who, notes, why)) { LOG_ERROR("%s: %s", name.c_str(), why.c_str()); return ""; } LOG_INFO("%s: %s The file %s was in the project folder.", who.c_str(), notes.c_str(), name.c_str()); return who;
+    }
+    return ImportModelFile(path, false, false) ? modelMade : "";
 }

@@ -1,5 +1,7 @@
 #include "../engine/CppScripts.h"
 #include "Editor.h"
+#include "ModelBreak.h"
+#include "../engine/Destruction.h"
 #include "../engine/Model.h"
 #include "../engine/Convex4D.h"
 #include "../engine/Script.h"
@@ -338,7 +340,8 @@ void Editor::InspectorPanel() {
         bool keep = true;
         std::vector<Component*> same; for (auto* x : others) if (auto* k = ObjectTools::Like(*x, *o, c)) same.push_back(k);
         std::string title = c.TypeName(); if (same.size() < others.size()) title += "  (" + std::to_string(same.size() + 1) + " of " + std::to_string(others.size() + 1) + ")"; title += "###" + std::string(c.TypeName());
-        bool open = ImGui::CollapsingHeader(title.c_str(), &keep, ImGuiTreeNodeFlags_DefaultOpen);
+        const bool show = showComponent && showComponent == o->components[i].get(); if (show) { ImGui::SetNextItemOpen(true); showComponent = nullptr; }
+        bool open = ImGui::CollapsingHeader(title.c_str(), &keep, ImGuiTreeNodeFlags_DefaultOpen); if (show) ImGui::SetScrollHereY(0);
         if (!keep) remove = i;
         const bool ours = CppScripts::Loaded() && std::find(CppScripts::Types().begin(), CppScripts::Types().end(), c.TypeName()) != CppScripts::Types().end(), lost = dynamic_cast<MissingComponent*>(&c) != nullptr;
         if (!dynamic_cast<LuaScript*>(&c) && ImGui::BeginPopupContextItem("code")) {
@@ -368,6 +371,11 @@ void Editor::InspectorPanel() {
         v.differs.clear(); if (v.changed && !same.empty()) { const Json now = ObjectTools::FieldsOf(c); for (auto* k : same) ObjectTools::Change(*k, was, now); }
         v.changed |= before;
         if (lua && open && !lua->script.empty()) if (auto& i2 = Scripts::Inspect(lua->script); !i2.ok) { ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 0.45f, 0.4f, 1)); ImGui::TextWrapped("%s", i2.error.c_str()); ImGui::PopStyleColor(); }
+        if (auto* d = dynamic_cast<Destructible*>(&c); open && d) {
+            auto* r = o->Get<MeshRenderer>(); const bool can = r && CanBreak(r->mesh); if (d->pieces.empty()) ImGui::TextColored(ImVec4(1, 0.8f, 0.4f, 1), can ? "It has no pieces yet." : "It has no pieces. They can be made of 3D models and tesseracts.");
+            if (!o->Get<Collider>() && d->breakSpeed > 0) ImGui::TextColored(ImVec4(1, 0.8f, 0.4f, 1), "Add a Collider, so that it can be hit.");
+            ImGui::BeginDisabled(!can || play != Play::Stopped); if (ImGui::Button(d->pieces.empty() ? "Bake Pieces..." : "Bake Pieces Again...", ImVec2(-FLT_MIN, 0))) OpenBreak(r->mesh, o); ImGui::EndDisabled();
+        }
         if (auto* j = dynamic_cast<Joint*>(&c); open && j) {
             const GameObject* g = scene.FindNear(*o, j->to); auto moves = [](const GameObject& x) { auto* rb = x.Get<Rigidbody>(); return rb && rb->enabled && !rb->kinematic && x.Get<Collider>(); };
             if (!moves(*o) && !(g && moves(*g))) ImGui::TextColored(ImVec4(1, 0.8f, 0.4f, 1), "Nothing moves here: add a Collider and a Rigidbody."); else if (g && moves(*g) && o->IsDescendantOf(g)) ImGui::TextColored(ImVec4(1, 0.8f, 0.4f, 1), "Do not put it below the object it is held to: it would be moved twice.");

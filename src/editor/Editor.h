@@ -6,6 +6,7 @@
 #include "../engine/Physics4D.h"
 #include "../engine/Script.h"
 #include "../engine/Sound.h"
+#include "AssetWatch.h"
 #include "GameView.h"
 #include "Code.h"
 #include "Projects.h"
@@ -17,7 +18,7 @@
 
 // Options for automated runs, see README.
 struct EditorStartup {
-    std::string platform, graphics, join, scene, select, focusTab, mode, tool, buildTo, script, material, import, animation, rig, code;
+    std::string platform, graphics, join, scene, select, focusTab, mode, tool, buildTo, script, material, import, animation, rig, code, file;
     std::string prefab;      // opened for editing
     bool automated = false, recovery = false, rebuild = false, play = false, hasCam = false, vr = false, vrSimulated = false;
     int players = 1, control = 0; float delay = 0;      // control: which player gets the keyboard, from 1
@@ -80,9 +81,10 @@ private:
     bool CanPaste() const; void CopySelection(); void CutSelection(); void PasteObjects(bool asChild); void RenameObject(); void DropToFloor();
 
     // SceneView.cpp
-    void ScenePanel(float dt); void GamePanel(); void PreviewPanel(float dt);
+    void ScenePanel(float dt); void GamePanel(); bool DrawGame(RenderTarget& t, Scene& s, int w, int h); void StatsOverlay(ImVec2 pos, ImVec2 size); void PreviewPanel(float dt);
     void FlyCamera(float dt); void Focus(); void Gizmo(const Camera4& cam, ImVec2 pos, ImVec2 size, bool hovered);
     void AxisWidget(const Camera4& cam, ImVec2 center, float r); void WRuler(ImVec2 pos, ImVec2 size);
+    struct RulerView { float range = 12, height = 0, scroll = 0, from = 0; int drag = 0; bool moved = false; uint64_t grabbed = 0, shown = 0; std::vector<std::pair<uint64_t, Vec4>> grabs; std::map<uint64_t, int> lanes; size_t count = 0; float packed = 0; int side = 0; float start[4] = {}; Vec4 part, scale, at; } wruler;       // drag: 1 the slice, 2 bars. height: in lines of text, 0 for the usual one. shown: the selected object that was scrolled to. side: the end of a bar that is dragged, -1 or 1; start: both ends and the range of Seen Whole before that, part: how much each axis of the object adds to its reach
     void Icons(const Camera4& cam, ImVec2 pos, ImVec2 size); void Pick(const Camera4& cam, ImVec2 pos, ImVec2 size); uint64_t ObjectAt(const Camera4& cam, ImVec2 pos, ImVec2 size, bool icons) const;
     Camera4 SceneCamera() const; float ShaderTime() const;
 
@@ -108,6 +110,7 @@ private:
 
     // AssetPanel.cpp
     std::vector<std::function<void()>> assetJobs; Rename assetDelete; bool openAssetDelete = false, projectFocused = false; int deleteFiles = 0; std::string draggedFile;       // draggedFile: of the Project panel, on its way
+    AssetWatch assetWatch; std::vector<AssetWatch::Item> assetsToConvert; double nextAssetLook = 0; void WatchAssets(); std::string ConvertAsset(const AssetWatch::Item& item);      // files that other programs put into the project
     void RunAssetJobs(); void SettleAssets(); void ForgetAssets(); void DuplicateAsset(const std::string& path); void MoveAsset(const std::string& path, const std::string& folder); void NewAssetFolder(); void OpenDelete(const std::string& path); void DeleteDialog(); void ApplyDelete();
     void CloseDeletedScripts(const std::string& path); void CloseDeletedGraphs(const std::string& path); std::string ImportFolder(const std::string& kind) const; bool ImportFile(const std::string& path, const std::string& folder);
 
@@ -164,7 +167,7 @@ private:
     struct Waiting { std::string path, current, saved; std::vector<Step> undo, redo; std::vector<uint64_t> selection; uint64_t root = 0; Vec4 camPos; Mat4 camHeading; float camPitch = 0; }; std::vector<Waiting> outer; uint64_t prefabRoot = 0;
     std::function<void()> pending; bool openUnsaved = false, exiting = false;
 
-    RenderStats sceneStats;
+    RenderStats sceneStats, gameStats; bool showStats = true;
     RenderTarget sceneRT, gameRT, previewRT, insetRT, particleRT;
     bool particlesPaused = false; float particleSpeed = 1, particleYaw = 0, particlePitch = -12, particleZoom = 5, particleW = 0;
     Vec4 camPos{ -7, 6, -15, 0 }; Mat4 camHeading = RotatePlane(XZ, -24 * kDeg); float camPitch = -17, camSpeed = 8; bool flying = false;
@@ -174,12 +177,13 @@ private:
     int gizmoHot = -1, gizmoActive = -1; ImVec2 gizmoMouse, gizmoDir, gizmoDir2; float gizmoUnits = 0; Vec4 gizmoA, gizmoB;
     struct Grab { uint64_t id; Vec4 pos; Mat4 rot; Vec4 scale; }; std::vector<Grab> grabs;
 
-    bool previewSpin = true; int previewMode = 2; Mat4 previewRot;
-    char filter[64] = ""; uint64_t renaming = 0; char renameText[128] = ""; bool renameFocus = false;
+    bool previewSpin = true; int previewMode = 2, previewFileMode = 0; Mat4 previewRot; std::string previewFile, previewLast; std::vector<uint64_t> previewSelection; std::shared_ptr<struct FilePreview> filePreview; void LoadFilePreview(); bool PreviewFile(float dt);      // previewFile: the clicked file, until something is selected
+    char filter[128] = ""; uint64_t renaming = 0; char renameText[128] = ""; bool renameFocus = false;
     std::string selectedMaterial, materialDirty, materialBefore; int previewShape = 0; bool openNewMaterial = false; uint64_t newMaterialTarget = 0; char newMaterialName[64] = "";
     struct Thumbnail { RenderTarget target; std::string text; }; std::map<std::string, Thumbnail> thumbnails; double nextRefresh = 0;
     std::string projectDir;
-    std::vector<std::string> modelFiles; std::string modelProblem; std::string modelRead, modelLearner; struct MovementFile* modelMoves = nullptr; std::vector<std::string> modelLearners; bool modelOnlyMoves = false; void MovementsDialog(); void LookAtModelFile(); int modelShape = 3 /* Model::Body */, modelTriangles = 3000, modelParts = 12; float modelThickness = 0.6f, modelTwist = 0; bool modelPlace = true, modelFalls = false;   // the import window
+    std::string breakMesh, breakProblem; uint64_t breakObject = 0; int breakPieces = 24, breakPattern = 1; float breakWeight = 10; Vec4 breakInside{ 0.45f, 0.42f, 0.4f, 1 }; bool openBreak = false, breakAll = true; const Component* showComponent = nullptr; std::vector<GameObject*> ObjectsOf(const std::string& model); void OpenBreak(const std::string& mesh, GameObject* o); void BreakDialog();      // breakObject: becomes destructible; 0: all objects with the model do if breakAll. showComponent: the Inspector scrolls to it
+    std::vector<std::string> modelFiles; std::string modelProblem; std::string modelRead, modelLearner, modelMade /* by the last import */; struct MovementFile* modelMoves = nullptr; std::vector<std::string> modelLearners; bool modelOnlyMoves = false; void MovementsDialog(); void LookAtModelFile(); int modelShape = 3 /* Model::Body */, modelTriangles = 3000, modelParts = 12; float modelThickness = 0.6f, modelTwist = 0; bool modelPlace = true, modelFalls = false;   // the import window
     std::string assetDir; bool showLog[3] = { true, true, true };
     uint64_t boneModel = 0; int boneIndex = -1, createOnBone = -1;      // the bone that was clicked in the Hierarchy
     bool inputOpen = false; void InputWindow();

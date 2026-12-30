@@ -51,6 +51,8 @@ struct Rigidbody : Component {
     Angles6 Spin() const; void SetSpin(const Angles6& degrees); void Push(const Vec4& impulse);       // Push: a kick, heavier bodies react less
     bool keepsW = false;       // a player: what it bumps into moves along W, not the player itself, who would see another slice of the world
     bool remote = false;       // another machine moves it, see Net.h
+    // Rubble: once it has lain still for a while it costs nothing, until something moves near it, or a script gives it a speed or another place.
+    bool canRest = false; float still = 0; Vec4 restsAt; Mat4 restsTurned; bool IsResting() const { return canRest && still >= 0.5f; }
     bool IsHeld() const { return kinematic || remote; }     // physics does not move it
     const char* TypeName() const override;
     void Reflect(Visitor& v) override;

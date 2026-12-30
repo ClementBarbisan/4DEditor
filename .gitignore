@@ -8,8 +8,10 @@
 /Saves/
 /Recovery/
 /build_settings.json
+/imported.json
 /editor_layout.ini
 /recent_projects.json
+/hide_stats
 /Scripts.vcxproj
 /Scripts.slnx
 

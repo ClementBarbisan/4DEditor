@@ -92,6 +92,15 @@ bool Animator::Enter(const std::string& name, float over, std::string& error) {
     if (s->clip.empty()) { Stop(); return true; } Options o; o.fade = over; o.loop = s->loop; o.speed = s->speed * (s->speedBy.empty() ? 1 : Value(s->speedBy)); const std::string clip = s->clip; if (!Play(clip, o, error)) { LOG_ERROR("Animator on '%s', state '%s': %s", owner->name.c_str(), name.c_str(), error.c_str()); Stop(); return true; }
     for (auto* c : { &body, &object }) if (!c->layers.empty() && c->layers.back().clip != clip) for (auto& l : c->layers) l.playing = false; return true;       // an animation of the model and one of the project do not play together
 }
+// What another machine has to know to show the same: the state, and the values that scripts set. Triggers are over at once; what matters is where they lead.
+std::string Animator::Told() const {
+    auto* m = StateMachines::Find(states); if (!m || run.state.empty()) return ""; Json j = Json::MakeObject(), v = Json::MakeObject(); j.Set("state", run.state); for (auto& x : m->values) if (x.kind != StateMachine::Trigger) v.Set(x.name, Value(x.name)); j.Set("values", v); return j.Dump();
+}
+void Animator::Follow(const std::string& told) {
+    Json j; std::string e; auto* m = StateMachines::Find(states); if (!m || !Json::Parse(told, j, e)) return; auto* s = j.Find("state"); if (!s || !m->Find(s->str)) return;       // another character, with other states
+    if (auto* v = j.Find("values")) for (auto& [name, x] : v->obj) if (m->KindOf(name) >= 0 && x.type == Json::Number) SetValue(name, (float)x.num, e);
+    run.led = true; if (run.state == s->str) return; float over = 0.15f; for (auto& w : m->ways) if (w.to == s->str && (w.from.empty() || w.from == run.state)) { over = w.fade; if (!w.from.empty()) break; } Enter(s->str, run.state.empty() ? 0 : over, e);
+}
 void Animator::RunStates(Scene& scene, float dt) {
     auto* m = StateMachines::Find(states); if (!m || dt <= 0) return; auto* s = m->Find(run.state); std::string e; if (!s) { if (!Enter(m->start, 0, e)) return; s = m->Find(run.state); if (!s) return; }
     // How it moves
@@ -102,6 +111,7 @@ void Animator::RunStates(Scene& scene, float dt) {
     bool other = false; for (auto* c : { &body, &object }) other |= !c->layers.empty() && c->layers.back().playing && c->layers.back().clip != s->clip; if (other) { run.yielded = true; return; }
     if (run.yielded) { const float t = run.time; Enter(run.state, fade, e); run.time = t; s = m->Find(run.state); }
     Layer* l = nullptr; for (auto* c : { &body, &object }) if (!c->layers.empty() && c->layers.back().clip == s->clip) l = &c->layers.back(); if (l) l->speed = s->speed * (s->speedBy.empty() ? 1 : Value(s->speedBy));
+    if (run.led) return;
     const float part = l && l->length > 1e-4f ? run.played / l->length : 1; if (l) run.played += dt * std::fabs(speed * l->speed);
     for (auto& w : m->ways) {
         if (w.from.empty() ? w.to == run.state : w.from != run.state) continue; if (part < w.wait - 1e-4f) continue;

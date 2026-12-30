@@ -177,6 +177,7 @@ public:
     std::map<std::string, float> globals;      // free-form values for scripts, also kept when switching scenes
     std::shared_ptr<ScriptRuntime> scripts;    // Lua state, created by the first script that starts
     bool hold = false;                         // physics waits during this frame, for example until the real room is known
+    struct Impact { float speed = 0; Vec4 point, direction; } impact;      // during OnCollision: how fast the two came together, where, and which way the other one was going
     std::string nextScene;                     // see LoadScene
     UIState ui; bool IsPlaying() const { return gameInput && !ui.open; }      // IsPlaying: the player walks and acts, no menu is open
     FORMERLY("IsPlaying") bool Playing() const { return IsPlaying(); }
@@ -205,6 +206,9 @@ public:
     GameObject* Find(const std::string& name) const;
     std::vector<GameObject*> FindAll(const std::string& name) const;
     GameObject* FindWithTag(const std::string& tag) const; std::vector<GameObject*> FindAllWithTag(const std::string& tag) const;
+    GameObject* FindWithComponent(const std::string& type) const; std::vector<GameObject*> FindAllWithComponent(const std::string& type) const;      // "Rigidbody"; an active object goes first in FindWithComponent. With the C++ type: FindWith<Rigidbody>()
+    template <class T> std::vector<GameObject*> FindAllWith() const { std::vector<GameObject*> r; ForEach([&](GameObject& o) { if (!o.destroyed && o.Get<T>()) r.push_back(&o); }); return r; }
+    template <class T> GameObject* FindWith() const { GameObject* off = nullptr; for (auto* o : FindAllWith<T>()) { if (o->IsActiveInHierarchy()) return o; if (!off) off = o; } return off; }
     GameObject* MainCamera() const;            // the object whose Camera shows the game: the one with the tag MainCamera, or without that the first one. Null if there is none
     static Scene* Current();                   // the scene that is being updated right now, or was last
     void MakeCurrent(); ~Scene();

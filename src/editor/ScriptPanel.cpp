@@ -121,6 +121,7 @@ const Ref kReference[] = {
     { "Scene", "scene.find(\"Player\")", "The first object with that name, or nil. scene.find_all returns a list." },
     { "Scene", "scene.spawn{ mesh = \"24-Cell\", position = vec4(0, 5, 0, 0), physics = true }", "Creates an object. Also: name, scale, color, material, solid, script. mesh can be one of your 3D models." },
     { "Scene", "scene.find_with_tag(\"Enemy\")", "The first object with a tag; scene.find_all_with_tag gives a list of all. Tags are chosen at the top of the Inspector." },
+    { "Scene", "scene.find_with_component(\"Rigidbody\")", "The first object with a component; scene.find_all_with_component gives a list of all." },
     { "Scene", "main_camera.forward", "main_camera is the object whose Camera shows the game, in every script." },
     { "Scene", "scene.spawn_prefab(\"Name\", vec4(0, 1, 0, 0))", "Creates a copy of a prefab from the project, or of an object if you give one instead of the name." },
     { "Scene", "scene.load(\"Islands\")", "Switches to another scene. Include it in the build. In a game with others, everyone goes there." },

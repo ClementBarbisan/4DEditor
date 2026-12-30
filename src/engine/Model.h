@@ -28,6 +28,11 @@ struct Model {
     std::vector<std::vector<Vec4>> hulls;      // convex parts of the 3D shape
     int grid = 0; std::vector<float> depth;    // signed distance to the surface on a grid around the model, to close straight ends
     std::vector<Vec4> cores;                   // for a Body: the middle of the limb below each point
+    // A piece of a broken model is not a 3D shape that continues along W, it is already four-dimensional: its surface, one look for each tetrahedron, and the corners
+    // of the hull for collisions. All places are those in the whole model. pivot is the one that becomes the middle; bone: the one it goes with.
+    std::vector<Vertex4> solid; std::vector<uint32_t> solidTets; std::vector<Vec4> shell; Vec4 pivot; int bone = -1;
+    int steps = 0;                             // in how many steps a round shape goes along W; 0: by the size of the model. Not saved.
+    std::vector<std::vector<Station>> Stations() const; static Vec4 Lift(const Station& s, const Vec4& p, const Vec4& core, float reach);      // how Build brings a 3D point into 4D
     Vec4 low, high;
     Skeleton skeleton; std::vector<Skeleton::Weight> weights;    // per point; empty for models that cannot move
 

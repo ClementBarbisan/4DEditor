@@ -6,6 +6,7 @@
 #include "../engine/Script.h"
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 static const char* const kFormat = "4DSpace objects";
 static Vec4 Stretch(const Mat4& m) { Vec4 r; for (int i = 0; i < 4; i++) r[i] = std::max(Length(m.Col(i)), 1e-6f); return r; }
@@ -77,4 +78,18 @@ void ObjectTools::Change(Component& c, const Json& before, const Json& after) {
 }
 Component* ObjectTools::Like(GameObject& o, const GameObject& model, const Component& c) {
     int n = 0; const std::string type = c.TypeName(); for (auto& x : model.components) { if (x.get() == &c) break; n += type == x->TypeName(); } for (auto& x : o.components) if (type == x->TypeName() && !n--) return x.get(); return nullptr;
+}
+
+bool ObjectTools::Matches(const GameObject& o, const std::string& search) {
+    auto small = [](std::string t) { for (char& c : t) if (c >= 'A' && c <= 'Z') c += 32; return t; }; auto trim = [](const std::string& t) { const size_t a = t.find_first_not_of(' '); return a == std::string::npos ? std::string() : t.substr(a, t.find_last_not_of(' ') - a + 1); };
+    const std::string text = small(search); static const char* const kinds[] = { "tag:", "component:", "c:" };
+    // Each part goes on until the next one starts, since names and tags may contain spaces.
+    auto kindAt = [&](size_t i) { if (!i || text[i - 1] == ' ') for (int k = 0; k < 3; k++) if (!text.compare(i, strlen(kinds[k]), kinds[k])) return k; return -1; };
+    for (size_t i = 0; i < text.size();) {
+        const int kind = kindAt(i); if (kind >= 0) i += strlen(kinds[kind]); size_t end = i + (kind < 0); while (end < text.size() && kindAt(end) < 0) end++; const std::string part = trim(text.substr(i, end - i)); i = std::max(end, i); if (part.empty()) continue;
+        if (kind < 0) { if (small(o.name).find(part) == std::string::npos) return false; continue; } if (kind == 0) { if (small(o.tag).find(part) == std::string::npos) return false; continue; }
+        bool whole = false, found = false; for (auto& t : ComponentTypes()) whole |= small(t.name) == part;       // a full name means that one only, not others that contain it
+        for (auto& c : o.components) { const std::string type = small(c->TypeName()); found |= whole ? type == part : type.find(part) != std::string::npos; if (auto* l = dynamic_cast<LuaScript*>(c.get()); l && !whole) found |= small(l->script).find(part) != std::string::npos; } if (!found) return false;
+    }
+    return true;
 }

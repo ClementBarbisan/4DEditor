@@ -7,7 +7,7 @@ This file is written by the editor itself: `4DSpace.exe --write-reference docs/R
 - [Objects and scenes](#objects-and-scenes)
 - [Components](#components)
   - Rendering: [Camera](#camera), [FullscreenEffect](#fullscreeneffect), [Light](#light), [MeshRenderer](#meshrenderer), [ParticleSystem](#particlesystem)
-  - Physics: [Collider](#collider), [Joint](#joint), [Rigidbody](#rigidbody)
+  - Physics: [Collider](#collider), [Destructible](#destructible), [Joint](#joint), [Rigidbody](#rigidbody)
   - Animation: [Animator](#animator), [BoneAttachment](#boneattachment), [Humanoid](#humanoid)
   - Sound: [AudioSource](#audiosource)
   - UI: [UIBar](#uibar), [UIButton](#uibutton), [UICanvas](#uicanvas), [UIImage](#uiimage), [UIPanel](#uipanel), [UIRadar](#uiradar), [UISlider](#uislider), [UIText](#uitext), [UIToggle](#uitoggle)
@@ -191,6 +191,18 @@ Different defaults of its look: **Color** 1, 1, 1, **Blend** Additive.
 | **Is Trigger** | On or off | Off | Things pass through it, but scripts notice the contact. |
 | **Layer** | Text | none | The group it belongs to, with a name of your choice, like `Enemy`. Nothing chosen means `Default`. |
 | **Passes Through** | Text | none | Groups that it does not collide with, with commas between them. One of the two colliders is enough. |
+
+### Destructible
+
+*Physics.* Breaks into pieces when it is hit hard, or when a script says so. **Bake Pieces** in the Inspector makes them from its 3D model or tesseract. The cracks run through all four dimensions, so there are other pieces at another W. Scripts on it get `on_break()` before it goes, and it fires the event `break`. With a NetworkObject it breaks for all players.
+
+| Field | Value | Default | Meaning |
+|---|---|---|---|
+| **Pieces** | Prefab | none | The prefab that takes its place. Every object directly below the top of the prefab is a piece. |
+| **Health** | Number, 0 to 1e+06 | 100 | What scripts can take away with `object:damage` before it breaks. Hits do not change it. |
+| **Break Speed** | Number, 0 to 1000 | 5 | A hit at least this fast breaks it, in units per second. 0: hits never do. |
+| **Force** | Number, 0 to 1000 | 4 | How fast the pieces fly away from where it was hit. 0: they only fall. |
+| **Piece Seconds** | Number, 0 to 3600 | 0 | About how long the pieces stay. 0: forever. |
 
 ### Joint
 
@@ -660,6 +672,7 @@ The usual Lua functions and `math`, `string`, `table`, `coroutine` and `utf8` ar
 | `function on_state(state, before)` | The animation states went on to `state`. Also called on the parent that moves the object. |
 | `function on_arrive()` | The Navigator of this object has reached its target. |
 | `function on_no_path()` | The Navigator found no way. It goes as close as it can and looks again from time to time. |
+| `function on_break()` | This object has a Destructible and breaks. It is gone right afterwards. |
 | `function on_joint_break()` | A Joint of this object broke. |
 | `properties = { speed = 45 }` | Not a function: values that appear in the Inspector. Numbers, texts, true or false, vec4, and prefabs. Read them with `properties.speed`. |
 | `properties = { bullet = prefab("Hyperball") }` | A field for a prefab: drag one onto it in the Inspector. The name in the brackets is what it starts with; `prefab()` starts empty. Use it with `scene.spawn_prefab(properties.bullet, self.position)`. |
@@ -794,6 +807,8 @@ Letters go by position on the keyboard: `W` is the key labelled Z on AZERTY.
 | `scene.find_all(name)` | List of all objects with that name. |
 | `scene.find_with_tag(tag)` | The first object with that tag, or nil. An active one goes before one that is switched off. |
 | `scene.find_all_with_tag(tag)` | List of all objects with that tag. |
+| `scene.find_with_component(type)` | The first object with that component, such as `"Rigidbody"`, or nil. An active one goes before one that is switched off. |
+| `scene.find_all_with_component(type)` | List of all objects with that component. Capital and small letters are the same. |
 | `main_camera` | The object whose Camera shows the game, in every script: `main_camera.forward`. It is the one with the tag `MainCamera`, or without that the first active Camera; nil if there is none. |
 | `scene.spawn{ mesh = "24-Cell", position = vec4(0, 5, 0, 0) }` | Creates an object and returns it. Also: `name`, `scale`, `color`, `material`, `script`, `solid` (adds a Collider), `physics` (adds Collider and Rigidbody). Without `mesh` it is a Tesseract. |
 | `scene.spawn_prefab(prefab, position, rotation)` | Creates a copy and returns it. `prefab` is the name of a prefab, or an object: then the copy is like that object is now, with everything below it, and is switched on. `rotation` can be left out; it is six angles like `{ XZ = 90 }`, or an object that is turned the same way. |
@@ -814,6 +829,8 @@ Letters go by position on the keyboard: `W` is the key labelled Z on AZERTY.
 | `physics.overlap_box(center, size, options)` | The same for a box, given by its edge lengths. Also `rotation = { XW = 45 }`. |
 | `physics.path(from, to, options)` | Finds a way between two objects or places: a list of places from start to end, and whether it leads all the way. Options: `radius`, `height`, `step`, `cell`, `fly`, `along_w`, `ignore`. |
 | `physics.layers_collide(a, b, on)` | Whether two collision layers collide with each other. With `on`, changes that until the game ends. |
+| `object:shatter(place, force)` | Breaks an object with a Destructible now. The pieces fly away from `place`, or from its middle, with `force` or its own Force. |
+| `object:damage(amount, place)` | Takes away health of a Destructible and returns what is left. At 0 it breaks, from `place` if you give one. |
 | `object:go_to(place)` | Sends an object with a Navigator to a place, or after another object. |
 | `object:stop_going()` | It stays where it is until the next `go_to`. |
 | `object:is_going()` | Whether it is on its way. |

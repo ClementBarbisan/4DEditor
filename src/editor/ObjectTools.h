@@ -18,6 +18,7 @@ bool FloorBelow(const Scene& scene, const GameObject& o, float& gap);
 Json FieldsOf(Component& c);
 bool Patch(const Json& before, const Json& after, Json& other);        // makes the same change to `other`; of vectors only the numbers that changed
 void Change(Component& c, const Json& before, const Json& after);
+bool Matches(const GameObject& o, const std::string& search);          // "wall tag:Enemy component:Collider": part of its name, its tag and a component, whichever are given. c: is short for component:
 Component* Like(GameObject& o, const GameObject& model, const Component& c);    // the same component of another object: the second Collider for the second Collider
 }
 // The Scale row of the Inspector, for one or more objects. With the lock on, all four axes keep their proportions, each object its own.

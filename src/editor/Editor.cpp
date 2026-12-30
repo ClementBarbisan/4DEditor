@@ -1,5 +1,8 @@
 // Editor shell: menus, toolbar, hierarchy, project, console, undo, scene files and game builds.
 #include "Editor.h"
+#include "ObjectTools.h"
+#include "FrameTimes.h"
+#include "ModelBreak.h"
 #include "AssetFiles.h"
 #include "../engine/Layers.h"
 #include "../engine/Actions.h"
@@ -29,6 +32,8 @@
 #include "ModelImport.h"
 #include "Platform.h"
 #include "imgui_internal.h"
+#include <map>
+#include <set>
 #include <filesystem>
 
 namespace fs = std::filesystem;
@@ -39,7 +44,7 @@ static fs::path P(const std::string& s) { return fs::u8path(s); }
 enum { Desktop, Web, Quest }; static const char* const kPlatforms[] = { "windows", "web", "quest" };
 void Editor::Init(Renderer* r, const std::string& projectRoot, const std::string& editorHome, const EditorStartup& st) {
     ownClipboard = st.automated;
-    home = projects.home = editorHome;
+    home = projects.home = editorHome; { std::error_code e2; showStats = !fs::exists(P(home + "/hide_stats"), e2); }
     renderer = r; root = projectRoot; assetDir = root + "/assets";
     std::error_code ec;
     fs::create_directories(P(assetDir + "/scenes"), ec); fs::create_directories(P(assetDir + "/prefabs"), ec); fs::create_directories(P(assetDir + "/scripts"), ec);
@@ -49,7 +54,7 @@ void Editor::Init(Renderer* r, const std::string& projectRoot, const std::string
     std::string first = st.scene.empty() ? assetDir + "/scenes/Sample.scene4d" : U8(fs::absolute(P(st.scene), ec).lexically_normal());
     if (st.scene.empty() && !fs::exists(P(first), ec)) { first = assetDir + "/scenes/Main.scene4d"; if (!fs::exists(P(first), ec)) { auto all = SceneFiles(); first = all.empty() ? "" : all[0]; } }
     if (first.empty() || !OpenScene(first)) NewScene();
-    if (recovering) FindRecovery();
+    if (recovering) FindRecovery(); assetWatch.Open(assetDir, root + "/imported.json");
     LOG_INFO("4DSpace ready. Hold the right mouse button in the Scene view to fly; press Play to walk around.");
     if (!st.select.empty()) if (auto* o = scene.Find(st.select)) selection = { o->id };
     playInVR = st.vr || st.vrSimulated; vrSimulated = st.vrSimulated;
@@ -57,6 +62,7 @@ void Editor::Init(Renderer* r, const std::string& projectRoot, const std::string
     if (st.tool == "rotate") tool = Tool::Rotate; else if (st.tool == "scale") tool = Tool::Scale;
     if (st.hasCam) { camPos = st.camPos; camHeading = RotatePlane(XZ, -st.yaw * kDeg) * RotatePlane(ZW, -st.turnW * kDeg); camPitch = st.pitch; }
     testPlayers = std::clamp(st.players, 1, 4); testDelay = st.delay; if (st.play) { StartPlay(); if (st.control > 0) { testControl = true; testFocus = std::min(st.control - 1, (int)guests.size()); } PlayerScene(testFocus).gameInput = true; }
+    if (!st.file.empty()) { projectFile = assetDir + "/" + st.file; projectDir = U8(P(projectFile).parent_path()); }
     if (!st.material.empty()) { selection.clear(); selectedMaterial = st.material; projectDir = assetDir + "/materials"; }
     if (!st.script.empty()) OpenScriptFile(st.script);
     if (!st.import.empty() && !ImportModelFile(st.import, true, false)) LOG_ERROR("Nothing was imported.");
@@ -110,19 +116,19 @@ std::string Editor::Describe() const {
 }
 
 void Editor::Frame(float dt) {
-    if (assetRenameNow) ApplyRename(); if (!assetJobs.empty()) RunAssetJobs();
+    if (assetRenameNow) ApplyRename(); if (!assetJobs.empty()) RunAssetJobs(); WatchAssets();
     Audio::SetPaused(play == Play::Paused && !stepOnce);
     if (play == Play::Playing || stepOnce) {
         float step = stepOnce ? 1 / 60.0f : std::min(dt, 0.1f);
         if (wire) wire->now += step; testFocus = std::min(testFocus, (int)guests.size());
         for (int i = 0; i <= (int)guests.size(); i++) {
             if (!guests.empty()) LogPrefix = "[Player " + std::to_string(i + 1) + "] "; Scene& s = PlayerScene(i); Physics4D& p = i ? guests[i - 1]->physics : physics; if (i != testFocus) s.gameInput = false;
-            if (!RunGuarded([&] { s.Update(step); p.Update(s, step); SwitchSceneIfRequested(s, p); })) break;
+            if (!RunGuarded([&] { { FrameTimes::Measure m(FrameTimes::Logic); s.Update(step); } { FrameTimes::Measure m(FrameTimes::Physics); p.Update(s, step); } SwitchSceneIfRequested(s, p); })) break;
         }
         LogPrefix.clear(); Audio::SetAudience(guests.empty() ? nullptr : &PlayerScene(testFocus));
         stepOnce = false; if (App::IsQuitting() && play != Play::Stopped) { LOG_INFO("The game has quit."); StopPlay(); }
     }
-    if (play != Play::Stopped && VR::IsActive()) RenderVR(*renderer, scene, play == Play::Paused ? "Paused in the editor" : "");
+    if (play != Play::Stopped && VR::IsActive()) { FrameTimes::Measure m(FrameTimes::Drawing); FrameTimes::MeasureGame g; RenderVR(*renderer, scene, play == Play::Paused ? "Paused in the editor" : ""); }
     selection.erase(std::remove_if(selection.begin(), selection.end(), [&](uint64_t id) { return !scene.Find(id); }), selection.end());
 
     if (!selection.empty()) selectedMaterial.clear();
@@ -142,7 +148,7 @@ void Editor::Frame(float dt) {
     if (focusDelay > 0 && --focusDelay == 0) ImGui::SetWindowFocus(focusTab.c_str());
     if (settle > 0 && --settle == 0) { ImGui::SetWindowFocus("Project"); if (focusTab.empty()) focusTab = "Scene"; focusDelay = 1; }     // back to where it was in the next frame
     projects.Popup(); if (!projects.chosen.empty()) { std::string next = std::move(projects.chosen); projects.chosen.clear(); if (next != root) { nextProject = next; RequestExit(); } }
-    CheckBuild(); TickCpp(); Code::Tick(); InputWindow(); LayersWindow(); BuildDialog(); UnsavedDialog(); NewScriptDialog(); NewMaterialDialog(); RenameDialog(); DeleteDialog(); ModelDialog(); RigDialog(dt); RecoveryDialog();
+    CheckBuild(); TickCpp(); Code::Tick(); InputWindow(); LayersWindow(); BuildDialog(); UnsavedDialog(); NewScriptDialog(); NewMaterialDialog(); RenameDialog(); DeleteDialog(); ModelDialog(); BreakDialog(); RigDialog(dt); RecoveryDialog();
     if (openAbout) { ImGui::OpenPopup("About 4DSpace"); openAbout = false; }
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     if (ImGui::BeginPopupModal("About 4DSpace", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
@@ -424,7 +430,7 @@ GameObject* Editor::Spawn(const std::string& name, GameObject* parent) {
     return o;
 }
 void Editor::Select(uint64_t id, bool toggle) {
-    anchor = id; boneModel = 0;
+    anchor = id; boneModel = 0; previewFile.clear();
     if (!toggle) { selection = { id }; return; }
     auto it = std::find(selection.begin(), selection.end(), id);
     if (it != selection.end()) selection.erase(it); else selection.push_back(id);
@@ -517,6 +523,7 @@ void Editor::HierarchyNode(GameObject& o) {
             }
             if (o.parent && !(InPrefab() && o.parent->id == prefabRoot) && ImGui::MenuItem("Unparent")) { s_dragged = o.id; s_dropTarget = 0; s_dropped = true; }
             if (ImGui::MenuItem("Drop to Floor", "End")) DropToFloor(); if (ImGui::MenuItem("Save as Prefab", nullptr, false, !(InPrefab() && o.id == prefabRoot))) SaveAsPrefab(o);
+            if (auto* r = o.Get<MeshRenderer>(); r && CanBreak(r->mesh) && ImGui::MenuItem("Make Destructible...", nullptr, false, play == Play::Stopped)) { Select(o.id); OpenBreak(r->mesh, &o); }
             if (auto* c = CopyOf(o); c && ImGui::MenuItem("Open Prefab", nullptr, false, play == Play::Stopped)) EditPrefab(c->prefab);
             if (const auto copies = SelectedCopies(); !copies.empty()) {
                 ImGui::BeginDisabled(play != Play::Stopped); if (ImGui::MenuItem("Unpack Prefab")) UnpackPrefabs(copies, false); ImGui::SetItemTooltip("Makes it an ordinary object that no longer follows the prefab.\nPrefabs inside of it stay copies of their own.");
@@ -561,11 +568,17 @@ void Editor::HierarchyPanel() {
         if (InPrefab()) PrefabBar(false);
         if (ImGui::Button(ICON_ADD)) ImGui::OpenPopup("create");
         if (ImGui::BeginPopup("create")) { CreateMenu(nullptr); ImGui::EndPopup(); }
-        ImGui::SameLine(); ImGui::SetNextItemWidth(-FLT_MIN); ImGui::InputTextWithHint("##filter", "Search, or tag:Enemy", filter, sizeof filter);
+        ImGui::SameLine(); const float side = ImGui::GetFrameHeight(); ImGui::SetNextItemWidth(-(side + ImGui::GetStyle().ItemSpacing.x)); ImGui::InputTextWithHint("##filter", "Search", filter, sizeof filter);
+        ImGui::SetItemTooltip("Part of a name, tag:Enemy, or component:Rigidbody (short c:Rigidbody).\nTogether they narrow it down: wall c:Collider tag:Enemy\nFor scripts, component also looks at the name of the file."); ImGui::SameLine();
+        if (ImGui::Button(filter[0] ? ICON_CLOSE "###find" : ICON_SEARCH "###find", ImVec2(side, 0))) { if (filter[0]) filter[0] = 0; else ImGui::OpenPopup("find"); } ImGui::SetItemTooltip(filter[0] ? "Show all objects" : "Search by component");
+        if (ImGui::BeginPopup("find")) {
+            std::map<std::string, int> types; scene.ForEach([&](GameObject& o) { std::set<std::string> own; for (auto& c : o.components) own.insert(c->TypeName()); for (auto& t : own) types[t]++; }); ImGui::SeparatorText("Objects with"); if (types.empty()) ImGui::TextDisabled("No components in this scene");
+            for (auto& t : types) if (ImGui::MenuItem(t.first.c_str(), std::to_string(t.second).c_str())) snprintf(filter, sizeof filter, "component:%s", t.first.c_str()); ImGui::EndPopup();
+        }
         ImGui::BeginChild("tree"); rows.clear();
         if (filter[0]) {
             scene.ForEach([&](GameObject& o) {
-                if (!_strnicmp(filter, "tag:", 4)) { const char* t = filter + 4; while (*t == ' ') t++; if (o.tag.empty() || !ImStristr(o.tag.c_str(), nullptr, t, nullptr)) return; } else if (!ImStristr(o.name.c_str(), nullptr, filter, nullptr)) return;
+                if (!ObjectTools::Matches(o, filter)) return;
                 rows.push_back(o.id); ImGui::PushID((int)o.id); ImGui::Selectable(o.name.c_str(), IsSelected(o.id)); if (ImGui::IsItemClicked()) ClickRow(o.id); if (scrollTo == o.id) { if (!ImGui::IsItemVisible()) ImGui::SetScrollHereY(); scrollTo = 0; } ImGui::PopID();
             });
         } else for (size_t i = 0; i < scene.roots.size(); i++) HierarchyNode(*scene.roots[i]);
@@ -663,7 +676,7 @@ void Editor::ProjectPanel() {
             ImVec2 p = ImGui::GetCursorScreenPos();
             bool clicked = ImGui::Selectable("##f", path == scenePath || path == projectFile || (material && materialName == selectedMaterial), ImGuiSelectableFlags_AllowDoubleClick, ImVec2(cell, cell * 0.85f));
             bool dbl = ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0);
-            if (clicked || (ImGui::IsItemHovered() && ImGui::IsMouseClicked(1))) projectFile = path;
+            if (clicked || (ImGui::IsItemHovered() && ImGui::IsMouseClicked(1))) { projectFile = path; if (clicked && !folder) { previewFile = path; previewSelection = selection; } }
             if (clicked && material) { selection.clear(); selectedMaterial = materialName; }
             TextureView view = image ? renderer->Texture(imageName) : TextureView();
             if (view.raw) {
@@ -685,6 +698,7 @@ void Editor::ProjectPanel() {
                 ImGui::BeginDisabled(play != Play::Stopped);
                 if (isScene) { if (ImGui::MenuItem("Open")) Guard([this, path] { OpenScene(path); }); if (ImGui::MenuItem("Build starting here...")) OpenBuildDialog(path); ImGui::Separator(); }
                 if (prefab) { if (ImGui::MenuItem("Open")) EditPrefab(PrefabName(path)); if (ImGui::MenuItem("Place in Scene")) if (auto* o = InstantiatePrefab(path)) Select(o->id); ImGui::Separator(); }
+                if (model) { if (ImGui::MenuItem("Break into Pieces...")) OpenBreak(U8(e.path().lexically_relative(P(assetDir + "/models")).replace_extension()), nullptr); ImGui::Separator(); }
                 if (ImGui::MenuItem("Rename...", "F2")) OpenRename(path);
                 if (ImGui::MenuItem("Duplicate", "Ctrl+D")) DuplicateAsset(path);
                 if (ImGui::BeginMenu("Move to")) { const auto all = AssetFiles::Destinations(path); for (auto& f : all) if (ImGui::MenuItem((ICON_FOLDER "  " + f.substr(assetDir.size() + 1)).c_str())) MoveAsset(path, f); if (all.empty()) ImGui::TextDisabled("There is no other folder for it"); ImGui::EndMenu(); }
@@ -715,7 +729,7 @@ void Editor::ProjectPanel() {
             }
         }
         if (!enter.empty()) { dir = enter; projectFile.clear(); }
-        if (ImGui::IsWindowHovered() && !ImGui::IsAnyItemHovered() && ImGui::IsMouseClicked(0)) projectFile.clear();
+        if (ImGui::IsWindowHovered() && !ImGui::IsAnyItemHovered() && ImGui::IsMouseClicked(0)) { projectFile.clear(); previewFile.clear(); }
         if (ImGui::BeginPopupContextWindow("empty", ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems)) { if (ImGui::MenuItem(ICON_FOLDER "  New Folder...", nullptr, false, stopped && dir != assetDir)) NewAssetFolder(); if (ImGui::MenuItem("Show in Explorer")) Platform::Reveal(dir); ImGui::EndPopup(); }
         if (ImGui::IsWindowFocused() && !projectFile.empty() && stopped && P(projectFile).parent_path() == P(dir)) {
             if (ImGui::IsKeyPressed(ImGuiKey_F2, false)) OpenRename(projectFile); else if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_D)) DuplicateAsset(projectFile); else if (ImGui::IsKeyPressed(ImGuiKey_Delete, false)) OpenDelete(projectFile);

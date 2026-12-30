@@ -12,6 +12,7 @@
 #define ICON_FOLDER "\uE8B7"
 #define ICON_FILE "\uE7C3"
 #define ICON_ADD "\uE710"
+#define ICON_CLOSE "\uE711"
 #define ICON_DELETE "\uE74D"
 #define ICON_EYE "\uE890"
 #define ICON_CAMERA "\uE722"

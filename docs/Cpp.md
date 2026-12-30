@@ -93,6 +93,7 @@ Lua has the same things with small letters:
 | `Forward()` | `object.forward` |
 | `body->velocity`, `body->Push(v)`, `body->Spin()` | `object.velocity`, `object:push(v)`, `object.spin` |
 | `scene.Find`, `FindAll`, `FindWithTag`, `FindAllWithTag` | `scene.find`, `find_all`, `find_with_tag`, `find_all_with_tag` |
+| `scene.FindWith<Rigidbody>()`, `FindAllWith<Rigidbody>()` | `scene.find_with_component("Rigidbody")`, `find_all_with_component` |
 | `mainCamera` | `main_camera` |
 | `OnCollision`, `OnCollisionEnd` | `on_collision`, `on_collision_end` |
 
@@ -320,6 +321,25 @@ SCRIPT(Guard)
 `owner->Add<Joint>()` ties the object to the one named in `to`; `kind`, `anchor`, `plane`, `motorSpeed` and the others are the fields of the Inspector. `joint->at` tells how far it has turned or moved, `joint->force` how strongly it is pulled. When it breaks, `OnMessage` gets `on_joint_break`.
 
 `Get<Collider>()->layer` is the layer shown in the Inspector. The table of Window > Collision Layers is `Layers::Collide(a, b)` and, until the game ends, `Layers::Set(a, b, false)`.
+
+### Things that break
+
+An object with a Destructible and baked pieces breaks by a hard hit, or when you say so. While `OnCollision` runs, `scene.impact` tells how fast the two came together, where, and which way the other one was going.
+
+```cpp
+#include "4DSpace.h"
+
+struct Explosive : Behaviour {
+    void OnCollision(Scene& scene, GameObject& other) override {
+        if (scene.impact.speed < 8) return;
+        for (GameObject* near : OverlapSphere(scene, scene.impact.point, 3))
+            if (auto* d = near->Get<Destructible>()) d->Damage(scene, 60, scene.impact.point);
+    }
+};
+SCRIPT(Explosive)
+```
+
+`Break(scene)` breaks it at once, `Break(scene, place, force)` from a place. `scene.On(*object, "break", this, ...)` hears about it.
 
 ### Animation states
 

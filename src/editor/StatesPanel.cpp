@@ -11,6 +11,13 @@
 #include <cmath>
 
 static const char* const kAny = "Any State";
+// The animations for states when no figure is selected: those of a figure in the scene that uses them, or else of every model, since the figure can be in a prefab.
+static std::vector<std::string> ClipsFor(Scene& scene, const std::string& states) {
+    std::vector<std::string> r; Animator* user = nullptr; scene.ForEach([&](GameObject& o) { if (auto* a = o.Get<Animator>(); a && !user && a->states == states) user = a; }); if (user) r = user->ModelClips();
+    auto add = [&](const std::string& n) { if (std::find(r.begin(), r.end(), n) == r.end()) r.push_back(n); };
+    if (r.empty()) for (auto& n : Models::List()) if (auto* m = Models::Find(n); m && m->Moves()) { if (Human::Is(m->skeleton)) { for (auto& c : Motion::Shared(*m)) add(c); for (auto& c : m->skeleton.clips) add(n + "/" + c.name); } else for (auto& c : m->skeleton.clips) add(c.name); }
+    return r;
+}
 static Animator* AnimatorOf(GameObject* o) { for (auto* p = o; p; p = p->parent) if (auto* a = p->Get<Animator>()) return a; std::function<Animator*(GameObject&)> below = [&](GameObject& g) -> Animator* { if (auto* a = g.Get<Animator>()) return a; for (auto& c : g.children) if (!c->destroyed) if (auto* a = below(*c)) return a; return nullptr; }; return o ? below(*o) : nullptr; }
 
 void Editor::OpenStates(const std::string& name) { statesView.name = name; statesView.state.clear(); statesView.way = -1; statesView.fit = true; focusTab = "States"; focusDelay = 1; }
@@ -34,9 +41,12 @@ static StateMachine Begin(Animator* a) {
     if (m.states.empty()) state("Start", "", 40, 40); m.start = m.states[0].name; float low = 0; for (auto& s : m.states) low = std::max(low, s.y); m.anyX = 40; m.anyY = std::max(low, 110.0f) + (m.states.size() > 4 ? 110 : 0); return m;
 }
 static std::string Free(const StateMachine& m, std::string base) { std::string n = base; for (int i = 2; m.Find(n) || n == kAny; i++) n = base + " " + std::to_string(i); return n; }
-static bool Name(const char* label, const std::string& now, std::string& out) {       // true once the new name is complete
-    static char text[64]; static ImGuiID editing = 0; const ImGuiID id = ImGui::GetID(label); char shown[64]; snprintf(shown, sizeof shown, "%s", now.c_str()); char* b = editing == id ? text : shown; ImGui::InputText(label, b, 64); if (ImGui::IsItemActivated()) { editing = id; snprintf(text, sizeof text, "%s", shown); }
-    if (editing == id && ImGui::IsItemDeactivated()) { editing = 0; out = text; while (!out.empty() && out.back() == ' ') out.pop_back(); return ImGui::IsItemDeactivatedAfterEdit() && !out.empty() && out != now; } return false;
+// The name changes while it is typed: a click on something else would otherwise come before the end of the typing, and the name would go to what was clicked.
+static bool g_rename = false;            // the name field of the chosen state gets the keyboard
+static bool Name(const char* label, const std::string& now, const std::function<bool(const std::string&)>& taken, std::string& out) {       // true: `out` is the new name
+    static char text[64]; static ImGuiID editing = 0; const ImGuiID id = ImGui::GetID(label); char shown[64]; snprintf(shown, sizeof shown, "%s", now.c_str()); const bool mine = editing == id; ImGui::InputText(label, mine ? text : shown, 64); if (ImGui::IsItemActivated() && !mine) { editing = id; snprintf(text, sizeof text, "%s", shown); }
+    if (editing != id) return false; out = text; while (!out.empty() && out.back() == ' ') out.pop_back(); const bool other = !out.empty() && out != now, no = other && taken(out);
+    if (no && ImGui::IsItemActive()) ImGui::SetTooltip("'%s' exists already", out.c_str()); const bool typed = ImGui::IsItemEdited(); if (!ImGui::IsItemActive()) editing = 0; return typed && other && !no;
 }
 
 void Editor::StatesPanel() {
@@ -90,12 +100,12 @@ void Editor::StatesPanel() {
         if (now) { const float part = a->run.played; float t = 0, l = 0; if (part >= 0 && a->At(m->states[i].clip, t, l) && l > 0) dl->AddRectFilled(ImVec2(p.x + 6 * k, e.y - 6 * k), ImVec2(p.x + 6 * k + (e.x - p.x - 12 * k) * std::clamp(t / l, 0.0f, 1.0f), e.y - 3 * k), IM_COL32(140, 230, 150, 255), 2); }
         const ImVec2 dot(e.x, (p.y + e.y) / 2); const ImVec2 q = mouse - dot; const bool onDot = !playing && inside && q.x * q.x + q.y * q.y < 100 * std::max(k * k, 0.5f);
         ImGui::SetCursorScreenPos(p); ImGui::SetNextItemAllowOverlap(); ImGui::InvisibleButton("box", e - p, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight); if (ImRect(p, e).Contains(mouse) && inside) { over = name; overBox = true; }
-        if (ImGui::IsItemActivated()) { v.state = name; v.any = any; v.way = -1; if (onDot && ImGui::IsMouseClicked(0)) { v.linking = true; v.from = name; } }
+        if (ImGui::IsItemActivated()) { v.state = name; v.any = any; v.way = -1; g_rename = !any && !playing && !onDot && ImGui::IsMouseDoubleClicked(0); if (onDot && ImGui::IsMouseClicked(0)) { v.linking = true; v.from = name; } }
         if (ImGui::IsItemActive() && !v.linking && !playing && ImGui::IsMouseDragging(0, 3)) if (auto* x = EditStates()) { if (any) { x->anyX += io.MouseDelta.x / k; x->anyY += io.MouseDelta.y / k; } else { x->states[i].x += io.MouseDelta.x / k; x->states[i].y += io.MouseDelta.y / k; } }
         if (!playing && ImGui::IsItemClicked(ImGuiMouseButton_Right)) { ImGui::OpenPopup("box menu"); }
         ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase); if (ImGui::BeginPopup("box menu")) {
             toMenu = true; if (ImGui::BeginMenu("New Way To")) { for (auto& s : m->states) if (ImGui::MenuItem(s.name.c_str())) { v.from = name; v.link = s.name; } ImGui::EndMenu(); }
-            if (!any && ImGui::MenuItem("Start Here", nullptr, start, !start)) if (auto* x = EditStates()) x->start = name; if (!any && ImGui::MenuItem("Delete", "Del")) removed = name; ImGui::EndPopup();
+            if (!any && ImGui::MenuItem("Start Here", nullptr, start, !start)) if (auto* x = EditStates()) x->start = name; if (!any && ImGui::MenuItem("Rename", "Double-click")) { v.state = name; v.any = false; v.way = -1; g_rename = true; } if (!any && ImGui::MenuItem("Delete", "Del")) removed = name; ImGui::EndPopup();
         }
         ImGui::PopFont(); if (!playing) { dl->AddCircleFilled(dot, (onDot ? 7 : 5) * k, IM_COL32(28, 29, 35, 255)); dl->AddCircle(dot, (onDot ? 7 : 5) * k, IM_COL32(190, 170, 255, 255), 0, 1.5f); } ImGui::PopID();
     }
@@ -114,10 +124,10 @@ void Editor::StatesPanel() {
         bool c = false; const bool lost = !now.empty() && m->KindOf(now) < 0; if (lost) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 0.5f, 0.4f, 1)); const bool o = ImGui::BeginCombo(label, now.empty() ? "(none)" : now.c_str()); if (lost) ImGui::PopStyleColor(); if (!o) return false; if (none && ImGui::Selectable("(none)", now.empty())) { now.clear(); c = true; }
         for (auto& x : StateMachine::Measured()) if (!numbers || x.kind == StateMachine::Number) { if (ImGui::Selectable(x.name, now == x.name)) { now = x.name; c = true; } ImGui::SetItemTooltip("%s", x.help); } if (!m->values.empty()) ImGui::Separator(); for (auto& x : m->values) if ((!numbers || x.kind == StateMachine::Number) && ImGui::Selectable(x.name.c_str(), now == x.name)) { now = x.name; c = true; } ImGui::EndCombo(); return c; };
     if (auto* s = m->Find(v.state)) {
-        ImGui::SeparatorText("State"); StateMachine::State n = *s; bool c = false; std::string to; if (Name("Name", s->name, to) && !m->Find(to) && to != kAny) { if (auto* x = EditStates()) { const std::string old = v.state; x->Rename(old, to); v.state = to; s = x->Find(to); n = *s; } }
-        std::vector<std::string> own = runs || a ? a->ModelClips() : std::vector<std::string>(), list = Animations::List(); const bool lost = !n.clip.empty() && a && std::find(own.begin(), own.end(), n.clip) == own.end() && std::find(list.begin(), list.end(), n.clip) == list.end(); if (lost) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 0.5f, 0.4f, 1));
-        const bool o = ImGui::BeginCombo("Animation", n.clip.empty() ? "(none)" : n.clip.c_str(), ImGuiComboFlags_HeightLarge); if (lost) ImGui::PopStyleColor(); if (o) { if (ImGui::Selectable("(none)", n.clip.empty())) { n.clip.clear(); c = true; } if (!own.empty()) ImGui::SeparatorText("From the 3D model"); for (auto& x : own) if (ImGui::Selectable(x.c_str(), x == n.clip)) { n.clip = x; c = true; } if (!list.empty()) ImGui::SeparatorText("In this project"); for (auto& x : list) if (ImGui::Selectable(x.c_str(), x == n.clip)) { n.clip = x; c = true; } ImGui::EndCombo(); }
-        if (!a) ImGui::TextDisabled("Select an object to see the animations of its model."); c |= ImGui::Combo("Repeat", &n.loop, "Once\0Loop\0Ping-Pong\0"); c |= ImGui::DragFloat("Speed", &n.speed, 0.01f, -20, 20, "%.2f"); c |= pick("Times", n.speedBy, true, true); ImGui::SetItemTooltip("The speed is multiplied with this value. With Speed, feet go as fast as the ground.");
+        ImGui::SeparatorText("State"); StateMachine::State n = *s; bool c = false; std::string to; ImGui::PushID(int(s - m->states.data())); if (g_rename && !ImGui::IsAnyItemActive() && !ImGui::IsMouseDown(0) && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) { ImGui::SetKeyboardFocusHere(); g_rename = false; } const bool changed = Name("Name", s->name, [&](const std::string& n) { return m->Find(n) || n == kAny; }, to); ImGui::PopID(); if (changed) { if (auto* x = EditStates()) { const std::string old = v.state; x->Rename(old, to); v.state = to; s = x->Find(to); n = *s; } }
+        std::vector<std::string> own = a ? a->ModelClips() : ClipsFor(scene, v.name), list = Animations::List(); const bool lost = !n.clip.empty() && std::find(own.begin(), own.end(), n.clip) == own.end() && std::find(list.begin(), list.end(), n.clip) == list.end(); if (lost) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 0.5f, 0.4f, 1));
+        const bool o = ImGui::BeginCombo("Animation", n.clip.empty() ? "(none)" : n.clip.c_str(), ImGuiComboFlags_HeightLarge); if (lost) ImGui::PopStyleColor(); if (o) { if (ImGui::Selectable("(none)", n.clip.empty())) { n.clip.clear(); c = true; } if (!own.empty()) ImGui::SeparatorText(a ? "From the 3D model" : "From the 3D models"); for (auto& x : own) if (ImGui::Selectable(x.c_str(), x == n.clip)) { n.clip = x; c = true; } if (!list.empty()) ImGui::SeparatorText("In this project"); for (auto& x : list) if (ImGui::Selectable(x.c_str(), x == n.clip)) { n.clip = x; c = true; } ImGui::EndCombo(); }
+        c |= ImGui::Combo("Repeat", &n.loop, "Once\0Loop\0Ping-Pong\0"); c |= ImGui::DragFloat("Speed", &n.speed, 0.01f, -20, 20, "%.2f"); c |= pick("Times", n.speedBy, true, true); ImGui::SetItemTooltip("The speed is multiplied with this value. With Speed, feet go as fast as the ground.");
         bool start = m->start == s->name; if (ImGui::Checkbox("Starts here", &start) && start) if (auto* x = EditStates()) x->start = v.state; if (c) if (auto* x = EditStates()) if (auto* y = x->Find(v.state)) { n.x = y->x; n.y = y->y; *y = n; }
         ImGui::TextDisabled("Ways from here"); for (int i = 0; i < (int)m->ways.size(); i++) if (m->ways[i].from == v.state) { ImGui::PushID(i); if (ImGui::Selectable(("to " + m->ways[i].to).c_str())) { v.way = i; } ImGui::PopID(); } if (v.way >= 0) v.state.clear();
     } else if (v.way >= 0 && v.way < (int)m->ways.size()) {
@@ -133,7 +143,7 @@ void Editor::StatesPanel() {
     ImGui::EndDisabled();
 
     ImGui::SeparatorText("Values"); int gone = -1; static const char* const kinds[] = { "Number", "Switch", "Trigger" }; for (int i = 0; i < (int)m->values.size(); i++) {
-        auto x = m->values[i]; ImGui::PushID(i); const float all = ImGui::GetContentRegionAvail().x, b = ImGui::GetFrameHeight(); bool c = false; std::string to; ImGui::BeginDisabled(playing); ImGui::SetNextItemWidth(all * 0.55f); if (Name("##name", x.name, to) && m->KindOf(to) < 0) if (auto* y = EditStates()) { y->RenameValue(x.name, to); x.name = to; } ImGui::EndDisabled(); ImGui::SameLine(0, 4);
+        auto x = m->values[i]; ImGui::PushID(i); const float all = ImGui::GetContentRegionAvail().x, b = ImGui::GetFrameHeight(); bool c = false; std::string to; ImGui::BeginDisabled(playing); ImGui::SetNextItemWidth(all * 0.55f); if (Name("##name", x.name, [&](const std::string& n) { return m->KindOf(n) >= 0; }, to)) if (auto* y = EditStates()) { y->RenameValue(x.name, to); x.name = to; } ImGui::EndDisabled(); ImGui::SameLine(0, 4);
         if (playing && runs) { std::string e; float now = a->Value(x.name); ImGui::SetNextItemWidth(all * 0.45f - 8); if (x.kind == StateMachine::Trigger) { if (ImGui::Button("Set off")) a->SetValue(x.name, 1, e); } else if (x.kind == StateMachine::Switch) { bool on = now != 0; if (ImGui::Checkbox("##v", &on)) a->SetValue(x.name, on, e); } else if (ImGui::DragFloat("##v", &now, 0.02f)) a->SetValue(x.name, now, e); }
         else { ImGui::BeginDisabled(playing); if (x.kind == StateMachine::Trigger) { ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("trigger"); } else if (x.kind == StateMachine::Switch) { bool on = x.start != 0; if (ImGui::Checkbox("##v", &on)) { x.start = on; c = true; } } else { ImGui::SetNextItemWidth(all * 0.45f - b - 10); c |= ImGui::DragFloat("##v", &x.start, 0.02f); } ImGui::SetItemTooltip("%s at the beginning", kinds[x.kind]); ImGui::SameLine(all - b + ImGui::GetCursorStartPos().x); if (ImGui::Button(ICON_DELETE)) gone = i; ImGui::EndDisabled(); }
         if (c) if (auto* y = EditStates()) y->values[i] = x; ImGui::PopID();

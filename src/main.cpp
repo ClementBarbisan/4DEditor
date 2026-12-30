@@ -8,6 +8,7 @@
 #include "engine/Results.h"
 #include "engine/Saves.h"
 #include "game/Behaviours.h"
+#include "editor/FrameTimes.h"
 #include "editor/Platform.h"
 #include "editor/Reference.h"
 #include "engine/Sound.h"
@@ -133,8 +134,9 @@ static void PlayScript(const std::string& script, int frame) {
         if (op == 'm' && sscanf_s(arg, "%f %f", &x, &y) == 2) io.AddMousePosEvent(x, y);
         else if (op == 'd' || op == 'u') io.AddMouseButtonEvent(0, op == 'd');
         else if (op == 'r' || op == 'R') io.AddMouseButtonEvent(1, op == 'r');
+        else if (op == 'w' && sscanf_s(arg, "%f", &x) == 1) io.AddMouseWheelEvent(0, x);
         else if (op == 'f') g_dropped.push_back(arg + (*arg == ' '));
-        else if (op == 'o' && sscanf_s(arg, " %c", &key, 1) == 1) { io.AddKeyEvent(ImGuiMod_Shift, key == 's' || key == 'b'); io.AddKeyEvent(ImGuiMod_Ctrl, key == 'c' || key == 'b'); }
+        else if (op == 'o' && sscanf_s(arg, " %c", &key, 1) == 1) { io.AddKeyEvent(ImGuiMod_Shift, key == 's' || key == 'b'); io.AddKeyEvent(ImGuiMod_Ctrl, key == 'c' || key == 'b'); io.AddKeyEvent(ImGuiMod_Alt, key == 'a'); }
         else if (op == 't') io.AddInputCharactersUTF8(arg + (*arg == ' '));
         else if (sscanf_s(arg, " %c", &key, 1) == 1) {
             held = op == 'k' ? key == 'n' ? ImGuiKey_Enter : key == 't' ? ImGuiKey_Tab : key == 'e' ? ImGuiKey_End : key == 'v' ? ImGuiKey_DownArrow : key == 'w' ? ImGuiKey_UpArrow : key == 'f' ? ImGuiKey_F2 : ImGuiKey_Delete : (ImGuiKey)(ImGuiKey_A + (key - 'a'));
@@ -164,7 +166,7 @@ static int Run(const std::vector<std::string>& args) {
         else if (a == "--input") script = next();
         else if (a == "--vr") st.vr = true; else if (a == "--vrsim") { st.vrSimulated = true; VRSession::SimulateScript(next()); }
         else if (a == "--script") st.script = next();
-        else if (a == "--material") st.material = next(); else if (a == "--sound") record = next();
+        else if (a == "--material") st.material = next(); else if (a == "--file") st.file = next(); else if (a == "--sound") record = next();
         else if (a == "--project") project = next(); else if (a == "--samples") samples = true; else if (a == "--projects") welcome = true;
         else if (a == "--import") st.import = next(); else if (a == "--animation") st.animation = next(); else if (a == "--rig") st.rig = next(); else if (a == "--prefab") st.prefab = next(); else if (a == "--code") st.code = next(); else if (a == "--recovery") st.recovery = true; else if (a == "--rebuild") st.rebuild = true; else if (a == "--drop") g_dropped.push_back(next());
         else if (a == "--build") st.buildTo = next(); else if (a == "--platform") st.platform = next(); else if (a == "--graphics") st.graphics = next();
@@ -261,6 +263,7 @@ static int Run(const std::vector<std::string>& args) {
             g_swap->ResizeBuffers(0, g_w, g_h, DXGI_FORMAT_UNKNOWN, 0); bw = g_w; bh = g_h; MakeBackBuffer();
         }
         auto now = std::chrono::steady_clock::now(); float dt = std::chrono::duration<float>(now - last).count(); last = now;
+        if (!isGame) FrameTimes::Begin(g_dev.Get(), g_ctx.Get());
         if (automated && !online) dt = 1 / 60.0f; else if (automated) Sleep(15);       // others do not run faster than real time
         VRSession::SimulateFrame(frame); VRSession::BeginFrame(); VR::ApplyControls();
         Input::NewFrame(hwnd);
@@ -278,7 +281,7 @@ static int Run(const std::vector<std::string>& args) {
         const float clear[4] = { 0.05f, 0.05f, 0.06f, 1 };
         g_ctx->OMSetRenderTargets(1, g_rtv.GetAddressOf(), nullptr); g_ctx->ClearRenderTargetView(g_rtv.Get(), clear);
         ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
-        FinishVR(renderer);
+        FinishVR(renderer); if (!isGame) FrameTimes::End();
         if (automated && ++frame >= frames) {
             if (!shot.empty()) { ComPtr<ID3D11Texture2D> b; g_swap->GetBuffer(0, IID_PPV_ARGS(&b)); if (!Platform::SavePng(g_dev.Get(), g_ctx.Get(), b.Get(), shot)) { LOG_ERROR("Could not write %s", shot.c_str()); result = 1; } }
             if (isGame) printf("state: scene %s, score %d%s\n", game.scene.name.c_str(), game.scene.score, game.Online() ? (", player " + std::to_string(game.scene.net->me) + " of " + std::to_string(game.scene.net->players.size())).c_str() : ""); else printf("state: %s\n", ready ? editor.Describe().c_str() : "choosing a project");
@@ -290,7 +293,7 @@ static int Run(const std::vector<std::string>& args) {
         if (hr == DXGI_STATUS_OCCLUDED && !automated) Sleep(30);
     }
     Audio::Close(); Audio::Record(nullptr); if (!record.empty() && !WriteTextFile(record, Sounds::WriteRecording(recorded))) { LOG_ERROR("Could not write %s", record.c_str()); result = 1; }
-    VRSession::Stop();
+    VRSession::Stop(); FrameTimes::Release();
     ImGui_ImplDX11_Shutdown(); ImGui_ImplWin32_Shutdown(); ImGui::DestroyContext();
     DestroyWindow(hwnd);
     if (editor.swapProgram && editor.wantsExit) if (std::string e; !Code::SwapIn(Code::NewProgram(editor.Home()), e)) { if (automated) printf("swap: %s\n", e.c_str()); else MessageBoxA(nullptr, ("The rebuilt editor could not be put in place: " + e + ". The old one starts again.").c_str(), "4DSpace", MB_ICONWARNING); }

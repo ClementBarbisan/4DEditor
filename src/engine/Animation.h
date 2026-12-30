@@ -61,9 +61,10 @@ struct Animator : Component {
     static float ClipTime(const Layer& l, float length);          // where in the clip a layer is
     // Animation states, see States.h. They decide what plays when `states` is set; a clip from Play goes before them until it ends.
     // A change is told with on_state(new, before) to the scripts on this object, and to those on the one that moves it.
-    struct Running { std::string state; std::map<std::string, float> values; std::vector<std::pair<std::string, std::string>> changes; float time = 0, played = 0, air = 0; bool known = false, yielded = false; Vec4 last, velocity; } run;
+    struct Running { std::string state; std::map<std::string, float> values; std::vector<std::pair<std::string, std::string>> changes; float time = 0, played = 0, air = 0; bool known = false, yielded = false, led = false; Vec4 last, velocity; } run;       // led: another machine decides, see Net
     const std::string& State() const { return run.state; } bool Enter(const std::string& state, float fade, std::string& error);
     float Value(const std::string& name) const; bool SetValue(const std::string& name, float value, std::string& error);       // switches and triggers: 1 or 0
+    std::string Told() const; void Follow(const std::string& told);                                    // for multiplayer: the owner tells, the copies on other machines follow
     GameObject* Mover() const; void RunStates(Scene& scene, float dt);
     void ApplyObject(); void Show(const std::string& clip, bool model, float time);                   // Show: for the editor, one moment of one clip
 };

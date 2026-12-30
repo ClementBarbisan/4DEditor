@@ -388,13 +388,15 @@ void MakeHulls(Model& m, int most) {
     look(parts[0]); while ((int)parts.size() < most) {
         size_t w = 0; for (size_t i = 1; i < parts.size(); i++) if (parts[i].best > parts[w].best) w = i; if (parts[w].best < whole * 0.012) break; Solid a, b; Split(parts[w], parts[w].axis, parts[w].place, a, b); Close(a); Close(b); look(a); look(b); parts[w] = std::move(a); parts.push_back(std::move(b));
     }
-    for (auto& p : parts) {
-        auto h = Spread(p.hull, 26); std::vector<std::array<double, 3>> q; for (auto& v : h) q.push_back({ v.x, v.y, v.z }); ConvexHull<3> test; if (!test.Make(q)) { std::vector<Vec4> thick; for (auto& v : h) for (int a = 0; a < 3; a++) for (float s : { -0.004f, 0.004f }) { Vec4 x = v; x[a] += s; thick.push_back(x); } h = Spread(thick, 26); }      // flat parts, such as leaves
-        if (h.size() > 3) m.hulls.push_back(h);
-    }
+    for (auto& p : parts) if (auto h = ModelHull(p.hull); h.size() > 3) m.hulls.push_back(h);
 }
+}
+std::vector<Vec4> ModelHull(const std::vector<Vec4>& points) {
+        Solid s; s.soup = points; Close(s); auto h = Spread(s.hull, 26); std::vector<std::array<double, 3>> q; for (auto& v : h) q.push_back({ v.x, v.y, v.z }); ConvexHull<3> test; if (!test.Make(q)) { std::vector<Vec4> thick; for (auto& v : h) for (int a = 0; a < 3; a++) for (float s : { -0.004f, 0.004f }) { Vec4 x = v; x[a] += s; thick.push_back(x); } h = Spread(thick, 26); }      // flat parts, such as leaves
+        return h;
 }
 
+void MakeModelGrid(Model& m, int size) { MakeGrid(m, size); }
 bool IsModelFile(const std::string& p) { const std::string e = Extension(p); return e == ".obj" || e == ".glb" || e == ".gltf" || e == ".stl" || e == ".fbx"; }
 static float Differ(const Skeleton::Weight& a, const Skeleton::Weight& b) { float d = 0; for (int i = 0; i < 4; i++) { float x = a.part[i]; if (x > 0) { for (int k = 0; k < 4; k++) if (b.part[k] > 0 && b.joint[k] == a.joint[i]) x -= b.part[k]; d += std::fabs(x); } bool only = b.part[i] > 0; for (int k = 0; k < 4 && only; k++) only = !(a.part[k] > 0 && a.joint[k] == b.joint[i]); if (only) d += b.part[i]; } return d; }
 static bool Finish(const std::string& path, Raw& r, const ModelOptions& o, std::string& name, std::string& notes, std::string& error);

@@ -3,6 +3,7 @@
 #pragma once
 #include "../engine/Actions.h"
 #include "../engine/Components.h"
+#include "../engine/Destruction.h"
 
 struct Rotator4D : Component {
     Angles6 speed;                              // degrees per second in each of the 6 planes

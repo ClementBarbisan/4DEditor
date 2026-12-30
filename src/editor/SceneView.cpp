@@ -209,42 +209,104 @@ void Editor::AxisWidget(const Camera4& cam, ImVec2 c, float r) {
     }
 }
 
-// Shows where every object lies along the unseen direction. Drag to move the visible slice.
+// Shows where every object lies along the unseen direction. The scale moves the visible slice, the bars move their objects.
 void Editor::WRuler(ImVec2 pos, ImVec2 size) {
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    Vec4 ana = SceneCamera().basis.Col(3); float here = Dot(camPos, ana);
-    static float range = 12;
-    ImGui::SetCursorScreenPos(pos); ImGui::InvisibleButton("wruler", size);
-    auto X = [&](float w) { return pos.x + size.x * (0.5f + w / (2 * range)); };
-    if (ImGui::IsItemActive()) {
-        float w = std::clamp(((ImGui::GetMousePos().x - pos.x) / size.x - 0.5f) * 2 * range, -range, range);
-        if (ImGui::GetIO().KeyCtrl) w = std::round(w * 2) / 2;
-        camPos += ana * (w - here); here = w;
-    }
-    if (ImGui::IsItemHovered()) {
-        float wheel = ImGui::GetIO().MouseWheel; if (wheel != 0) range = std::clamp(range * std::pow(0.85f, wheel), 1.0f, 200.0f);
-        if (!ImGui::IsItemActive()) ImGui::SetTooltip("W slice: drag to move the visible 3D slice through the 4th dimension.\nBars show how far each object reaches along W. Scroll to zoom.");
-    }
-    dl->AddRectFilled(pos, pos + size, IM_COL32(22, 24, 30, 235));
-    dl->PushClipRect(pos, pos + size, true);
-    float bars = size.y - ImGui::GetFontSize() - 3; int n = 0;
+    auto& r = wruler; ImDrawList* dl = ImGui::GetWindowDrawList(); ImGuiIO& io = ImGui::GetIO(); const float em = ImGui::GetFontSize(), edge = 5, head = std::floor(em * 1.7f), row = std::floor(em * 1.2f), bar = 11;
+    const Vec4 ana = SceneCamera().basis.Col(3); float here = Dot(camPos, ana);
+    // The upper edge changes the height.
+    ImGui::SetCursorScreenPos(pos); ImGui::InvisibleButton("wheight", ImVec2(size.x, edge)); const bool sizing = ImGui::IsItemActive() || ImGui::IsItemHovered(); if (sizing) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
+    if (ImGui::IsItemActive()) r.height = std::clamp((size.y - io.MouseDelta.y) / em, 3.0f, 40.0f);
+    dl->AddRectFilled(pos, pos + size, IM_COL32(22, 24, 30, 255)); dl->AddRectFilled(pos, pos + ImVec2(size.x, 2), sizing ? kHot : kAxis[3]); pos.y += edge; size.y -= edge;
+
+    // One bar for each object, in lanes where they do not cover each other: small ones first, so that floors and walls are at the bottom.
+    struct Bar { uint64_t id; float from, to, reach; ImU32 color; const char* name = ""; float text = 0; int lane = 0; Vec4 part; }; std::vector<Bar> all; std::map<uint64_t, size_t> index;
     for (auto& it : Renderer::Collect(scene)) {
         if (!it.mesh || !it.outline || it.mesh->name == "Terrain") continue;
-        float e = 0; for (int i = 0; i < 4; i++) e += std::fabs(Dot(it.world.m.Col(i), ana)) * it.mesh->halfExtent[i];
-        auto* object = scene.Find(it.id); auto* source = object ? object->WholeSource() : nullptr; const float from = source ? source->wholeFrom * ana.w : 0, to = source ? source->wholeTo * ana.w : 0;
-        float w = Dot(it.world.t, ana), y = pos.y + 2 + (n++ % 6) * bars / 6; Vec4 k = it.material->color; bool sel = IsSelected(it.id);
-        dl->AddRectFilled({ X(w - e + std::min(from, to)), y }, { std::max(X(w + e + std::max(from, to)), X(w - e + std::min(from, to)) + 2), y + bars / 6 - 1 }, sel ? kHot : ImGui::ColorConvertFloat4ToU32({ k.x, k.y, k.z, 0.6f }), 1);
+        float e = 0, reach = 0; Vec4 part; for (int i = 0; i < 4; i++) { e += part[i] = std::fabs(Dot(it.world.m.Col(i), ana)) * it.mesh->halfExtent[i]; reach += Length(it.world.m.Col(i)) * it.mesh->halfExtent[i]; }
+        auto* object = scene.Find(it.id); auto* source = object ? object->WholeSource() : nullptr; const float from = source ? source->wholeFrom * ana.w : 0, to = source ? source->wholeTo * ana.w : 0, w = Dot(it.world.t, ana);
+        const Vec4 k = it.material->color; Bar b{ it.id, w - e + std::min(from, to), w + e + std::max(from, to), reach, ImGui::ColorConvertFloat4ToU32({ k.x, k.y, k.z, 1 }), object ? object->name.c_str() : "" }; b.part = part;
+        if (auto [i, fresh] = index.try_emplace(it.id, all.size()); fresh) all.push_back(b); else { auto& o = all[i->second]; o.from = std::min(o.from, b.from); o.to = std::max(o.to, b.to); if (b.reach > o.reach) { o.reach = b.reach; o.part = b.part; } }
     }
-    float step = range > 60 ? 20.0f : range > 25 ? 10.0f : range > 8 ? 2.0f : range > 3 ? 1.0f : 0.5f;
-    for (float w = std::ceil(-range / step) * step; w <= range; w += step) {
-        char t[16]; snprintf(t, sizeof t, "%g", w); ImVec2 ts = ImGui::CalcTextSize(t);
-        dl->AddLine({ X(w), pos.y + bars }, { X(w), pos.y + bars + 4 }, IM_COL32(150, 150, 160, 160));
-        dl->AddText({ X(w) - ts.x / 2, pos.y + size.y - ts.y }, IM_COL32(150, 152, 165, 220), t);
+    std::stable_sort(all.begin(), all.end(), [](const Bar& a, const Bar& b) { return a.reach < b.reach - 1e-3f; });
+    const float width = size.x - bar, unit = width / (2 * r.range); auto X = [&](float w) { return pos.x + width / 2 + w * unit; };
+    for (auto& b : all) b.text = ImGui::CalcTextSize(b.name).x; auto Right = [&](const Bar& b) { return std::max(X(b.to), X(b.from) + 4); }; auto Beside = [&](const Bar& b) { return b.text > Right(b) - X(b.from) - 7; }; auto End = [&](const Bar& b) { return Right(b) + (Beside(b) ? b.text + 5 : 0); };       // a name that does not fit into its bar is beside it
+    std::vector<std::map<float, float>> lanes; const bool keep = r.drag == 2 || play != Play::Stopped; if (!keep && (r.count != all.size() || r.packed != r.range)) { r.lanes.clear(); r.count = all.size(); r.packed = r.range; }       // bars stay in their lanes as long as they fit, and while things move
+    auto put = [&](int lane, float a, float b, bool force) { if ((int)lanes.size() <= lane) lanes.resize(lane + 1); auto& l = lanes[lane]; auto n = l.lower_bound(a); if (!force && ((n != l.end() && n->first < b) || (n != l.begin() && std::prev(n)->second > a))) return false; auto& end = l[a]; end = std::max(end, b); return true; };
+    for (int first = 1; first >= 0; first--) for (auto& b : all) if (auto i = r.lanes.find(b.id); (int)IsSelected(b.id) == first && i != r.lanes.end() && !put(b.lane = i->second, X(b.from), End(b) + 4, keep)) r.lanes.erase(i);
+    for (auto& b : all) if (!r.lanes.count(b.id)) { const float x0 = X(b.from), x1 = End(b) + 4; for (b.lane = 0; !put(b.lane, x0, x1, b.lane >= 200);) b.lane++; r.lanes[b.id] = b.lane; }
+
+    const ImVec2 mouse = io.MousePos, body = pos + ImVec2(0, head); const float bodyH = size.y - head, content = lanes.size() * row + 4, most = std::max(content - bodyH, 0.0f);
+    if (uint64_t now = selection.empty() ? 0 : selection.back(); now != r.shown) { r.shown = now; if (auto i = r.lanes.find(now); i != r.lanes.end() && !r.drag) r.scroll = std::clamp(r.scroll, (i->second + 1) * row + 4 - bodyH, (float)i->second * row); }
+    if (most > 0) {
+        ImGui::SetCursorScreenPos(body + ImVec2(width, 0)); ImGui::InvisibleButton("wscroll", ImVec2(bar, std::max(bodyH, 1.0f))); const bool on = ImGui::IsItemActive(), over = ImGui::IsItemHovered(); if (on) r.scroll += io.MouseDelta.y * content / bodyH; r.scroll = std::clamp(r.scroll, 0.0f, most);
+        const float y = body.y + r.scroll / content * bodyH; dl->AddRectFilled({ body.x + width + 2, y }, { body.x + size.x - 2, y + std::max(bodyH * bodyH / content, 8.0f) }, on || over ? IM_COL32(150, 152, 165, 255) : IM_COL32(90, 92, 104, 255), 4);
     }
-    float x = std::clamp(X(here), pos.x + 1, pos.x + size.x - 1);
-    dl->AddLine({ x, pos.y }, { x, pos.y + size.y }, kAxis[3], 2.5f);
-    dl->AddTriangleFilled({ x - 6, pos.y }, { x + 6, pos.y }, { x, pos.y + 8 }, kAxis[3]);
+    r.scroll = std::clamp(r.scroll, 0.0f, most); auto Y = [&](const Bar& b) { return body.y + 2 + b.lane * row - r.scroll; };
+
+    ImGui::SetCursorScreenPos(pos); ImGui::InvisibleButton("wruler", ImVec2(std::max(width, 1.0f), size.y)); const bool hovered = ImGui::IsItemHovered(), active = ImGui::IsItemActive(), explain = ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip);
+    const Bar* hot = nullptr; if (r.drag == 2) { if (auto i = index.find(r.grabbed); i != index.end()) for (auto& b : all) if (b.id == r.grabbed) hot = &b; }
+    else if (hovered && !r.drag && mouse.y >= body.y) for (auto& b : all) if (mouse.x >= X(b.from) - 2 && mouse.x <= End(b) + 2 && mouse.y >= Y(b) && mouse.y < Y(b) + row) hot = &b;
+    int side = r.drag == 2 ? r.side : 0; if (hot && !r.drag) { const float x0 = X(hot->from), x1 = Right(*hot), in = std::min(5.0f, (x1 - x0) / 4); if (mouse.x < x0 + in) side = -1; else if (mouse.x > x1 - in && mouse.x < x1 + 4) side = 1; }       // near an end
+    auto chosen = [&](GameObject* o) { for (; o; o = o->parent) if (IsSelected(o->id)) return true; return false; };       // itself, or as a part of something
+    if (ImGui::IsItemActivated()) {
+        r.moved = false; r.drag = hot ? 2 : 1; r.side = side;
+        if (hot) {
+            r.grabbed = hot->id; if (io.KeyCtrl || io.KeyShift) { if (!IsSelected(hot->id)) Select(hot->id, true); else if (io.KeyCtrl) r.grabbed = 0; } else if (!chosen(scene.Find(hot->id))) Select(hot->id);
+            r.shown = selection.empty() ? 0 : selection.back(); r.from = mouse.x; r.grabs.clear(); for (auto* o : SelectedRoots()) r.grabs.push_back({ o->id, o->WorldPosition() });
+            if (auto* o = scene.Find(hot->id)) { auto* s = o->WholeSource(); r.start[0] = hot->from; r.start[1] = hot->to; r.start[2] = s ? s->wholeFrom : 0; r.start[3] = s ? s->wholeTo : 0; r.part = hot->part; r.scale = o->transform.scale; r.at = o->WorldPosition(); }
+        }
+    }
+    if (active && r.drag == 1) { float w = std::clamp((mouse.x - pos.x - width / 2) / unit, -r.range, r.range); if (io.KeyCtrl) w = std::round(w * 2) / 2; camPos += ana * (w - here); here = w; }
+    auto round = [&](float w) { return snapping != io.KeyCtrl && snap > 0 ? std::round(w / snap) * snap : w; };
+    if (active && r.drag == 2 && r.side && r.grabbed && (r.moved || std::fabs(mouse.x - r.from) > 2)) if (auto* o = scene.Find(r.grabbed)) {
+        r.moved = true; Changed(); const float end = round(r.start[r.side > 0] + (mouse.x - r.from) / unit), by = end - r.start[r.side > 0];
+        if (auto* source = o->WholeSource(); source && std::fabs(ana.w) > 0.5f) {
+            auto* s = scene.Find(source->id);       // it has the same size all along, so this changes where it is seen
+            const bool upper = (r.side > 0) == (ana.w > 0); if (upper) s->wholeTo = std::max(r.start[3] + by / ana.w, r.start[2]); else s->wholeFrom = std::min(r.start[2] + by / ana.w, r.start[3]);
+            if (io.KeyAlt) { if (upper) s->wholeFrom = std::min(r.start[2] - by / ana.w, r.start[3]); else s->wholeTo = std::max(r.start[3] - by / ana.w, r.start[2]); }
+        } else {
+            int k = 0; float full = 0; for (int i = 0; i < 4; i++) { full += r.part[i]; if (r.part[i] > r.part[k]) k = i; }
+            if (r.part[k] > 1e-6f) {        // the other end stays, or the middle with Alt
+                const float half = std::max(full + (io.KeyAlt ? 1 : 0.5f) * by * r.side, 0.0f), least = 0.01f; Vec4 s = r.scale; float now = 0;
+                if (lockScale) { const float f = std::max(half / full, least); s = r.scale * f; now = full * f; }
+                else { const float rest = full - r.part[k], f = std::max((half - rest) / r.part[k], least / std::max(std::fabs(r.scale[k]), least)); s[k] = r.scale[k] * f; now = rest + r.part[k] * f; }
+                o->transform.scale = s; o->SetWorldPosition(io.KeyAlt ? r.at : r.at + ana * ((now - full) * r.side));
+            }
+        }
+    }
+    if (active && r.drag == 2 && !r.side && r.grabbed && (r.moved || std::fabs(mouse.x - r.from) > 3)) {
+        r.moved = true; float by = (mouse.x - r.from) / unit;
+        if (snapping != io.KeyCtrl && snap > 0 && !r.grabs.empty()) { const float w = Dot(r.grabs[0].second, ana); by = std::round((w + by) / snap) * snap - w; }       // to a round place, not by a round distance
+        for (auto& [id, at] : r.grabs) if (auto* o = scene.Find(id)) { const Vec4 to = at + ana * by; if (Length(to - o->WorldPosition()) > 1e-5f) { o->SetWorldPosition(to); Changed(); } }
+    }
+    if (!active && r.drag) { if (r.drag == 2 && !r.moved && !io.KeyCtrl && !io.KeyShift && r.grabbed && scene.Find(r.grabbed)) { Select(r.grabbed); r.shown = r.grabbed; } if (r.drag == 2 && !r.grabbed && hot) Select(hot->id, true); if (r.moved) r.shown = 0; r.drag = 0; }
+    if (hovered && io.MouseWheel != 0) { if (io.KeyShift) r.scroll = std::clamp(r.scroll - io.MouseWheel * row, 0.0f, most); else r.range = std::clamp(r.range * std::pow(0.85f, io.MouseWheel), 1.0f, 200.0f); }
+    if (hot && !side) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand); else if (hot || (hovered && mouse.y < body.y) || r.drag) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+
+    // The scale, and its lines behind the bars.
+    dl->PushClipRect(pos, pos + size, true); dl->AddRectFilled(pos, pos + ImVec2(size.x, head), IM_COL32(40, 42, 54, 255));
+    const float step = r.range > 60 ? 20.0f : r.range > 25 ? 10.0f : r.range > 8 ? 2.0f : r.range > 3 ? 1.0f : 0.5f;
+    for (float w = std::ceil(-r.range / step) * step; w <= r.range + 1e-3f; w += step / 2) {
+        const bool main = std::fabs(std::remainder(w, step)) < step * 0.1f; const float x = X(w); dl->AddLine({ x, body.y - (main ? 6.0f : 3.0f) }, { x, body.y }, IM_COL32(190, 190, 205, 255)); if (!main) continue;
+        dl->AddLine({ x, body.y }, { x, pos.y + size.y }, std::fabs(w) < 1e-3f ? IM_COL32(255, 255, 255, 70) : IM_COL32(255, 255, 255, 24)); char t[16]; snprintf(t, sizeof t, "%g", std::fabs(w) < 1e-3f ? 0.0f : w); const ImVec2 ts = ImGui::CalcTextSize(t); dl->AddText({ x - ts.x / 2, pos.y + 1 }, IM_COL32(222, 224, 235, 255), t);
+    }
+    // Bright: in the slice that is visible now.
+    dl->PushClipRect(body, body + ImVec2(width, bodyH), true);
+    for (auto& b : all) {
+        const float y = Y(b); if (y > body.y + bodyH || y + row < body.y) continue; auto* o = scene.Find(b.id); const bool sel = chosen(o), in = b.from <= here && b.to >= here; const float x0 = X(b.from), x1 = Right(b); const ImVec2 p0(x0, y), p1(x1, y + row - 2);
+        ImVec4 k = ImGui::ColorConvertU32ToFloat4(b.color); const float dim = in || sel || hot == &b ? 0.95f : 0.45f; const ImVec4 back(0.086f, 0.094f, 0.118f, 1); k = { back.x + (k.x - back.x) * dim, back.y + (k.y - back.y) * dim, back.z + (k.z - back.z) * dim, 1 };
+        dl->AddRectFilled(p0, p1, ImGui::ColorConvertFloat4ToU32(k), 3); if (sel || hot == &b) dl->AddRect(p0, p1, sel ? kHot : IM_COL32_WHITE, 3, 2);
+        if (hot == &b && side) { const float x = side < 0 ? x0 : x1; dl->AddRectFilled({ x - 3, y - 1 }, { x + 3, y + row - 1 }, IM_COL32_WHITE, 2); dl->AddRect({ x - 3, y - 1 }, { x + 3, y + row - 1 }, IM_COL32(0, 0, 0, 200), 2); }
+        if (Beside(b)) { dl->AddText({ x1 + 5, y + (row - 2 - em) / 2 }, sel ? kHot : in || hot == &b ? IM_COL32(222, 224, 235, 255) : IM_COL32(150, 152, 165, 255), b.name); continue; }
+        const float left = std::max(x0, body.x) + 4, right = std::min(x1, body.x + width) - 3; if (right - left < em * 1.5f) continue;
+        dl->PushClipRect({ left, y }, { right, y + row }, true); const bool light = 0.3f * k.x + 0.59f * k.y + 0.11f * k.z > 0.5f; dl->AddText({ left, y + (row - 2 - em) / 2 }, light ? IM_COL32(15, 16, 20, 255) : IM_COL32(240, 240, 246, 255), b.name); dl->PopClipRect();
+    }
     dl->PopClipRect();
+    { const float x = std::clamp(X(here), pos.x + 1, pos.x + width - 1); char t[32]; snprintf(t, sizeof t, "W %.2f", std::fabs(here) < 0.005f ? 0.0f : here); const ImVec2 ts = ImGui::CalcTextSize(t); const float half = ts.x / 2 + 6, c = std::clamp(x, pos.x + half, std::max(pos.x + half, pos.x + width - half));
+      dl->AddLine({ x, body.y - 2 }, { x, pos.y + size.y }, IM_COL32(0, 0, 0, 150), 5); dl->AddLine({ x, body.y - 2 }, { x, pos.y + size.y }, kAxis[3], 3); dl->AddRectFilled({ c - half, pos.y + 1 }, { c + half, body.y - 5 }, kAxis[3], 4); dl->AddTriangleFilled({ x - 6, body.y - 5 }, { x + 6, body.y - 5 }, { x, body.y + 2 }, kAxis[3]); dl->AddText({ c - ts.x / 2, pos.y + (head - 4 - ts.y) / 2 }, IM_COL32(20, 12, 28, 255), t); }
+    dl->PopClipRect();
+    if (hot) { if (auto* o = scene.Find(hot->id)) { const float w = Dot(o->WorldPosition(), ana); if (r.drag && side) ImGui::SetTooltip("%s  from %.2f to %.2f", o->name.c_str(), hot->from, hot->to); else if (r.drag) ImGui::SetTooltip("%s  W %.2f", o->name.c_str(), w); else if (explain) ImGui::SetTooltip("%s\nW %.2f, reaches from %.2f to %.2f\n%s", o->name.c_str(), w, hot->from, hot->to, !side ? "Drag to move it along W, drag an end to resize it" : o->WholeSource() && std::fabs(ana.w) > 0.5f ? "Drag to change where it is seen whole. Alt: both ends" : lockScale ? "Drag to resize it on all axes. Alt: both ends" : "Drag to resize it. Alt: both ends"); } }
+    else if (explain && !r.drag) ImGui::SetTooltip("Drag here to move the visible slice along W, drag a bar to move its object, an end to resize it.\nBright bars are in the slice. Scroll to zoom%s.", most > 0 ? ", Shift+scroll for more bars" : "");
 }
 
 void Editor::Icons(const Camera4& cam, ImVec2 pos, ImVec2 size) {
@@ -313,7 +375,7 @@ void Editor::ScenePanel(float dt) {
     ImGui::SetItemTooltip("Turn the camera back to the ordinary XYZ slice at W = 0");
     ImGui::SetCursorPosY(ImGui::GetCursorPosY() + em * 0.1f);
 
-    ImVec2 pos = ImGui::GetCursorScreenPos(), avail = ImGui::GetContentRegionAvail(); float ruler = em * 2.6f;
+    ImVec2 pos = ImGui::GetCursorScreenPos(), avail = ImGui::GetContentRegionAvail(); float ruler = std::min(em * (wruler.height > 0 ? wruler.height : 8.2f), std::max(avail.y * 0.6f, em * 3));
     ImVec2 size(std::max(avail.x, 32.0f), std::max(avail.y - ruler, 32.0f));
     ImGui::InvisibleButton("view", size, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
     bool hovered = ImGui::IsItemHovered();

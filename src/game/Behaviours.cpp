@@ -92,7 +92,7 @@ void PlayerController::StepUp(const Scene& s, Rigidbody& rb, const Vec4& went, f
     for (const Vec4& want : { wanted, Vec4(0, 0, 0, wanted.w) }) {
         const float fast = Length(want); if (fast < 0.3f || Dot(went, want) > 0.5f * fast * fast * dt) continue; const Vec4 ahead = want * (1 / fast); const float foot = pos.y - extent(-Axis(1)), reach = extent(ahead) + 0.12f;
         QueryFilter f; f.ignore = { owner }; f.as = c; RayHit hit, wall; Vec4 from = pos + ahead * reach; from.y = foot + stepHeight + 0.02f; if (!Raycast(s, from, -Axis(1), stepHeight, hit, 0, f) || hit.normal.y < 0.7f) continue;
-        if (auto* b = hit.object->Get<Rigidbody>(); b && b->enabled && !b->IsHeld()) continue; const float step = hit.point.y - foot; if (step < 0.02f || Raycast(s, pos + Axis(1) * step, ahead, reach, wall, 0.1f, f)) continue;        // what can be pushed is pushed
+        if (auto* b = hit.object->Get<Rigidbody>(); b && b->enabled && !b->IsHeld()) continue; const float step = hit.point.y - foot; RayHit under; if (Raycast(s, pos, -Axis(1), pos.y - foot + 0.2f, under, 0, f) && hit.point.y < under.point.y + 0.02f) continue;       /* the floor it is on: the collider of a model is a little smaller than the model */ if (step < 0.02f || Raycast(s, pos + Axis(1) * step, ahead, reach, wall, 0.1f, f)) continue;        // what can be pushed is pushed
         rb.velocity.y = std::max(rb.velocity.y, std::clamp(step * 12, 1.0f, 4.0f)); climb = 0.25f; return;
     }
 }

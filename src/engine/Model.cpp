@@ -34,10 +34,20 @@ Vec4 NormalAt(const Station& s, const Vec4& p, const Vec4& n, const Vec4& core =
 Vec4 Cross3(const Vec4& a, const Vec4& b) { return { a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x, 0 }; }
 
 struct Mass { double v = 0, first[4] = {}, second[4] = {}; };
-// A convex part of the 3D shape, taken along W: the hull of a few cross-sections.
-bool Extrude(const std::vector<Vec4>& hull, const std::vector<Run>& runs, ConvexPiece& out, Mass& mass, const std::vector<Vec4>& cores, const std::vector<float>& reaches) {      // cores, reaches: per corner for a Body, else empty
-    std::vector<std::array<double, 4>> p; std::vector<Vec4> v;
-    for (auto& r : runs) for (auto& s : r) for (size_t i = 0; i < (s.s <= 0 && cores.empty() ? 1 : hull.size()); i++) { const Vec4 q = cores.empty() ? At(s, hull[i]) : At(s, hull[i], cores[i], reaches[i]); bool twice = false; for (auto& o : v) twice |= Dot(o - q, o - q) < 1e-10f; if (twice) continue; v.push_back(q); p.push_back({ q.x, q.y, q.z, q.w }); }
+// Many numbers as short text (base64). A piece has a hundred thousand of them.
+struct Packed {
+    std::vector<unsigned char> bytes; size_t at = 0; bool bad = false;
+    void Part(float x) { const unsigned v = (unsigned)std::lround(std::clamp(x, 0.0f, 1.0f) * 65535); bytes.push_back(v & 255); bytes.push_back((unsigned char)(v >> 8)); }
+    void Number(int64_t v) { uint64_t u = ((uint64_t)v << 1) ^ (uint64_t)(v >> 63); for (; u > 127; u >>= 7) bytes.push_back((unsigned char)(u | 128)); bytes.push_back((unsigned char)u); }
+    int Byte() { if (at < bytes.size()) return bytes[at++]; bad = true; return 0; } float Part() { const int a = Byte(); return (a | Byte() << 8) / 65535.0f; }
+    int64_t Number() { uint64_t u = 0; for (int s = 0; s < 64; s += 7) { const int b = Byte(); u |= (uint64_t)(b & 127) << s; if (b < 128) break; } return (int64_t)(u >> 1) ^ -(int64_t)(u & 1); }
+    static const char* Letters() { return "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"; }
+    std::string Text() const { std::string t; t.reserve(bytes.size() * 4 / 3 + 4); for (size_t i = 0; i < bytes.size(); i += 3) { const size_t n = std::min<size_t>(bytes.size() - i, 3); unsigned v = 0; for (size_t k = 0; k < 3; k++) v = v << 8 | (k < n ? bytes[i + k] : 0); for (size_t k = 0; k <= n; k++) t += Letters()[v >> (18 - 6 * k) & 63]; } return t; }
+    bool Read(const std::string& t) { int value[256]; for (int& v : value) v = -1; for (int i = 0; i < 64; i++) value[(unsigned char)Letters()[i]] = i; unsigned v = 0; int bits = 0; bytes.reserve(t.size() * 3 / 4); for (unsigned char c : t) { if (value[c] < 0) return false; v = v << 6 | (unsigned)value[c]; bits += 6; if (bits >= 8) { bits -= 8; bytes.push_back(v >> bits & 255); } } return true; }
+};
+// The convex hull of points in 4D.
+bool Wrap(const std::vector<Vec4>& v, ConvexPiece& out, Mass& mass) {
+    std::vector<std::array<double, 4>> p; for (auto& q : v) p.push_back({ q.x, q.y, q.z, q.w });
     ConvexHull<4> h; if (!h.Make(p)) return false; std::vector<int> cell(h.facets.size(), -1), place(v.size(), -1);
     double size = 0; for (auto& q : p) for (double x : q) size = std::max(size, 2 * std::fabs(x));
     for (size_t i = 0; i < h.facets.size(); i++) {
@@ -54,6 +64,12 @@ bool Extrude(const std::vector<Vec4>& hull, const std::vector<Run>& runs, Convex
     for (size_t i = 0; i < h.facets.size(); i++) for (int a : h.facets[i].v) for (int b : h.facets[i].v) if (a < b && cell[i] >= 0) { auto& m = meet[{ a, b }]; if (std::find(m.begin(), m.end(), cell[i]) == m.end()) m.push_back(cell[i]); }
     for (auto& m : meet) if (m.second.size() >= 3) out.edges.push_back({ place[m.first.first], place[m.first.second] });
     return true;
+}
+// A convex part of the 3D shape, taken along W: the hull of a few cross-sections.
+bool Extrude(const std::vector<Vec4>& hull, const std::vector<Run>& runs, ConvexPiece& out, Mass& mass, const std::vector<Vec4>& cores, const std::vector<float>& reaches) {      // cores, reaches: per corner for a Body, else empty
+    std::vector<Vec4> v;
+    for (auto& r : runs) for (auto& s : r) for (size_t i = 0; i < (s.s <= 0 && cores.empty() ? 1 : hull.size()); i++) { const Vec4 q = cores.empty() ? At(s, hull[i]) : At(s, hull[i], cores[i], reaches[i]); bool twice = false; for (auto& o : v) twice |= Dot(o - q, o - q) < 1e-10f; if (twice) continue; v.push_back(q); }
+    return Wrap(v, out, mass);
 }
 }
 
@@ -93,7 +109,15 @@ void Model::FindCores() {
 std::vector<float> Model::Reaches() const {
     std::vector<float> r(cores.size()); for (size_t i = 0; i < r.size(); i++) r[i] = Length(points[i] - cores[i]); if (r.empty()) return r; auto sorted = r; auto thick = sorted.begin() + sorted.size() * 9 / 10; std::nth_element(sorted.begin(), thick, sorted.end()); const float most = std::max(*thick, 1e-6f); for (float& x : r) x = std::clamp(std::sqrt(x / most), 0.5f, 1.0f); return r;
 }
+std::vector<std::vector<Station>> Model::Stations() const { return Runs(*this, steps > 0 ? steps : triangles.size() / 3 > 1500 ? 6 : 8); }
+Vec4 Model::Lift(const Station& s, const Vec4& p, const Vec4& core, float reach) { return ::At(s, p, core, reach); }
 Mesh4D Model::Build(int only, ModelRig* rig) const {
+    if (!solid.empty()) {       // a piece
+        Mesh4D m; std::vector<uint32_t> to(solid.size(), ~0u); for (size_t t = 0; t + 3 < solidTets.size(); t += 4) if (only < 0 || looks[t / 4] == only) for (int k = 0; k < 4; k++) { const uint32_t i = solidTets[t + k]; if (to[i] == ~0u) { to[i] = (uint32_t)m.verts.size(); m.verts.push_back(solid[i]); m.verts.back().p -= pivot; } m.tets.push_back(to[i]); }
+        std::vector<Vec4> corners; for (auto& c : shell) corners.push_back(c - pivot); Mass mass; ConvexPiece c; if (Wrap(corners, c, mass)) { for (auto& e : c.edges) { m.edges.push_back(c.verts[e.first]); m.edges.push_back(c.verts[e.second]); } m.pieces.push_back(std::move(c)); }
+        if (mass.v > 1e-12) { m.hasMass = true; for (int i = 0; i < 4; i++) { m.centroid[i] = (float)(mass.first[i] / mass.v); m.moment[i] = std::max((float)(mass.second[i] / mass.v) - m.centroid[i] * m.centroid[i], 1e-6f); } }
+        for (auto& v : m.verts) { m.radius = std::max(m.radius, Length(v.p)); for (int i = 0; i < 4; i++) m.halfExtent[i] = std::max(m.halfExtent[i], std::fabs(v.p[i])); } return m;
+    }
     if (rig && !Moves()) rig = nullptr;
     Mesh4D m; const size_t count = triangles.size() / 3; auto tri = [&](size_t t, int k) -> const Vec4& { return points[triangles[t * 3 + k]]; };
     std::vector<Vec4> flat(count); for (size_t t = 0; t < count; t++) flat[t] = Cross3(tri(t, 1) - tri(t, 0), tri(t, 2) - tri(t, 0));      // length: twice the area
@@ -108,7 +132,7 @@ Mesh4D Model::Build(int only, ModelRig* rig) const {
         if (found < 0) { found = (int)corners.size(); corners.push_back({ p, n, uv }); known[p].push_back(found); } index[i] = found;
     }
     const bool body = shape == Body && cores.size() == points.size(); const auto reaches = body ? Reaches() : std::vector<float>(); auto core = [&](uint32_t p) { return body ? cores[p] : Vec4(); }; auto reach = [&](uint32_t p) { return body ? reaches[p] : 1.0f; };
-    const auto runs = Runs(*this, count > 1500 ? 6 : 8);
+    const auto runs = Stations();
     // For models that move: the corner and station that each vertex and outline came from.
     std::map<const Station*, uint32_t> stationOf; auto follow = [&](std::vector<ModelRig::From>& to, const Station& s, uint32_t corner) { auto f = stationOf.emplace(&s, (uint32_t)rig->stations.size()); if (f.second) rig->stations.push_back(s); to.push_back({ f.first->second, corner }); };
     if (rig) { *rig = {}; rig->thickness = thickness; rig->body = body; rig->surface = (uint32_t)corners.size(); for (auto& c : corners) rig->corners.push_back({ points[c.point], c.n, weights[c.point], core(c.point), reach(c.point) }); }
@@ -198,7 +222,15 @@ Json Model::Save() const {
     auto places = [&](const std::vector<Vec4>& v) { return list(v.size() * 3, [&](size_t i) { return (double)v[i / 3][i % 3]; }); };
     Json j = Json::MakeObject(); j.Set("format", "4DSpace model"); j.Set("version", 1.0); j.Set("source", source); j.Set("shape", kShapes[shape]); j.Set("thickness", (double)thickness); j.Set("twist", (double)twist);
     Json mats = Json::MakeArray(); for (auto& l : materials) { Json k = Json::MakeObject(); k.Set("name", l.name); k.Set("texture", l.texture); k.Set("color", list(4, [&](size_t i) { return (double)l.color[(int)i]; })); k.Set("emissive", list(4, [&](size_t i) { return (double)l.emissive[(int)i]; })); k.Set("roughness", (double)l.roughness); k.Set("blend", (double)l.blend); mats.arr.push_back(k); }
-    j.Set("materials", mats); j.Set("points", places(points)); j.Set("triangles", list(triangles.size(), [&](size_t i) { return (double)triangles[i]; })); j.Set("looks", list(looks.size(), [&](size_t i) { return (double)looks[i]; }));
+    j.Set("materials", mats);
+    if (!solid.empty()) {
+        auto four = [](const std::vector<Vec4>& v) { Json k = Json::MakeArray(); for (auto& q : v) for (int a = 0; a < 4; a++) k.arr.push_back(Json(std::round((double)q[a] * 1e5) / 1e5)); return k; };
+        Vec4 lo = solid[0].p, hi = lo; bool mapped = false; for (auto& v : solid) { mapped |= v.t.w > 0; for (int a = 0; a < 4; a++) { lo[a] = std::min(lo[a], v.p[a]); hi[a] = std::max(hi[a], v.p[a]); } }
+        Packed p; for (auto& v : solid) { for (int a = 0; a < 4; a++) p.Part(hi[a] > lo[a] ? (v.p[a] - lo[a]) / (hi[a] - lo[a]) : 0); for (int a = 0; a < 4; a++) p.bytes.push_back((unsigned char)(int)std::lround(std::clamp(v.n[a], -1.0f, 1.0f) * 127 + 127)); if (mapped) for (int a : { 0, 1, 3 }) p.Number(std::llround((double)std::clamp(v.t[a], -1e6f, 1e6f) * 4096)); }
+        int64_t last = 0; for (uint32_t i : solidTets) { p.Number((int64_t)i - last); last = i; } for (int l : looks) p.Number(l);
+        j.Set("solid", (double)solid.size()); j.Set("tetrahedra", (double)(solidTets.size() / 4)); j.Set("mapped", mapped); j.Set("box", four({ lo, hi })); j.Set("data", p.Text()); j.Set("shell", four(shell)); j.Set("pivot", four({ pivot })); if (bone >= 0) j.Set("bone", (double)bone); return j;
+    }
+    j.Set("points", places(points)); j.Set("triangles", list(triangles.size(), [&](size_t i) { return (double)triangles[i]; })); j.Set("looks", list(looks.size(), [&](size_t i) { return (double)looks[i]; }));
     j.Set("uvs", list(uvs.size() * 2, [&](size_t i) { return (double)uvs[i / 2][i % 2]; })); Json h = Json::MakeArray(); for (auto& p : hulls) h.arr.push_back(places(p)); j.Set("hulls", h); j.Set("grid", (double)grid); j.Set("depth", list(depth.size(), [&](size_t i) { return (double)depth[i]; }));
     if (shape == Body && cores.size() == points.size()) j.Set("cores", places(cores));
     if (Moves()) { j.Set("skeleton", skeleton.Save()); j.Set("weightJoints", list(weights.size() * 4, [&](size_t i) { return (double)weights[i / 4].joint[i % 4]; })); j.Set("weights", list(weights.size() * 4, [&](size_t i) { return (double)weights[i / 4].part[i % 4]; })); }
@@ -209,10 +241,19 @@ bool Model::Load(const Json& j, std::string& error) {
     auto numbers = [&](const Json& o, const char* n) { std::vector<float> r; if (auto* f = o.Find(n)) for (auto& x : f->arr) r.push_back((float)x.FloatOr(0)); return r; };
     auto places = [](const std::vector<float>& v) { std::vector<Vec4> r(v.size() / 3); for (size_t i = 0; i < r.size(); i++) r[i] = { v[i * 3], v[i * 3 + 1], v[i * 3 + 2], 0 }; return r; };
     if (text(j, "format") != "4DSpace model") return fail("this is not a 4D model"); source = text(j, "source"); for (int i = 0; i < 4; i++) if (text(j, "shape") == kShapes[i]) shape = i; thickness = std::clamp(number(j, "thickness", 0.6f), 0.001f, 100.0f); twist = std::clamp(number(j, "twist", 0), -1440.0f, 1440.0f);
+    if (auto* m = j.Find("materials")) for (auto& k : m->arr) { Look l; l.name = text(k, "name"); l.texture = text(k, "texture"); auto c = numbers(k, "color"), e = numbers(k, "emissive"); for (int i = 0; i < 4; i++) { if (c.size() == 4) l.color[i] = c[i]; if (e.size() == 4) l.emissive[i] = e[i]; } l.roughness = number(k, "roughness", 0.6f); l.blend = std::clamp((int)number(k, "blend", 0), 0, 3); materials.push_back(l); }
+    auto readLooks = [&](size_t n) { if (materials.empty()) materials.emplace_back(); for (float x : numbers(j, "looks")) looks.push_back(std::clamp((int)x, 0, (int)materials.size() - 1)); looks.resize(n); };
+    if (j.Find("solid")) {
+        auto four = [&](const char* n) { const auto v = numbers(j, n); std::vector<Vec4> q(v.size() / 4); for (size_t i = 0; i < q.size(); i++) q[i] = { v[i * 4], v[i * 4 + 1], v[i * 4 + 2], v[i * 4 + 3] }; return q; };
+        const double count = number(j, "solid", 0), tets = number(j, "tetrahedra", 0); const auto box = four("box"); const auto* data = j.Find("data"); if (!(count >= 1 && tets >= 1) || !data || data->type != Json::String || box.size() != 2) return fail("its surface is damaged");
+        Packed p; if (!p.Read(data->str) || count * 12 + tets * 5 > (double)p.bytes.size()) return fail("its surface is damaged"); const bool mapped = j.Find("mapped") && j.Find("mapped")->BoolOr(false);
+        for (size_t i = 0; i < (size_t)count; i++) { Vertex4 v; for (int a = 0; a < 4; a++) v.p[a] = box[0][a] + (box[1][a] - box[0][a]) * p.Part(); for (int a = 0; a < 4; a++) v.n[a] = (p.Byte() - 127) / 127.0f; v.n = Dot(v.n, v.n) > 1e-6f ? Normalize(v.n) : Axis(1); if (mapped) for (int a : { 0, 1, 3 }) v.t[a] = (float)((double)p.Number() / 4096); solid.push_back(v); }
+        int64_t last = 0; for (size_t i = 0; i < (size_t)tets * 4; i++) { last += p.Number(); if (last < 0 || last >= (int64_t)solid.size()) return fail("a tetrahedron has a corner that does not exist"); solidTets.push_back((uint32_t)last); } if (materials.empty()) materials.emplace_back(); for (size_t i = 0; i < (size_t)tets; i++) looks.push_back((int)std::clamp<int64_t>(p.Number(), 0, (int64_t)materials.size() - 1)); if (p.bad) return fail("its surface is damaged");
+        shell = four("shell"); if (const auto q = four("pivot"); q.size() == 1) pivot = q[0]; bone = (int)std::clamp(number(j, "bone", -1), -1.0f, 1e6f); return true;
+    }
     points = places(numbers(j, "points")); if (auto* t = j.Find("triangles")) for (auto& x : t->arr) { const double i = x.type == Json::Number ? x.num : -1; if (!(i >= 0 && i < (double)points.size())) return fail("a triangle has a corner that does not exist"); triangles.push_back((uint32_t)i); } if (triangles.empty() || triangles.size() % 3) return fail("it has no triangles");
     auto uv = numbers(j, "uvs"); if (uv.size() == triangles.size() * 2) for (size_t i = 0; i < uv.size(); i += 2) uvs.push_back({ uv[i], uv[i + 1], 0, 0 });
-    if (auto* m = j.Find("materials")) for (auto& k : m->arr) { Look l; l.name = text(k, "name"); l.texture = text(k, "texture"); auto c = numbers(k, "color"), e = numbers(k, "emissive"); for (int i = 0; i < 4; i++) { if (c.size() == 4) l.color[i] = c[i]; if (e.size() == 4) l.emissive[i] = e[i]; } l.roughness = number(k, "roughness", 0.6f); l.blend = std::clamp((int)number(k, "blend", 0), 0, 3); materials.push_back(l); }
-    if (materials.empty()) materials.emplace_back(); for (float x : numbers(j, "looks")) looks.push_back(std::clamp((int)x, 0, (int)materials.size() - 1)); looks.resize(triangles.size() / 3);
+    readLooks(triangles.size() / 3);
     if (auto* h = j.Find("hulls")) for (auto& p : h->arr) { std::vector<float> v; for (auto& x : p.arr) v.push_back((float)x.FloatOr(0)); hulls.push_back(places(v)); }
     grid = std::clamp((int)number(j, "grid", 0), 0, 64); depth = numbers(j, "depth"); Measure(); if (shape == Body) { cores = places(numbers(j, "cores")); if (cores.size() != points.size()) FindCores(); }
     if (auto* s = j.Find("skeleton")) {

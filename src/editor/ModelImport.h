@@ -3,6 +3,8 @@
 #include "Rigging.h"
 
 struct ModelOptions { int shape = Model::Rounded; float thickness = 0.6f, twist = 0; int maxTriangles = 3000, parts = 12; };
+void MakeModelGrid(Model& m, int size);                      // fills grid and depth, which straight models need for their ends
+std::vector<Vec4> ModelHull(const std::vector<Vec4>& points);      // corners of a convex hull with few of them, for Model::hulls. Flat ones are made a little thicker
 bool IsModelFile(const std::string& path);
 // Writes <assets>/models/<name>.model4d and the textures it needs. name: chosen from the file name, and never one that is taken. notes: what the user should know.
 bool ImportModel(const std::string& path, const ModelOptions& options, std::string& name, std::string& notes, std::string& error);

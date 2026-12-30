@@ -53,6 +53,9 @@
     <ClCompile Include="src\editor\UIPanel.cpp" />
     <ClCompile Include="src\editor\Inspector.cpp" />
     <ClCompile Include="src\editor\MaterialPanel.cpp" />
+    <ClCompile Include="src\editor\AssetPreview.cpp" />
+    <ClCompile Include="src\editor\ModelBreak.cpp" />
+    <ClCompile Include="src\editor\FrameTimes.cpp" />
     <ResourceCompile Include="src\editor\4DSpace.rc" />
     <ClCompile Include="src\editor\FbxFile.cpp" />
     <ClCompile Include="src\editor\ModelImport.cpp" />
@@ -67,6 +70,7 @@
     <ClCompile Include="src\editor\SoundImport.cpp" />
     <ClCompile Include="src\editor\Projects.cpp" />
     <ClCompile Include="src\editor\AssetFiles.cpp" />
+    <ClCompile Include="src\editor\AssetWatch.cpp" />
     <ClCompile Include="src\editor\AssetPanel.cpp" />
     <ClCompile Include="src\editor\ObjectPanel.cpp" />
     <ClCompile Include="src\editor\ObjectTools.cpp" />
@@ -112,6 +116,7 @@
     <ClCompile Include="src\engine\Skeleton.cpp" />
     <ClCompile Include="src\engine\Animation.cpp" />
     <ClCompile Include="src\engine\Humanoid.cpp" />
+    <ClCompile Include="src\engine\Destruction.cpp" />
     <ClCompile Include="src\engine\Sound.cpp" />
     <ClCompile Include="src\engine\Results.cpp" />
     <ClCompile Include="src\engine\Saves.cpp" />

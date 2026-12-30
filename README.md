@@ -33,20 +33,20 @@ A folder `assets` next to the editor is a project too, but git leaves it out.
 
 | Panel | Purpose |
 |---|---|
-| Scene | Fly around, pick objects, move/rotate/scale with a 4-axis gizmo. An arrow changes one axis, the small square between two arrows changes both (XY, XZ, YZ, XW, YW or ZW), and the white square in the middle moves along the screen or scales everything. The strip below it is the **W ruler**: drag it to move the visible slice. |
-| Game | What the game camera sees. Press Play, then click the view to take control. Esc releases the mouse. |
+| Scene | Fly around, pick objects, move/rotate/scale with a 4-axis gizmo. An arrow changes one axis, the small square between two arrows changes both (XY, XZ, YZ, XW, YW or ZW), and the white square in the middle moves along the screen or scales everything. The strip below it is the **W ruler**: drag the marker or the scale to move the visible slice, drag a bar to move its object along W. |
+| Game | What the game camera sees. Press Play, then click the view to take control. Esc releases the mouse. **Stats** in its corner shows or hides the frame rate, the slowest frame of the last half second, and the time per frame of the processor (scripts, physics, drawing, the editor) and of the graphics card. *Editor* is what a finished game does not have. The rate cannot be higher than that of your screen. |
 | Script | Write Lua scripts and HLSL shaders, with error checking as you type and a clickable reference. |
 | Shader Graph | Build shaders by connecting nodes. |
 | Animation | A timeline of keys for any object, and a preview of the animations of 3D models. |
 | Particles | Also under **Window > Particle Editor**. Shape the selected particle system: presets, curves and colors over life. |
 | Hierarchy | Object tree. Drag to reparent, right-click for more. Click selects one object, **Shift+click** everything from the last one clicked to this one, **Ctrl+click** adds or removes one, and **Ctrl+Shift+click** adds a range. Up and Down move the selection, with Shift they extend it, and Ctrl+A selects all rows. **Ctrl+C**, **Ctrl+X** and **Ctrl+V** also work between scenes and between two editors; pasted objects keep their place in the scene. **F2** renames, and **End** drops the selected objects onto the next Collider below them. |
 | Inspector | Edit every component. Rotations have six angles, one per plane. With several objects selected, a change is made to all of them; names in yellow show where they differ. Drag a number, or its name, left or right to change it (Shift: faster, Alt: finer); double-click or Ctrl+click a number to type. The lock next to *Scale* keeps the proportions: all four axes then change together. |
-| 4D Preview | The selected object's full 4D shape, turning through W. |
+| 4D Preview | The selected object's full 4D shape, turning through W. Click a file in the Project panel to see that instead: models with their animations, prefabs, scenes, materials, shaders, images, sounds and the text of scripts. Selecting an object brings it back. |
 | Project | Scenes, prefabs, models, materials, textures, shaders and scripts in `assets/`. Drag prefabs and models into the scene, and materials and scripts onto objects. Drop files or whole folders from Explorer to import them: images, sounds, 3D models, scripts, shaders, materials, prefabs, scenes and animations are copied into the folder of their kind, so the original is no longer needed. A right-click duplicates (**Ctrl+D**), moves or deletes (**Del**) a file and makes new folders, and files can be dragged onto a folder. Moving keeps everything that uses the file up to date. Deleting shows what still uses it and puts it into the recycle bin. **F2** or a right-click renames a file or a folder, and everything that uses it follows. Scripts can mean anything by a name in quotes, so the window lists those lines and you tick the ones to change. |
 | Console | Messages and errors. Double-click an error of a script or of the C++ code to open the line it came from. |
 
 Scene view: hold the right mouse button and use the WASD keys to fly, Q/E for down/up, Z/C to move along W, Alt + mouse to turn into W.
-Shift + wheel nudges the slice along W. Shift+click adds an object to the selection, Ctrl+click adds or removes it. Tools are on Q W E R, F focuses. Letter keys go by position, so on AZERTY
+Shift + wheel nudges the slice along W. On the **W ruler** every object has a bar that shows how far it reaches along W, bright while it is in the slice. Dragging one moves all selected objects; Ctrl switches snapping. Dragging an end resizes the object along W while the other end stays; Alt moves both ends, and with the lock at *Scale* all axes keep their proportions. For an object that is **Seen Whole** the ends change *from W* and *to W* instead. The wheel zooms, Shift + wheel scrolls, and the upper edge changes the height. Shift+click adds an object to the selection, Ctrl+click adds or removes it. Tools are on Q W E R, F focuses. Letter keys go by position, so on AZERTY
 use the keys in the same places; the hints on screen show the labels of your own keyboard.
 
 View modes: **3D Slice** (what an inhabitant sees), **4D Projection** (wireframes with perspective along W), or both.
@@ -74,6 +74,22 @@ the next start offers them: **Recover** opens them, and nothing is written to yo
 ### Tags
 
 Choose a **Tag** for an object at the top of the Inspector, or add a new one there. Scripts find objects by it with `scene.find_with_tag("Enemy")` and `scene.find_all_with_tag("Enemy")`, and `tag:Enemy` in the search above the Hierarchy lists them. The Camera with the tag `MainCamera` shows the game, and every script reaches it as `main_camera` in Lua and `mainCamera` in C++. Without that tag it is the first active Camera.
+
+### Finding objects
+
+The search above the Hierarchy finds objects by a part of their name, by tag and by component:
+
+| Search | Finds |
+|---|---|
+| `wall` | Names that contain "wall" |
+| `component:Rigidbody` or `c:Rigidbody` | Objects with that component. The beginning is enough: `c:rigid` |
+| `c:hunter` | Also Lua scripts, by the name of their file |
+| `tag:Enemy` | Objects with that tag |
+| `wall c:Collider tag:Enemy` | All of it together |
+
+The button beside it lists the components in the scene with how many objects have each. Click one to see them, and the same button again to see everything.
+
+In scripts, `scene.find_with_component("Rigidbody")` and `scene.find_all_with_component("Rigidbody")` do it, in C++ `scene.FindWith<Rigidbody>()` and `scene.FindAllWith<Rigidbody>()`.
 
 ### Prefabs and their copies
 
@@ -229,6 +245,17 @@ Searching where there is no way takes longest, up to about 0.2 seconds on a fast
 
 **W Radar**: **Create > UI > W Radar** shows the player what lies along W: kata on the left, ana on the right, ahead at the top.
 
+## Copying files into the project with Windows
+
+You can also copy files into the `assets` folder of the project with Explorer or save them there from another program. The editor converts them about two seconds after the copying ends, or at its next start if it was closed. It waits while a game is playing. The Console says what became of each file.
+
+- **3D models** (`.fbx`, `.glb`, `.gltf`, `.obj`, `.stl`) become 4D models in `assets/models`, with the settings that the import window used last: at first *Body*, 0.6 thick. Double-click the model to change them.
+- **Files with animations only** teach them to a humanoid of the project, and all humanoids can use them. If it is not clear which model should get them, a window asks.
+- **Sounds** become WAV files in `assets/sounds`.
+- Images, scripts, materials and other files that the editor can use as they are move into the folder for their kind if you put them somewhere else, for example `assets/Pics/a.png` to `assets/textures/Pics`. Images next to a 3D model stay there, since they belong to it.
+
+The originals of models and sounds stay where they are, and builds do not include them. `imported.json` next to `assets` remembers what was converted. When you replace an original with another version, that becomes a new model and the first one stays.
+
 ## 3D models
 
 Drop an `.fbx`, `.glb`, `.gltf`, `.obj` or `.stl` file onto the window, or use **Import 3D Model** in the Project panel. A 3D model has no size along W, so you choose how it continues there:
@@ -247,6 +274,18 @@ Drop an `.fbx`, `.glb`, `.gltf`, `.obj` or `.stl` file onto the window, or use *
 - The result is a file in `assets/models`. Double-click it to change its way along W later. Models from before *Body* existed keep the way that they have. In scripts: `scene.spawn{ mesh = "chair" }`.
 - FBX files can be binary or text, from version 7.0 on (2011). Pictures may be inside the file or next to it.
 - Other formats, such as `.blend` or `.dae`: open them in Blender and export FBX or glTF (`.glb`).
+
+### Things that break
+
+Right-click an object with a 3D model or a tesseract in the Hierarchy and choose **Make Destructible...**. *Bake* cuts it into closed pieces and puts them into a prefab, each with its own Collider and Rigidbody. The cracks run through all four dimensions: a piece also ends somewhere along W, there are other pieces at another W, and they fly and tumble in 4D; *Pattern* gives other cracks. The 4D Preview shows them, with a slider that moves them apart. The object gets a **Destructible** component:
+
+- *Break Speed*: a hit at least this fast breaks it. 0: hits never do.
+- *Health*: what scripts can take away, with `self:damage(30)`. At 0 it breaks. `self:shatter()` breaks it at once.
+- *Force*: how fast the pieces fly away from the place of the hit. *Piece Seconds*: when they vanish; 0: never.
+
+The pieces look like the object does at that moment, fit together without gaps, and a figure breaks about in the pose it has, since each piece follows one bone. The prefab is an ordinary one, so you can open it and change pieces, for example make some kinematic so that they stay standing; baking again replaces it. All objects with the same model share its pieces, while each tesseract gets its own. Every piece has one convex collider, so hollows inside a piece are filled for collisions. Models without thickness, such as a single sheet, break into sheets. In a multiplayer game add a NetworkObject, so that it breaks for everyone; each machine then moves the pieces by itself. Falling pieces cost time, so more than 40 can be too much for a headset or a browser. Pieces that have come to lie still cost next to nothing until something moves near them. Models with many triangles also make large files and take longer to bake: a figure with 1500 needs 2 MB, a building with 9600 needs 17 MB and some seconds.
+
+You can also right-click a model in the Project panel and choose **Break into Pieces...**. It makes all objects with that model in the open scene destructible, or only the prefab if you untick that. An object breaks only if it has a Destructible: one that you add to a scene later needs *Make Destructible...* too, or a Destructible from **Add Component** with the prefab chosen in *Pieces*.
 
 ## Animations
 
@@ -273,7 +312,7 @@ Scripts use `self:play_animation("Walk")`, `self:play_animation("Open", { loop =
 
 States choose which animation plays, without a script. Select an object with an Animator, open **Window > Animation States** and press **New**. For a humanoid you get standing, walking, running and falling, ready to use; for other models a state for each of their animations.
 
-- **States** are boxes, each with one animation. Right-click the background to add one. The green one is where it starts.
+- **States** are boxes, each with one animation. Right-click the background to add one. The green one is where it starts. Double-click a box to rename the state. **Animation** lists the clips of all your models with a human skeleton, such as `Death/Death` for the clip *Death* of the model *Death*, also when nothing is selected.
 - **Ways** are arrows. Drag from the dot of one box to another. The way is taken when all of its rules are true, such as *Speed above 0.5*. *Wait For* 100 % waits until the animation is over, for example after a hit. *Fade* is how long the two are blended.
 - **Any State** has ways that can be taken from everywhere.
 - **Values** are what rules look at. *Speed*, *Climb*, *Speed W*, *On Ground* and *Time* are measured. *Speed* leaves out moving along W, which is *Speed W*. Add your own numbers, switches and triggers, and set them in a script: `self:set_animation_value("Jump")`.
@@ -373,6 +412,8 @@ net.on_change("score", function(value) print(value) end)
 if self.mine then self:move(vec4(0, 1, 0, 0) * dt) end    -- move shared objects only where they belong
 ```
 
+- **Animation states** of players and Network Objects are sent along, with their numbers and switches: set `Death` where the player belongs, and everybody sees it, also those who join later. Clips that a script starts with `play` are not sent; send a message with `net.send` and play them on every machine.
+- All machines need a game built with the same version of the editor.
 - The host's PC must accept connections on port 7777; Windows asks the first time. Over the internet, forward that port in the router or use a VPN.
 - Messages are not encrypted and nobody has to log in, so play with people you know.
 - A browser can join, not host. A page opened with `https` cannot join, because browsers allow only encrypted connections there.
@@ -613,7 +654,7 @@ Add `REGISTER_COMPONENT(Bobber, "Scripts");` to `Behaviours.cpp`, rebuild, and i
 
 ## Tests
 
-`4DSpace.exe --selftest [math|mesh|physics|convex|rest|query|player|input|vr|shader|graph|anim|sound|glsl|particles|script|inspector|scene|human|whole|doors|ui|cpp|steps|control|joints|paths|prefabs|spots|layers|states|net|net2|net3|hits1..hits4|models1..models3]` runs the checks. The `hits` groups throw every shape at every other one, at thin walls and onto terrain. Redirect the output to a file to read it.
+`4DSpace.exe --selftest [math|mesh|physics|convex|rest|query|player|input|vr|shader|graph|anim|sound|glsl|particles|script|inspector|scene|human|whole|doors|ui|cpp|steps|control|joints|paths|prefabs|spots|break|layers|states|net|net2|net3|hits1..hits4|models1..models3]` runs the checks. The `hits` groups throw every shape at every other one, at thin walls and onto terrain. Redirect the output to a file to read it.
 `--selftest sounddevice` opens the real sound output and plays silence. Automated runs make no sound; `--sound out.wav` writes down what they would have played.
 Automated runs use the project given with `--project`, the one that the scene belongs to, or the one next to the editor.
 For automated screenshots: `4DSpace.exe --shot out.png --frames 60 [--play] [--select Name] [--input "10:m 700 300;12:d;14:u"]`.

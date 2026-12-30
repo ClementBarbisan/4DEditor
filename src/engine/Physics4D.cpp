@@ -393,11 +393,25 @@ void Prepare(Scene& scene, Joint& j, std::vector<Body>& bodies, std::unordered_m
 }
 }
 
+// Rubble that lies still does not take part, except as something that others lie on or run into.
+static void Rest(std::vector<Body>& bodies, const std::set<std::pair<uint64_t, uint64_t>>& touching, bool changed) {
+    std::vector<Body*> resting, moving; auto quick = [](const Body& b) { return Dot(b.vel, b.vel) + Dot(b.ang, b.ang) * b.bound * b.bound > 0.04f; };
+    for (auto& b : bodies) {
+        const bool rests = b.rb && b.Dynamic() && b.rb->IsResting(); if (rests && !changed && Dot(b.vel, b.vel) < 1e-8f && Dot(b.ang, b.ang) < 1e-8f && Length(b.go->WorldPosition() - b.rb->restsAt) < 1e-5f) { resting.push_back(&b); continue; }
+        if (rests) b.rb->still = 0; if (quick(b)) moving.push_back(&b);
+    }
+    if (resting.empty()) return; std::set<uint64_t> there, loose; for (auto& b : bodies) there.insert(b.go->id);
+    for (auto& [x, y] : touching) { if (!there.count(x)) loose.insert(y); if (!there.count(y)) loose.insert(x); }      // what it lay on is gone
+    for (auto* r : resting) { bool wake = loose.count(r->go->id) > 0; for (auto* m : moving) { if (wake) break; if (m->col->isTrigger || Ignore(*r, *m)) continue; const Vec4 d = m->pos - r->pos; const float reach = m->bound + r->bound + Length(m->vel) * 0.05f; wake = Dot(d, d) < reach * reach; } if (wake) r->rb->still = 0; }
+    for (auto* r : resting) if (r->rb->IsResting()) { r->invMass = 0; r->invInertia = {}; r->vel = {}; r->ang = {}; }
+}
+
 void Physics4D::Step(Scene& scene, float h) {
     std::vector<Body> bodies = Gather(scene);
     bodyCount = (int)bodies.size();
     for (auto& b : bodies) if (b.rb) b.rb->grounded = false;
     for (auto& b : bodies) if (!b.Dynamic()) if (auto f = places.find(b.go->id); f != places.end()) { b.moved = f->second.vel; b.turned = f->second.ang; b.vel += b.moved; b.ang = b.ang + b.turned; }
+    { const Vec4 other = scene.env.gravity - lastGravity; lastGravity = scene.env.gravity; Rest(bodies, touching, Dot(other, other) > 1e-6f); }
     for (auto& b : bodies) if (b.Dynamic()) {
         b.vel += scene.env.gravity * (b.rb->gravityScale * h);
         b.vel *= 1 / (1 + h * b.rb->linearDamping);
@@ -412,7 +426,7 @@ void Physics4D::Step(Scene& scene, float h) {
         for (auto* j : joints) { Prepare(scene, *j, bodies, where, others, holds, h); if (j->ready && j->other && !j->collide) joined.insert(std::minmax(j->other, j->owner->id)); }
     }
     std::vector<Constraint> cons;
-    std::vector<std::pair<Body*, Body*>> hits;
+    struct Hit { Body *a, *b; Scene::Impact how; }; std::vector<Hit> hits;
     for (size_t i = 0; i < bodies.size(); i++) for (size_t j = i + 1; j < bodies.size(); j++) {
         Body *a = &bodies[i], *b = &bodies[j];
         if (Ignore(*a, *b) || (!joined.empty() && joined.count(std::minmax(a->go->id, b->go->id)))) continue;
@@ -424,7 +438,7 @@ void Physics4D::Step(Scene& scene, float h) {
             if (p != &moved) { std::swap(a, b); at = a; bt = &moved; } else at = &moved;
         }
         else { if (!Collide(a, b, all)) continue; at = a; bt = b; }
-        hits.push_back({ a, b });
+        hits.push_back({ a, b, {} });
         if (triggerPair) continue;
         Vec4 up = Normalize(-scene.env.gravity), apart;     // apart: how far this pair has been pushed already
         for (auto& m : all) {
@@ -449,9 +463,11 @@ void Physics4D::Step(Scene& scene, float h) {
         for (auto& c : m.c) {
             Constraint k; k.a = a; k.b = b;
             k.friction = std::sqrt(a->col->friction * b->col->friction);
+            if (std::fabs(Dot(m.n, up)) < 0.6f && ((a->Dynamic() && a->rb->keepsW) || (b->Dynamic() && b->rb->keepsW))) k.friction = 0;      // a player that walks against a wall does not stick to it and hang in the air
             k.normal = MakeRow(*at, *bt, c.p, m.n, sa, sb);
             float approach = -RelativeSpeed(*a, *b, k.normal);
             float bounce = std::max(a->col->bounciness, b->col->bounciness);
+            if (auto& how = hits.back().how; approach > how.speed) how = { approach, c.p, m.n };
             if (approach > 1) k.normal.target = bounce * approach;
             for (int q = 0; q < 3; q++) k.tangent[q] = MakeRow(*at, *bt, c.p, t[q], a->Dynamic() && a->rb->keepsW && b->Dynamic(), b->Dynamic() && b->rb->keepsW && a->Dynamic());
             cons.push_back(k);
@@ -471,6 +487,10 @@ void Physics4D::Step(Scene& scene, float h) {
         for (auto& t : c.tangent) { float f = c.friction * c.normal.impulse; Solve(*c.a, *c.b, t, -f, f); }
         Solve(*c.a, *c.b, c.normal, 0, 1e30f);
     } }
+    // Steep places on two sides can carry a player as well as a floor does: it stands if they hold its weight.
+    if (const float g = Length(scene.env.gravity); g > 1e-3f) for (auto& b : bodies) if (b.Dynamic() && b.rb->keepsW && !b.rb->grounded && std::fabs(Dot(b.vel, scene.env.gravity)) < 0.3f * g) {
+        float held = 0; for (auto& c : cons) if (c.a == &b || c.b == &b) held += c.normal.impulse * Dot(c.normal.d, scene.env.gravity) / g * (c.b == &b ? -1.0f : 1.0f); b.rb->grounded = held * b.invMass > 0.5f * g * b.rb->gravityScale * h && held > 0;
+    }
     std::vector<uint64_t> snapped;
     for (size_t i = 0; i < holds.size();) {    // the rows of a joint follow each other
         Joint& j = *holds[i].joint; Vec4 pull; Bivec twist; for (; i < holds.size() && holds[i].joint == &j; i++) { auto& x = holds[i]; if (x.warm) *x.warm = x.r.impulse; if (x.turns) twist = twist + x.r.ja * x.r.impulse; else pull += x.r.d * x.r.impulse; }
@@ -478,7 +498,7 @@ void Physics4D::Step(Scene& scene, float h) {
     }
 
     std::vector<float> way(bodies.size(), 1.0f); for (size_t i = 0; i < bodies.size(); i++) if (bodies[i].Dynamic() && !bodies[i].col->isTrigger) way[i] = FreeWay(bodies[i], bodies, h, joined);
-    for (auto& b : bodies) if (b.rb) {
+    for (auto& b : bodies) if (b.rb && !b.rb->IsResting()) {
         Mat4 rot = b.rot; b.vel -= b.moved; b.ang = b.ang + b.turned * -1.0f;
         if (!b.rb->freezeRotation && Dot(b.ang, b.ang) > 1e-10f) {
             Mat4 w = ToMatrix(b.ang * h), w2 = w * w, r;   // second order exponential of the angular step
@@ -488,15 +508,21 @@ void Physics4D::Step(Scene& scene, float h) {
         }
         b.go->SetWorldPosition(b.pos + b.vel * (h * way[&b - bodies.data()]) + b.push - rot * b.com);
         if (b.Dynamic()) { b.rb->velocity = b.vel; b.rb->angular = b.ang; }
+        if (b.Dynamic() && b.rb->canRest) {
+            // Piles creep and twitch a little for a long time. What counts is that it does not get anywhere.
+            const Vec4 at = b.go->WorldPosition(); float far = Length(at - b.rb->restsAt); for (int i = 0; i < 4; i++) far = std::max(far, Length(rot.Col(i) - b.rb->restsTurned.Col(i)) * b.bound);
+            if (far > 0.03f) { b.rb->still = 0; b.rb->restsAt = at; b.rb->restsTurned = rot; } else b.rb->still += h; if (b.rb->IsResting()) { b.rb->velocity = {}; b.rb->angular = {}; b.rb->restsAt = at; }
+        }
     }
 
     std::set<std::pair<uint64_t, uint64_t>> now;
-    for (auto& [a, b] : hits) {
+    for (auto& [a, b, how] : hits) {
         auto key = std::minmax(a->go->id, b->go->id);
         now.insert(key);
         if (touching.count(key)) continue;
         for (auto [self, other] : { std::pair(a, b), std::pair(b, a) })
             for (size_t i = 0; i < self->go->components.size(); i++) {
+                scene.impact = { how.speed, how.point, self == b ? how.direction : -how.direction };
                 auto* c = self->go->components[i].get();
                 if (c->enabled && !self->go->destroyed && !other->go->destroyed) c->OnCollision(scene, *other->go);
             }
@@ -504,10 +530,12 @@ void Physics4D::Step(Scene& scene, float h) {
     for (auto& key : touching) if (!now.count(key)) {
         GameObject *a = scene.Find(key.first), *b = scene.Find(key.second);
         if (!a || !b) continue;
+        auto moves = [](GameObject* o) { auto* r = o->Get<Rigidbody>(); return r && r->enabled && !r->IsHeld() && !r->IsResting(); }; auto rests = [](GameObject* o) { auto* r = o->Get<Rigidbody>(); return r && r->IsResting(); };
+        if ((rests(a) || rests(b)) && !moves(a) && !moves(b) && a->IsActiveInHierarchy() && b->IsActiveInHierarchy()) { now.insert(key); continue; }      // nobody looked, and nothing has changed
         for (auto [self, other] : { std::pair(a, b), std::pair(b, a) })
             for (size_t i = 0; i < self->components.size(); i++) if (self->components[i]->enabled && !self->destroyed && !other->destroyed) self->components[i]->OnCollisionEnd(scene, *other);
     }
-    touching = std::move(now);
+    touching = std::move(now); scene.impact = {};
     for (uint64_t id : snapped) if (auto* o = scene.Find(id); o && !o->destroyed) Scripts::Send(scene, *o, "on_joint_break", Json::MakeArray());
 }
 

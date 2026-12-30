@@ -13,6 +13,7 @@
 #include "VR.h"
 #include "Assets.h"
 #include "Components.h"
+#include "Destruction.h"
 #include "Convex4D.h"
 #include "CustomShader.h"
 #include "Actions.h"
@@ -207,6 +208,8 @@ int ObjSeeWhole(lua_State* L) {     // from and to in the W of the scene; nil tu
     o.wholeFrom = std::min(a, b) - w; o.wholeTo = std::max(a, b) - w; return 0;
 }
 int ObjPush(lua_State* L) { auto& o = Object(L, 1); Need<Rigidbody>(L, o, "Rigidbody").Push(ToVec(L, 2)); return 0; }
+int ObjShatter(lua_State* L) { auto& o = Object(L, 1); auto& d = Need<Destructible>(L, o, "Destructible"); auto& s = *Runtime(L).scene; const float f = (float)luaL_optnumber(L, 3, -1); if (lua_isnoneornil(L, 2)) { if (f < 0) d.Break(s); else d.Break(s, o.WorldPosition(), f); } else d.Break(s, ToVec(L, 2), f); return 0; }
+int ObjDamage(lua_State* L) { auto& d = Need<Destructible>(L, Object(L, 1), "Destructible"); auto& s = *Runtime(L).scene; const float n = (float)luaL_checknumber(L, 2); if (lua_isnoneornil(L, 3)) d.Damage(s, n); else d.Damage(s, n, ToVec(L, 3)); lua_pushnumber(L, d.health); return 1; }
 int ObjEmit(lua_State* L) { auto& o = Object(L, 1); Need<ParticleSystem>(L, o, "ParticleSystem").Emit((int)std::clamp(luaL_checknumber(L, 2), 0.0, 100000.0)); return 0; }
 int ObjStartParticles(lua_State* L) { auto& o = Object(L, 1); auto& p = Need<ParticleSystem>(L, o, "ParticleSystem"); p.started = true; p.Restart(Runtime(L).scene->env, true); return 0; }
 int ObjStopParticles(lua_State* L) { auto& o = Object(L, 1); auto& p = Need<ParticleSystem>(L, o, "ParticleSystem"); p.started = true; p.emitting = false; return 0; }
@@ -372,7 +375,7 @@ int ObjStopGoing(lua_State* L) { Guide(L).Stop(); return 0; }
 int ObjIsGoing(lua_State* L) { auto* n = Object(L, 1).Get<Navigator>(); lua_pushboolean(L, n && n->IsGoing()); return 1; }
 // Names from before. Scripts that use them go on working; the reference shows only the new ones.
 struct Former { const char *was, *now; }; const Former kFormerMethods[] = { { "play", "play_animation" }, { "seek", "seek_animation" }, { "is_playing", "is_playing_animation" } };
-static const luaL_Reg kMethods[] = { { "move", ObjMove }, { "has_tag", ObjHasTag }, { "rotate", ObjRotate }, { "destroy", ObjDestroy }, { "exists", ObjExists }, { "distance_to", ObjDistance }, { "see_whole", ObjSeeWhole }, { "bone", ObjBone }, { "attach", ObjAttach }, { "go_to", ObjGoTo }, { "stop_going", ObjStopGoing }, { "is_going", ObjIsGoing }, { "detach", ObjDetach }, { "look", ObjLook }, { "reach", ObjReach }, { "push", ObjPush }, { "emit", ObjEmit }, { "start_particles", ObjStartParticles }, { "stop_particles", ObjStopParticles },
+static const luaL_Reg kMethods[] = { { "move", ObjMove }, { "has_tag", ObjHasTag }, { "rotate", ObjRotate }, { "destroy", ObjDestroy }, { "exists", ObjExists }, { "distance_to", ObjDistance }, { "see_whole", ObjSeeWhole }, { "bone", ObjBone }, { "attach", ObjAttach }, { "go_to", ObjGoTo }, { "stop_going", ObjStopGoing }, { "is_going", ObjIsGoing }, { "detach", ObjDetach }, { "look", ObjLook }, { "reach", ObjReach }, { "push", ObjPush }, { "shatter", ObjShatter }, { "damage", ObjDamage }, { "emit", ObjEmit }, { "start_particles", ObjStartParticles }, { "stop_particles", ObjStopParticles },
         { "play_animation", ObjPlay }, { "stop_animation", ObjStopAnimation }, { "is_playing_animation", ObjIsPlaying }, { "animations", ObjAnimations }, { "seek_animation", ObjSeek }, { "animation_time", ObjAnimationTime }, { "animation_state", ObjState }, { "set_animation_state", ObjSetState }, { "animation_value", ObjAnimationValue }, { "set_animation_value", ObjSetAnimationValue }, { "play_sound", ObjPlaySound }, { "stop_sound", ObjStopSound },
         { "has", ObjHas }, { "add", ObjAdd }, { "remove", ObjRemove }, { "components", ObjComponents }, { "get", ObjGet }, { "set", ObjSet }, { "find_child", ObjFindChild }, { "children", ObjChildren }, { "send", ObjSend }, { "touching", ObjTouching }, { "is_touching", ObjIsTouching }, { "event", ObjEvent } };
 int ObjIndex(lua_State* L) {
@@ -613,6 +616,8 @@ int SceneFind(lua_State* L) { Push(L, SceneOf(L).Find(std::string(luaL_checkstri
 int PushAll(lua_State* L, const std::vector<GameObject*>& r) { lua_newtable(L); for (size_t i = 0; i < r.size(); i++) { Push(L, r[i]); lua_rawseti(L, -2, (lua_Integer)i + 1); } return 1; }
 int SceneFindAll(lua_State* L) { return PushAll(L, SceneOf(L).FindAll(luaL_checkstring(L, 1))); }
 int SceneFindWithTag(lua_State* L) { Push(L, SceneOf(L).FindWithTag(luaL_checkstring(L, 1))); return 1; }
+int SceneFindWithComponent(lua_State* L) { Push(L, SceneOf(L).FindWithComponent(luaL_checkstring(L, 1))); return 1; }
+int SceneFindAllWithComponent(lua_State* L) { return PushAll(L, SceneOf(L).FindAllWithComponent(luaL_checkstring(L, 1))); }
 int SceneFindAllWithTag(lua_State* L) { return PushAll(L, SceneOf(L).FindAllWithTag(luaL_checkstring(L, 1))); }
 // Names that scripts did not set themselves. main_camera is looked up anew each time, since the camera can change.
 int GlobalIndex(lua_State* L) { const char* k = lua_type(L, 2) == LUA_TSTRING ? lua_tostring(L, 2) : ""; if (strcmp(k, "main_camera") || !Runtime(L).scene) lua_pushnil(L); else Push(L, SceneOf(L).MainCamera()); return 1; }
@@ -864,7 +869,7 @@ ScriptRuntime::ScriptRuntime(Scene* s) : scene(s) {
 
     static const luaL_Reg vec[] = { { "__add", VecAdd }, { "__sub", VecSub }, { "__mul", VecMul }, { "__div", VecDiv }, { "__unm", VecNeg }, { "__eq", VecEq }, { "__tostring", VecStr }, { "__index", VecIndex }, { "__newindex", VecNewIndex }, { nullptr, nullptr } };
     static const luaL_Reg obj[] = { { "__index", ObjIndex }, { "__newindex", ObjNewIndex }, { "__eq", ObjEq }, { "__tostring", ObjStr }, { nullptr, nullptr } };
-    static const luaL_Reg sc[] = { { "find", SceneFind }, { "find_all", SceneFindAll }, { "find_with_tag", SceneFindWithTag }, { "find_all_with_tag", SceneFindAllWithTag }, { "load", SceneLoad }, { "spawn", SceneSpawn }, { "spawn_prefab", SceneSpawnPrefab }, { "time", SceneTime }, { "get", SceneGet }, { "set", SceneSet }, { "label", SceneLabel }, { "name", SceneName }, { nullptr, nullptr } };
+    static const luaL_Reg sc[] = { { "find", SceneFind }, { "find_all", SceneFindAll }, { "find_with_tag", SceneFindWithTag }, { "find_all_with_tag", SceneFindAllWithTag }, { "find_with_component", SceneFindWithComponent }, { "find_all_with_component", SceneFindAllWithComponent }, { "load", SceneLoad }, { "spawn", SceneSpawn }, { "spawn_prefab", SceneSpawnPrefab }, { "time", SceneTime }, { "get", SceneGet }, { "set", SceneSet }, { "label", SceneLabel }, { "name", SceneName }, { nullptr, nullptr } };
     static const luaL_Reg in[] = { { "down", InputDown }, { "pressed", InputPressed }, { "mouse", InputMouse }, { "value", InputValue }, { "label", InputLabel }, { "bindings", InputBindings }, { "bind", InputBind }, { "any", InputAny }, { "w_mode", InputWMode }, { "on", InputOn }, { nullptr, nullptr } };
     static const luaL_Reg vr[] = { { "is_active", VrActive }, { "head", VrHead }, { "hand", VrHand }, { "aim", VrAim }, { "trigger", VrTrigger }, { "grip", VrGrip }, { "stick", VrStick }, { "button", VrButton }, { "vibrate", VrVibrate }, { "is_bare", VrBare }, { "passthrough", VrPassthrough }, { "room", VrRoom }, { "scan_room", VrScan }, { "pinch", VrPinch }, { "finger", VrFinger }, { nullptr, nullptr } };
     luaL_newlib(L, vr); lua_setglobal(L, "vr");
