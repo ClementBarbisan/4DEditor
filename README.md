@@ -143,7 +143,7 @@ Add a `FirstPersonController` or `ThirdPersonController`; collider, body and cam
 Bumping into something never changes the W of the player, only that of the object. What lies along W still stops a player who moves that way, and a moving wall that nothing can push still takes the player along.
 
 **Start spots.** Make a prefab of your player (drag it from the Hierarchy into the Project panel) and choose *Create > Player > Start Spot*. Drag the prefab onto the **Player** field of the spot. The player appears there when the scene starts and looks the way of the arrow.
-A player that is still in the scene is switched off then, and so are other cameras. **End** drops the spot so that the player stands on the floor. In a multiplayer game give each player a spot of their own: the first in the Hierarchy is for the first player.
+A player that is still in the scene is switched off then, and so are other cameras. **End** drops the spot so that the player stands on the floor. In a multiplayer game give each player a spot of their own: the first in the Hierarchy is for the first player. Each player gets the prefab of their own spot, so they can be different characters. A spot without a prefab, and players beyond the last spot, take the first one that is chosen.
 
 ## Input
 
@@ -412,7 +412,7 @@ net.on_change("score", function(value) print(value) end)
 if self.mine then self:move(vec4(0, 1, 0, 0) * dt) end    -- move shared objects only where they belong
 ```
 
-- **Animation states** of players and Network Objects are sent along, with their numbers and switches: set `Death` where the player belongs, and everybody sees it, also those who join later. Clips that a script starts with `play` are not sent; send a message with `net.send` and play them on every machine.
+- **Animation states** of players and Network Objects are sent along, with their numbers and switches: set `Death` where the player belongs, and everybody sees it, also those who join later. Switching off the Collider of a player counts for everybody, too. Clips that a script starts with `play` are not sent; send a message with `net.send` and play them on every machine.
 - All machines need a game built with the same version of the editor.
 - The host's PC must accept connections on port 7777; Windows asks the first time. Over the internet, forward that port in the router or use a VPN.
 - Messages are not encrypted and nobody has to log in, so play with people you know.

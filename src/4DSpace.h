@@ -63,6 +63,7 @@ struct Behaviour : Component {
     Vec4 WorldPosition() const { return owner->WorldPosition(); } Mat4 WorldRotation() const { return owner->WorldRotation(); } Vec4 WorldScale() const { return owner->WorldScale(); }
     void SetWorldPosition(const Vec4& p) { owner->SetWorldPosition(p); } void SetWorldRotation(const Mat4& r) { owner->SetWorldRotation(r); } void SetWorldScale(const Vec4& s) { owner->SetWorldScale(s); }
     Vec4 Right() const { return owner->Right(); } Vec4 Up() const { return owner->Up(); } Vec4 Forward() const { return owner->Forward(); } Vec4 Ana() const { return owner->Ana(); }
+    void SetUp(const Vec4& d) { owner->SetUp(d); } void SetForward(const Vec4& d) { owner->SetForward(d); }
     void Move(const Vec4& by) { owner->Move(by); }
     void Rotate(Plane plane, float degrees) { owner->Rotate(plane, degrees); }
     FORMERLY("WorldPosition") Vec4 Position() const { return WorldPosition(); }

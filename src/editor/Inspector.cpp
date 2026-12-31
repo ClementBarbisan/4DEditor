@@ -379,8 +379,8 @@ void Editor::InspectorPanel() {
             ImGui::BeginDisabled(!can || play != Play::Stopped); if (ImGui::Button(d->pieces.empty() ? "Bake Pieces..." : "Bake Pieces Again...", ImVec2(-FLT_MIN, 0))) OpenBreak(r->mesh, o); ImGui::EndDisabled();
         }
         if (auto* j = dynamic_cast<Joint*>(&c); open && j) {
-            const GameObject* g = scene.FindNear(*o, j->to); auto moves = [](const GameObject& x) { auto* rb = x.Get<Rigidbody>(); return rb && rb->enabled && !rb->kinematic && x.Get<Collider>(); };
-            if (!moves(*o) && !(g && moves(*g))) ImGui::TextColored(ImVec4(1, 0.8f, 0.4f, 1), "Nothing moves here: add a Collider and a Rigidbody."); else if (g && moves(*g) && o->IsDescendantOf(g)) ImGui::TextColored(ImVec4(1, 0.8f, 0.4f, 1), "Do not put it below the object it is held to: it would be moved twice.");
+            const GameObject* g = scene.FindNear(*o, j->to); auto moves = [](const GameObject& x) { auto* rb = x.Get<Rigidbody>(); return rb && rb->enabled && !rb->kinematic; };
+            if (!moves(*o) && !(g && moves(*g))) ImGui::TextColored(ImVec4(1, 0.8f, 0.4f, 1), "Nothing moves here: add a Rigidbody."); else if (g && moves(*g) && o->IsDescendantOf(g)) ImGui::TextColored(ImVec4(1, 0.8f, 0.4f, 1), "Do not put it below the object it is held to: it would be moved twice.");
         }
         if (auto* col = dynamic_cast<Collider*>(&c); open && col && col->shape == Collider::Convex) {
             auto* mr = o->Get<MeshRenderer>();

@@ -301,10 +301,12 @@ void StartSpot::Put(GameObject& who) const {
     Mat4 r = owner->WorldRotation(); if (auto* t = who.Get<ThirdPersonController>(); t && FacesBack(who) != t->turnAround) r = Orthonormalize(r * RotatePlane(XZ, kPi));      // the front of its model points backwards
     if (auto* c = who.Get<PlayerController>()) c->MoveTo(owner->WorldPosition(), r); else { who.SetWorldPosition(owner->WorldPosition()); who.SetWorldRotation(r); }
 }
-void StartSpot::Begin(Scene& s) {
-    StartSpot* spot = nullptr; const auto all = In(s); if (all.empty()) return; for (auto* p : all) if (!spot && !p->player.empty()) spot = p;
-    if (!spot) { LOG_WARN("The start spot '%s' has no player: choose a prefab for it", all[0]->owner->name.c_str()); return; }
-    GameObject& at = *spot->owner; auto* made = s.SpawnPrefab(spot->player, at.WorldPosition(), at.WorldRotation()); if (!made) return; made->active = true; spot->Put(*made);
+std::vector<std::string> StartSpot::Cast(const Scene& s) {
+    std::vector<std::string> r{ "" }; for (auto* p : In(s)) { r.push_back(p->player); if (r[0].empty()) r[0] = p->player; }
+    if (r[0].empty()) return {}; for (auto& x : r) if (x.empty()) x = r[0]; return r;
+}
+GameObject* StartSpot::Make(Scene& s, const std::string& prefab, GameObject* instead) const {
+    GameObject& at = *owner; auto* made = s.SpawnPrefab(prefab, at.WorldPosition(), at.WorldRotation()); if (!made) return nullptr; if (instead) { instead->active = false; s.Destroy(*instead); } made->active = true; Put(*made);
     bool plays = false, sees = false; s.ForEach([&](GameObject& o) { if (&o != made && !o.IsDescendantOf(made)) return; plays |= o.Get<PlayerController>() != nullptr; sees |= o.Get<Camera>() != nullptr; });
     // Only one player and one camera can be in charge.
     s.ForEach([&](GameObject& o) {
@@ -312,6 +314,12 @@ void StartSpot::Begin(Scene& s) {
         if (plays && o.Get<PlayerController>()) { o.active = false; LOG_INFO("Switched off '%s', since the player comes from the start spot '%s'", o.name.c_str(), at.name.c_str()); return; }
         if (auto* c = o.Get<Camera>(); c && c->enabled && (plays || sees)) c->enabled = false;
     });
+    return made;
+}
+void StartSpot::Begin(Scene& s) {               // as the first player; NetSession::Place changes that for the others, whose number is known only then
+    StartSpot* spot = nullptr; const auto all = In(s); if (all.empty()) return; for (auto* p : all) if (!spot && !p->player.empty()) spot = p;
+    if (!spot) { LOG_WARN("The start spot '%s' has no player: choose a prefab for it", all[0]->owner->name.c_str()); return; }
+    spot->Make(s, spot->player);
 }
 
 void ScenePortal::OnCollision(Scene& s, GameObject& other) {

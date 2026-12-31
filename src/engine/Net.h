@@ -59,7 +59,7 @@ public:
     uint64_t NetIdOf(const GameObject& o) const; GameObject* ByNetId(Scene& s, uint64_t id) const;
 
 private:
-    struct Pose { Vec4 pos; Mat4 rot; Vec4 scale{ 1, 1, 1, 1 }; Vec4 lookPos; Mat4 look; bool active = true; };
+    struct Pose { Vec4 pos; Mat4 rot; Vec4 scale{ 1, 1, 1, 1 }; Vec4 lookPos; Mat4 look; bool active = true, solid = true; };      // solid: of players, their Collider is on
     struct Sample { double time; Pose p; };
     struct Shared { uint64_t object = 0; int owner = 1; std::deque<Sample> samples; Pose sent; bool everSent = false, made = false; double taken = -10; Vec4 lastPos; bool stopped = false, led = false; };
     struct Peer { std::unique_ptr<NetLink> link; int id = 0; int scene = -1; double heard = 0, pinged = 0; };          // scene: the last one that it has loaded
@@ -71,6 +71,8 @@ private:
     struct Clock { double offset = 0, best = 0, next = 0; bool set = false; void Heard(double o, double now) { if (!set) { set = true; offset = best = o; next = now + 1.5; } best = best < o ? best : o; if (o < offset) offset = o; if (now > next) { offset = best; best = o; next = now + 1.5; } } }; std::map<int, Clock> clocks;
     double now = 0, lastSend = -1, lastTouch = 0; uint64_t counter = 0; int generation = 0, loads = -1; int asked = -1; double waiting = 0; std::string wanted; bool placed = false; std::string myName;
     Shared mySelf; uint64_t self = 0;                                  // this machine's player object
+    std::vector<std::string> cast;                                    // see StartSpot::Cast
+    std::string RoleOf(int id) const { return cast.empty() ? "" : cast[id > 0 && id < (int)cast.size() ? id : 0]; }
 
     void Handle(Scene& s, Peer& from, const std::string& m); void Drop(Scene& s, size_t peer, std::string why); void End(const std::string& why);
     void Out(Peer& p, const std::string& m); void All(const std::string& m, int except = 0, bool sceneOnly = false);

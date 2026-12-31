@@ -205,6 +205,7 @@ const Ref kReference[] = {
     { "Game", "after(2, function() end)", "Runs a function once, after a number of seconds." },
     { "Game", "log(self.position)", "Writes to the Console." },
     { "Vectors", "vec4(x, y, z, w)", "Supports + - * /, .length, :normalized() and :dot(v)." },
+    { "Vectors", "scene.spawn_prefab(\"Sparks\", hit.point, hit.normal:as_up())", "as_up() is the rotation whose top points that way, as_forward() the one whose front does. For an object that is there: self.up = normal, self.forward = direction." },
 };
 
 struct EditContext { Editor* editor; std::string* text; int* cursor; int* setCursor; };

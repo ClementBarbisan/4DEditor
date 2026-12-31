@@ -56,7 +56,7 @@ Everything in `Reflect` appears in the Inspector, is saved with the scene and ca
 | `v.Vector("Target", p)` | Four numbers, a `Vec4` |
 | `v.Color("Color", c)` | A color, a `Vec4` |
 | `v.Enum("Mode", i, names, 3)` | A choice; `names` is an array of texts, `i` an `int` |
-| `v.PrefabRef("Bullet", s)` | A prefab, a `std::string`: drag one onto the field. Then `scene.SpawnPrefab(s, place)` |
+| `v.PrefabRef("Bullet", p)` | A prefab, a `Prefab`: drag one onto the field. Then `p.Spawn(scene, place)`, or `p.Spawn(scene, place, rotation)` |
 | `v.TextureRef("Image", s)` | An image. Also `SceneRef`, `SoundRef`, `MaterialRef`, `MeshRef` and `ScriptRef` |
 
 When a field gets another name, the values that scenes have under the old one are lost.
@@ -70,12 +70,13 @@ When a field gets another name, the values that scenes have under the old one ar
 | `WorldScale()`, `SetWorldScale(s)` | Its size in the scene |
 | `Rotate(XW, degrees)` | Turns it in one of the planes `XY`, `XZ`, `YZ`, `XW`, `YW` and `ZW` |
 | `Right()`, `Up()`, `Forward()`, `Ana()` | Where its own axes point in the scene |
-| `owner->transform` | `position`, `rotation` and `scale`, and `Right()`, `Up()`, `Forward()` and `Ana()`, all relative to the object above it. On a child these do not change when its parent moves |
+| `SetUp(direction)`, `SetForward(direction)` | Turns it so that its top, or its front, points that way in the scene: `SetForward(target - WorldPosition())`. `SetForward` keeps it upright |
+| `owner->transform` | `position`, `rotation` and `scale`, and `Right()`, `Up()`, `Forward()`, `Ana()`, `SetUp()` and `SetForward()`, all relative to the object above it. On a child these do not change when its parent moves |
 | `owner->name`, `owner->tag`, `owner->active`, `owner->parent`, `owner->children` | The rest of it |
 
 All of these work the same on any other object: `other->WorldPosition()`, `other->Forward()`, `other->Rotate(XW, 90)`.
 
-`Vec4` has `x`, `y`, `z` and `w`, `+ - *`, and `Length(v)`, `Normalize(v)` and `Dot(a, b)`.
+`Vec4` has `x`, `y`, `z` and `w`, `+ - *`, and `Length(v)`, `Normalize(v)` and `Dot(a, b)`. `v.AsUp()` is the rotation of something whose top points along `v`, and `v.AsForward()` the same for its front. That is what `SpawnPrefab` takes as its third value, for example for sparks that fly away from a wall: `scene.SpawnPrefab("Sparks", hit.point, hit.normal.AsUp())`. `RotateTowards(a, b)` turns any direction onto another.
 
 ### How things are named
 
@@ -92,6 +93,8 @@ Lua has the same things with small letters:
 | `transform.scale` | `object.scale` |
 | `Right()`, `Up()`, `Forward()`, `Ana()` | `object.right`, `object.up`, `object.forward`, `object.ana` |
 | `transform.Forward()` and the others | `object.local_forward` and the others |
+| `SetUp(v)`, `SetForward(v)` | `object.up = v`, `object.forward = v` |
+| `v.AsUp()`, `v.AsForward()` | `v:as_up()`, `v:as_forward()` |
 | `body->velocity`, `body->Push(v)`, `body->Spin()` | `object.velocity`, `object:push(v)`, `object.spin` |
 | `scene.Find`, `FindAll`, `FindWithTag`, `FindAllWithTag` | `scene.find`, `find_all`, `find_with_tag`, `find_all_with_tag` |
 | `scene.FindWith<Rigidbody>()`, `FindAllWith<Rigidbody>()` | `scene.find_with_component("Rigidbody")`, `find_all_with_component` |
@@ -149,19 +152,19 @@ SCRIPT(Turret)
 
 `object->Remove(*light)` takes a component away at the end of the frame, and `scene.Reparent(object, &other)` puts an object below another one. An object can have several components of a kind: go through `object->components`.
 
-Keep the `id` of an object from one frame to the next, not a pointer: objects can disappear. `scene.SpawnPrefab("Enemy", place)` makes a copy of a prefab. Instead of the name you can give an object, `scene.SpawnPrefab(*object, place)`: then the copy is like that object is now. A rotation can follow as the third value, such as `owner->WorldRotation()`.
+Keep the `id` of an object from one frame to the next, not a pointer: objects can disappear. A field of the type `Prefab` refers to a prefab: you choose it in the Inspector, and it follows when the prefab is renamed in the Project panel. `bullet.Spawn(scene, place)` makes a copy, `if (bullet)` tells whether one is chosen, and `Spawn` gives null if none is. `scene.SpawnPrefab("Enemy", place)` does the same with a name. Instead of the name you can give an object, `scene.SpawnPrefab(*object, place)`: then the copy is like that object is now. A rotation can follow as the third value, such as `owner->WorldRotation()`.
 
 ```cpp
 #include "4DSpace.h"
 
 struct Shooter : Behaviour {
-    std::string bullet;                                                     // a prefab, chosen in the Inspector
+    Prefab bullet;                                                          // chosen in the Inspector
     float speed = 20;
     void Reflect(Visitor& v) override { v.PrefabRef("Bullet", bullet); v.Float("Speed", speed); }
     void Update(Scene& scene, float dt) override {
-        if (!scene.IsPlaying() || !Actions::Pressed("Throw") || bullet.empty()) return;
+        if (!scene.IsPlaying() || !Actions::Pressed("Throw")) return;
         if (!mainCamera) return; const Vec4 aim = mainCamera->Forward();
-        GameObject* shot = scene.SpawnPrefab(bullet, WorldPosition() + aim * 1.5f, mainCamera->WorldRotation());
+        GameObject* shot = bullet.Spawn(scene, WorldPosition() + aim * 1.5f, mainCamera->WorldRotation());
         if (shot) if (auto* body = shot->Get<Rigidbody>()) body->velocity = aim * speed;
     }
 };
@@ -290,6 +293,7 @@ SCRIPT(Pusher)
 | `OverlapSphere(scene, center, radius)`, `OverlapBox(scene, center, size, rotation)` | The objects in a ball or box |
 | `Touching(scene, *owner)`, `AreTouching(scene, a, b)` | What touches a collider right now |
 | `body->velocity`, `body->Push(impulse)`, `body->SetSpin(degrees)` | Moves a Rigidbody. `velocity` is relative to the scene; a value set before the first frame counts, too |
+| `collider->enabled = false` | It touches nothing any more, and rays go through. A Rigidbody goes on falling, through the floor as well: `body->kinematic = true` holds it where it is |
 | `void OnCollision(Scene&, GameObject&)`, `void OnCollisionEnd(Scene&, GameObject&)` | A touch begins, or ends. One of the two needs a Rigidbody |
 
 All of the questions take a `QueryFilter` at the end, see below.
@@ -297,8 +301,17 @@ All of the questions take a `QueryFilter` at the end, see below.
 ### Seeing a ray
 
 ```cpp
-RayHit hit; QueryFilter filter; filter.ignore = { owner };
-if (Gizmos::Raycast(scene, mainCamera->WorldPosition(), mainCamera->Forward(), 200, hit, 0, filter, 2)) LOG_INFO("%s", hit.object->name.c_str());
+#include "4DSpace.h"
+
+struct Crosshair : Behaviour {
+    void Update(Scene& scene, float dt) override {
+        if (!mainCamera) return;
+        RayHit hit; QueryFilter filter; filter.ignore = { owner };
+        if (Gizmos::Raycast(scene, mainCamera->WorldPosition(), mainCamera->Forward(), 200, hit, 0, filter, 2) && hit.object)
+            LOG_INFO("%s", hit.object->name.c_str());
+    }
+};
+SCRIPT(Crosshair)
 ```
 
 `Gizmos::Raycast` asks the same as `Raycast` and shows the ray in the editor, here for 2 seconds: green up to what was hit, with a cross and an arrow for the direction of the surface, or red if nothing was. Without the seconds it is there for one frame, which is right for a ray that is asked in every `Update`.

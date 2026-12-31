@@ -59,7 +59,7 @@ struct Rigidbody : Component {
     void Start(Scene&) override;
 };
 
-// Holds its object to another one, or to a place in the scene. Its object needs a Collider and a Rigidbody, or the other one does.
+// Holds its object to another one, or to a place in the scene. Its object needs a Rigidbody, or the other one does.
 // In four dimensions things turn in planes: a hinge leaves one of the six planes free, a ball joint all of them.
 struct Joint : Component {
     enum { Hinge, Ball, Slider, Fixed, Rope, Spring };

@@ -315,6 +315,8 @@ GameObject* Scene::SpawnPrefab(const std::string& prefab, const Vec4& position) 
     auto* o = Instantiate(j); o->SetWorldPosition(position); return o;
 }
 GameObject* Scene::SpawnPrefab(const std::string& prefab, const Vec4& position, const Mat4& rotation) { auto* o = SpawnPrefab(prefab, position); if (o) o->SetWorldRotation(rotation); return o; }
+GameObject* Prefab::Spawn(Scene& s, const Vec4& position) const { return name.empty() ? nullptr : s.SpawnPrefab(name, position); }
+GameObject* Prefab::Spawn(Scene& s, const Vec4& position, const Mat4& rotation) const { return name.empty() ? nullptr : s.SpawnPrefab(name, position, rotation); }
 GameObject* Scene::SpawnPrefab(const GameObject& original, const Vec4& position) { return SpawnPrefab(original, position, original.WorldRotation()); }
 GameObject* Scene::SpawnPrefab(const GameObject& original, const Vec4& position, const Mat4& rotation) {
     const Vec4 size = original.WorldScale(); Json j = SaveObject(original); auto* o = Instantiate(j); o->active = true; o->transform.position = position; o->transform.rotation = Orthonormalize(rotation); o->transform.scale = size; return o;

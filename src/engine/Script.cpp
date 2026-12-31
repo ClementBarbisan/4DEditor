@@ -98,6 +98,7 @@ int VecEq(lua_State* L) { Vec4 d = ToVec(L, 1) - ToVec(L, 2); lua_pushboolean(L,
 int VecStr(lua_State* L) { Vec4 v = ToVec(L, 1); lua_pushfstring(L, "(%f, %f, %f, %f)", (double)v.x, (double)v.y, (double)v.z, (double)v.w); return 1; }
 int VecDot(lua_State* L) { lua_pushnumber(L, Dot(ToVec(L, 1), ToVec(L, 2))); return 1; }
 int VecNormalized(lua_State* L) { Push(L, Normalize(ToVec(L, 1))); return 1; }
+void Push(lua_State* L, const Angles6& a); int VecAsUp(lua_State* L) { Push(L, ToAngles(ToVec(L, 1).AsUp())); return 1; } int VecAsForward(lua_State* L) { Push(L, ToAngles(ToVec(L, 1).AsForward())); return 1; }
 int AxisIndex(const char* k) { return k[0] && !k[1] ? k[0] == 'x' ? 0 : k[0] == 'y' ? 1 : k[0] == 'z' ? 2 : k[0] == 'w' ? 3 : -1 : -1; }
 int VecIndex(lua_State* L) {
     Vec4 v = ToVec(L, 1); const char* k = luaL_checkstring(L, 2); int a = AxisIndex(k);
@@ -105,6 +106,7 @@ int VecIndex(lua_State* L) {
     else if (!strcmp(k, "length")) lua_pushnumber(L, Length(v));
     else if (!strcmp(k, "normalized")) lua_pushcfunction(L, VecNormalized);
     else if (!strcmp(k, "dot")) lua_pushcfunction(L, VecDot);
+    else if (!strcmp(k, "as_up")) lua_pushcfunction(L, VecAsUp); else if (!strcmp(k, "as_forward")) lua_pushcfunction(L, VecAsForward);
     else return luaL_error(L, "vec4 has no field '%s'", k);
     return 1;
 }
@@ -417,6 +419,7 @@ int ObjNewIndex(lua_State* L) {
     else if (is("scale")) o.transform.scale = ScaleArg(L, 3);
     else if (is("rotation")) o.SetWorldRotation(FromAngles(ToPlanes(L, 3)));
     else if (is("local_rotation")) o.transform.rotation = FromAngles(ToPlanes(L, 3));
+    else if (is("up")) o.SetUp(ToVec(L, 3)); else if (is("forward")) o.SetForward(ToVec(L, 3)); else if (is("local_up")) o.transform.SetUp(ToVec(L, 3)); else if (is("local_forward")) o.transform.SetForward(ToVec(L, 3));
     else if (is("velocity")) { auto& r = Need<Rigidbody>(L, o, "Rigidbody"); const Vec4 v = ToVec(L, 3); r.velocity = v; if (!r.started) r.startVelocity = v; }      // a body that was just made takes its start values in the next frame
     else if (is("spin")) Need<Rigidbody>(L, o, "Rigidbody").SetSpin(ToPlanes(L, 3));
     else if (is("parent")) {

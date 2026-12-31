@@ -207,7 +207,7 @@ Different defaults of its look: **Color** 1, 1, 1, **Blend** Additive.
 
 ### Joint
 
-*Physics.* Holds its object to another one, or to a place in the scene. At least one of the two needs a Collider and a Rigidbody. The game starts with everything where you placed it. When it breaks, it is removed and scripts on the object get `on_joint_break()`.
+*Physics.* Holds its object to another one, or to a place in the scene. At least one of the two needs a Rigidbody. The game starts with everything where you placed it. When it breaks, it is removed and scripts on the object get `on_joint_break()`.
 
 | Field | Value | Default | Meaning |
 |---|---|---|---|
@@ -231,7 +231,7 @@ Different defaults of its look: **Color** 1, 1, 1, **Blend** Additive.
 
 ### Rigidbody
 
-*Physics.* Lets an object fall, be pushed and collide. Needs a Collider.
+*Physics.* Lets an object fall, move and turn by physics. With a Collider it also collides; without one, or while that is switched off, it goes through everything, the floor included.
 
 | Field | Value | Default | Meaning |
 |---|---|---|---|
@@ -580,7 +580,7 @@ Different defaults of its look: **Color** 1, 1, 1, **Blend** Additive.
 
 ### StartSpot
 
-*Scripts.* Where the player appears when the scene starts, looking the way of the arrow. Another player of the scene is switched off then, and so are its other cameras. In a multiplayer game the second spot is for the second player, and so on; all of them get the player of the first.
+*Scripts.* Where the player appears when the scene starts, looking the way of the arrow. Another player of the scene is switched off then, and so are its other cameras. In a multiplayer game the second spot is for the second player, and so on. Each gets the prefab of their own spot. A spot without one, and players beyond the last spot, take the first that is chosen.
 
 | Field | Value | Default | Meaning |
 |---|---|---|---|
@@ -651,7 +651,7 @@ Different defaults of its look: **Color** 1, 1, 1, **Blend** Additive.
 |---|---|---|---|
 | **Shape For Others** | Mesh | none | A mesh or model. Empty: the player's own character, or a simple figure. |
 | **Shape Size** | vec4 | 1, 1, 1, 1 | Size of that mesh or model. |
-| **Player Color** | On or off | On | Gives every player a color of their own. |
+| **Player Color** | On or off | On | Gives every player a color of their own, instead of the color and material of the character. Without a Network Player, characters look as their prefab does. |
 | **Show Name** | On or off | On | Shows the name above the player. |
 | **Solid** | On or off | On | Others bump into the player. |
 
@@ -686,6 +686,7 @@ The usual Lua functions and `math`, `string`, `table`, `coroutine` and `utf8` ar
 | `v.length` | Its length. |
 | `v:normalized()` | The same direction with length 1. |
 | `v:dot(other)` | Dot product. |
+| `v:as_up(), v:as_forward()` | The rotation of something whose top, or front, points this way: `scene.spawn_prefab("Sparks", hit.point, hit.normal:as_up())`. |
 
 ### Fields of an object
 
@@ -700,8 +701,8 @@ The usual Lua functions and `math`, `string`, `table`, `coroutine` and `utf8` ar
 | `object.rotation` | How it is turned in the world: six angles in degrees, `{ XY = 0, XW = 45 }`. Missing ones are 0. Can be set. |
 | `object.local_rotation` | The same relative to the object above it. Can be set. |
 | `object.scale` | Size along each axis, relative to the object above it. Set a vec4, or one number for all. |
-| `object.right, object.up, object.forward, object.ana` | Directions of its axes in the world. `ana` is +W. Read only. |
-| `object.local_right, object.local_up, object.local_forward, object.local_ana` | The same relative to the object above it. Read only. |
+| `object.right, object.up, object.forward, object.ana` | Directions of its axes in the world. `ana` is +W. Setting `up` or `forward` turns the object so that its top or its front points that way: `self.forward = target.position - self.position`. `forward` keeps it upright. |
+| `object.local_right, object.local_up, object.local_forward, object.local_ana` | The same relative to the object above it. `local_up` and `local_forward` can be set. |
 | `object.parent` | The object above it, or nil. Set it to put the object below another one; nil moves it to the top. It stays where it is in the world. |
 | `object.velocity` | Movement in units per second. Can be set. Needs a Rigidbody. |
 | `object.spin` | How fast it turns, in degrees per second for each plane of the world: `{ XZ = 90 }`. Missing ones are 0. Can be set. Needs a Rigidbody. |

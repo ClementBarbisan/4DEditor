@@ -37,6 +37,16 @@ std::string Text(const std::vector<ParticleKey>& keys, bool color);          // 
 bool Parse(const std::string& text, std::vector<ParticleKey>& keys, bool color);   // leaves keys alone if the text is wrong
 }
 
+// A prefab that a script works with. As a field, v.PrefabRef("Bullet", bullet), it is chosen in the Inspector, and follows when the prefab gets another name.
+struct Prefab {
+    std::string name;                          // the file in assets/prefabs, without its ending; empty: none is chosen
+    Prefab() = default; Prefab(const char* n) : name(n) {} Prefab(std::string n) : name(std::move(n)) {}
+    explicit operator bool() const { return !name.empty(); } bool empty() const { return name.empty(); }
+    operator const std::string&() const { return name; }
+    GameObject* Spawn(class Scene& scene, const Vec4& position) const;        // a copy of it; null if none is chosen or the file is gone
+    GameObject* Spawn(class Scene& scene, const Vec4& position, const Mat4& rotation) const;
+};
+
 // Every component describes its fields once in Reflect(). Saving, loading, undo and the
 // inspector are all visitors over that description.
 struct Visitor {
@@ -64,6 +74,7 @@ struct Visitor {
     virtual void Int(const char* name, int& v, int min = 0, int max = 0) { float f = (float)v; Float(name, f, 0.1f, (float)min, (float)max); v = (int)std::lround(f); }
     virtual void Keys(const char* name, std::vector<ParticleKey>& v, bool color) { std::string s = ParticleKeys::Text(v, color); Text(name, s); ParticleKeys::Parse(s, v, color); }
     virtual void PrefabRef(const char* name, std::string& v) { Text(name, v); }     // the name of a prefab, for Scene::SpawnPrefab
+    void PrefabRef(const char* name, Prefab& v) { PrefabRef(name, v.name); }
     virtual bool Interactive() const { return false; }              // the inspector: fields without effect may be left out
 };
 
@@ -106,6 +117,8 @@ struct Transform4 {
     Affine4 Local() const { return { rotation * Diagonal(scale), position }; }
     // Where its axes point, relative to the parent as everything here. GameObject has the same for the world.
     Vec4 Right() const { return rotation.Col(0); } Vec4 Up() const { return rotation.Col(1); } Vec4 Forward() const { return rotation.Col(2); } Vec4 Ana() const { return rotation.Col(3); }
+    // Turns it so that its top or its front points this way. SetUp turns as little as possible; SetForward keeps it upright.
+    void SetUp(const Vec4& d) { rotation = Orthonormalize(RotateTowards(Up(), d) * rotation); } void SetForward(const Vec4& d) { if (Length(d) > 1e-6f) rotation = Orthonormalize(d.AsForward()); }
 };
 
 struct GameObject {
@@ -133,6 +146,7 @@ struct GameObject {
     Affine4 World() const;                     // all three in one, to bring points from the object into the scene: World().Point(p)
     // Where its right side, its top, its front and its fourth direction point in the scene.
     Vec4 Right() const { return WorldRotation().Col(0); } Vec4 Up() const { return WorldRotation().Col(1); } Vec4 Forward() const { return WorldRotation().Col(2); } Vec4 Ana() const { return WorldRotation().Col(3); }
+    void SetUp(const Vec4& d) { SetWorldRotation(RotateTowards(Up(), d) * WorldRotation()); } void SetForward(const Vec4& d) { if (Length(d) > 1e-6f) SetWorldRotation(d.AsForward()); }     // see Transform4
     void Move(const Vec4& by) { SetWorldPosition(WorldPosition() + by); }
     void Rotate(int plane, float degrees) { transform.rotation = Orthonormalize(transform.rotation * RotatePlane(plane, degrees * kDeg)); }       // around itself, in one of its own planes: XY, XW, ...
     bool IsActiveInHierarchy() const; FORMERLY("IsActiveInHierarchy") bool ActiveInHierarchy() const { return IsActiveInHierarchy(); }

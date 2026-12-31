@@ -22,6 +22,8 @@ struct Vec4 {
     Vec4& operator+=(const Vec4& b) { return *this = *this + b; }
     Vec4& operator-=(const Vec4& b) { return *this = *this - b; }
     Vec4& operator*=(float s) { return *this = *this * s; }
+    // The rotation of something that points this way with its top, or with its front: SpawnPrefab(sparks, hit.point, hit.normal.AsUp()). The length does not matter.
+    struct Mat4 AsUp() const; struct Mat4 AsForward() const;
 };
 inline Vec4 operator*(float s, const Vec4& v) { return v * s; }
 inline float Dot(const Vec4& a, const Vec4& b) { return a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w; }
@@ -100,6 +102,21 @@ inline Mat4 RotatePlane(const Vec4& a, const Vec4& b, float angle) {
     for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++)
         r[i][j] += c * (a[i] * a[j] + b[i] * b[j]) + s * (b[i] * a[j] - a[i] * b[j]);
     return r;
+}
+
+// The shortest turn that brings one direction onto another. Nothing turns if one of them has no length.
+inline Mat4 RotateTowards(const Vec4& from, const Vec4& to) {
+    const Vec4 a = Normalize(from), b = Normalize(to); if (Dot(a, a) < 0.5f || Dot(b, b) < 0.5f) return Mat4();
+    const float c = Dot(a, b); Vec4 side = b - a * c; const float s = Length(side);
+    if (s < 1e-6f) {                        // the same, or right behind: then any side will do
+        if (c > 0) return Mat4(); side = std::fabs(a.x) < 0.9f ? Axis(0) : Axis(1); side = side - a * Dot(a, side);
+    }
+    return RotatePlane(a, Normalize(side), std::atan2(s, c));
+}
+inline Mat4 Vec4::AsUp() const { return RotateTowards(Axis(1), *this); }
+inline Mat4 Vec4::AsForward() const {       // first around, then up or down, so that it does not tilt to a side
+    const Vec4 d = Normalize(*this), flat(d.x, 0, d.z, d.w); if (Length(flat) < 1e-5f) return RotateTowards(Axis(2), d);
+    return RotateTowards(flat, d) * RotateTowards(Axis(2), flat);
 }
 
 // The six rotation planes of 4D space.
