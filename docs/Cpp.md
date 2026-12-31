@@ -70,7 +70,7 @@ When a field gets another name, the values that scenes have under the old one ar
 | `WorldScale()`, `SetWorldScale(s)` | Its size in the scene |
 | `Rotate(XW, degrees)` | Turns it in one of the planes `XY`, `XZ`, `YZ`, `XW`, `YW` and `ZW` |
 | `Right()`, `Up()`, `Forward()`, `Ana()` | Where its own axes point in the scene |
-| `owner->transform` | `position`, `rotation` and `scale`, relative to the object above it. On a child these do not change when its parent moves |
+| `owner->transform` | `position`, `rotation` and `scale`, and `Right()`, `Up()`, `Forward()` and `Ana()`, all relative to the object above it. On a child these do not change when its parent moves |
 | `owner->name`, `owner->tag`, `owner->active`, `owner->parent`, `owner->children` | The rest of it |
 
 All of these work the same on any other object: `other->WorldPosition()`, `other->Forward()`, `other->Rotate(XW, 90)`.
@@ -90,7 +90,8 @@ Lua has the same things with small letters:
 | `WorldPosition()`, `transform.position` | `object.position`, `object.local_position` |
 | `WorldRotation()`, `transform.rotation` | `object.rotation`, `object.local_rotation` |
 | `transform.scale` | `object.scale` |
-| `Forward()` | `object.forward` |
+| `Right()`, `Up()`, `Forward()`, `Ana()` | `object.right`, `object.up`, `object.forward`, `object.ana` |
+| `transform.Forward()` and the others | `object.local_forward` and the others |
 | `body->velocity`, `body->Push(v)`, `body->Spin()` | `object.velocity`, `object:push(v)`, `object.spin` |
 | `scene.Find`, `FindAll`, `FindWithTag`, `FindAllWithTag` | `scene.find`, `find_all`, `find_with_tag`, `find_all_with_tag` |
 | `scene.FindWith<Rigidbody>()`, `FindAllWith<Rigidbody>()` | `scene.find_with_component("Rigidbody")`, `find_all_with_component` |
@@ -292,6 +293,25 @@ SCRIPT(Pusher)
 | `void OnCollision(Scene&, GameObject&)`, `void OnCollisionEnd(Scene&, GameObject&)` | A touch begins, or ends. One of the two needs a Rigidbody |
 
 All of the questions take a `QueryFilter` at the end, see below.
+
+### Seeing a ray
+
+```cpp
+RayHit hit; QueryFilter filter; filter.ignore = { owner };
+if (Gizmos::Raycast(scene, mainCamera->WorldPosition(), mainCamera->Forward(), 200, hit, 0, filter, 2)) LOG_INFO("%s", hit.object->name.c_str());
+```
+
+`Gizmos::Raycast` asks the same as `Raycast` and shows the ray in the editor, here for 2 seconds: green up to what was hit, with a cross and an arrow for the direction of the surface, or red if nothing was. Without the seconds it is there for one frame, which is right for a ray that is asked in every `Update`.
+
+| Code | What it shows |
+|---|---|
+| `Gizmos::Line(scene, from, to, color, seconds)` | A line. The color is a `Vec4`, yellow if left out |
+| `Gizmos::Ray(scene, from, direction, color, seconds)` | An arrow, as long as the direction |
+| `Gizmos::Point(scene, place, color, seconds)` | A small cross |
+| `Gizmos::Sphere(scene, center, radius, color, seconds)` | The outline of a ball |
+| `Gizmos::Clear(scene)` | Nothing any more |
+
+They are drawn over everything in the Scene and Game views, and **Gizmos** above the Scene view hides them. What is not in the visible slice along W is faint. A ray from the camera is only a dot in the Game view, since you look along it: give it some seconds and move, or look at it in the Scene view. Finished games show none of them.
 
 ### Finding a way, layers and joints
 

@@ -15,6 +15,7 @@
 #include "../engine/CustomShader.h"
 #include "Platform.h"
 #include "../game/Behaviours.h"
+#include <sstream>
 #include <filesystem>
 #include <set>
 
@@ -276,6 +277,7 @@ void Editor::InspectorPanel() {
     v.names = [this](bool layers) {
         if (layers) return LayerNames(); std::vector<std::string> r; scene.ForEach([&](GameObject& x) { if (std::find(r.begin(), r.end(), x.name) == r.end()) r.push_back(x.name); }); std::sort(r.begin(), r.end()); return r;
     };
+    if (AssetInspector()) { ImGui::End(); return; }
     GameObject* o = Primary();
     if (!o && !selectedMaterial.empty()) {
         ImGui::SeparatorText((ICON_MATERIAL "  " + selectedMaterial).c_str());
@@ -393,13 +395,30 @@ void Editor::InspectorPanel() {
     ImGui::Spacing();
     if (ImGui::Button(ICON_ADD "  Add Component", ImVec2(-FLT_MIN, 0))) ImGui::OpenPopup("add");
     if (ImGui::BeginPopup("add")) {
-        for (const char* cat : { "Rendering", "Animation", "Sound", "Physics", "UI", "Scripts" }) {
-            ImGui::SeparatorText(cat);
-            for (auto& t : ComponentTypes()) if (t.category == cat && ImGui::MenuItem(t.name.c_str())) { if (dynamic_cast<PlayerController*>(t.create().get())) AddPlayerController(*o, t.name); else { o->Add(t.name); for (auto* x : others) { bool has = false; for (auto& c : x->components) has |= t.name == c->TypeName(); if (!has) x->Add(t.name); } } v.changed = true; }
+        static char find[64] = ""; static int at = 0; const float em = ImGui::GetFontSize(); if (ImGui::IsWindowAppearing()) { find[0] = 0; at = 0; ImGui::SetKeyboardFocusHere(); }
+        ImGui::SetNextItemWidth(em * 18); const std::string before = find; const bool enter = ImGui::InputTextWithHint("##find", ICON_SEARCH "  Search", find, sizeof find, ImGuiInputTextFlags_EnterReturnsTrue); if (before != find) at = 0;
+        // A name without its spaces, so that "rigid body" finds Rigidbody. All words have to be there, in the name or the category.
+        auto plain = [](const std::string& s) { std::string r; for (char c : s) if (c != ' ' && c != '_') r += (char)tolower((unsigned char)c); return r; };
+        std::vector<std::string> words; { std::istringstream in(find); std::string w; while (in >> w) words.push_back(plain(w)); } const std::string whole = plain(find); const bool searching = !words.empty();
+        struct Item { std::string label, category; const ComponentType* type; std::string script; int rank; }; std::vector<Item> items;
+        auto offer = [&](const std::string& name, const std::string& label, const char* category, const ComponentType* type) {
+            const std::string n = plain(name), all = n + " " + plain(category); int rank = 3; if (searching) { if (n.find(whole) == std::string::npos) for (auto& w : words) if (all.find(w) == std::string::npos) return; rank = n == whole ? 0 : n.rfind(whole, 0) == 0 ? 1 : n.find(whole) != std::string::npos ? 2 : 3; }
+            items.push_back({ label, category, type, type ? "" : name, rank }); };
+        for (const char* cat : { "Rendering", "Animation", "Sound", "Physics", "UI", "Scripts" }) for (auto& t : ComponentTypes()) if (t.category == cat) offer(t.name, t.name, cat, &t);
+        for (auto& n : Scripts::List()) offer(n, ICON_CODE "  " + n, "Your Scripts", nullptr); if (searching) std::stable_sort(items.begin(), items.end(), [](auto& a, auto& b) { return a.rank < b.rank; });       // the best one first
+        const int count = (int)items.size(), step = searching ? (int)ImGui::IsKeyPressed(ImGuiKey_DownArrow) - (int)ImGui::IsKeyPressed(ImGuiKey_UpArrow) : 0; at = std::clamp(at + step, 0, std::max(count - 1, 0)); int chosen = searching && enter && count ? at : -1;
+        ImGui::BeginChild("list", ImVec2(em * 18, em * 22)); std::string group;
+        for (int i = 0; i < count; i++) {
+            auto& x = items[i]; if (!searching && group != x.category) ImGui::SeparatorText((group = x.category).c_str()); ImGui::PushID(i); if (ImGui::Selectable(x.label.c_str(), searching && i == at)) chosen = i;
+            if (searching) { if (step && i == at) ImGui::SetScrollHereY(); const float w = ImGui::CalcTextSize(x.category.c_str()).x; ImGui::SameLine(std::max(ImGui::GetContentRegionMax().x - w, ImGui::CalcTextSize(x.label.c_str()).x + em)); ImGui::TextDisabled("%s", x.category.c_str()); } ImGui::PopID();
+        }
+        if (!count) ImGui::TextDisabled("Nothing has this name."); ImGui::EndChild(); ImGui::Separator();
+        if (chosen >= 0) {
+            ImGui::CloseCurrentPopup(); if (!items[chosen].type) { const std::string& n = items[chosen].script; AttachScript(*o, n); for (auto* x : others) AttachScript(*x, n); }
+            else { const ComponentType& t = *items[chosen].type; if (dynamic_cast<PlayerController*>(t.create().get())) AddPlayerController(*o, t.name); else { o->Add(t.name); for (auto* x : others) { bool has = false; for (auto& c : x->components) has |= t.name == c->TypeName(); if (!has) x->Add(t.name); } } v.changed = true; }
         }
         if (ImGui::MenuItem(ICON_ADD "  New Lua Script...")) OpenNewScript(true);
         if (ImGui::MenuItem(ICON_ADD "  New C++ Script...")) OpenNewCpp(true);
-        for (auto& n : Scripts::List()) if (ImGui::MenuItem((ICON_CODE "  " + n).c_str())) { AttachScript(*o, n); for (auto* x : others) AttachScript(*x, n); }
         ImGui::EndPopup();
     }
     ImGui::PopID();

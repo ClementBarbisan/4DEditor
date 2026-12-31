@@ -139,7 +139,7 @@ static void PlayScript(const std::string& script, int frame) {
         else if (op == 'o' && sscanf_s(arg, " %c", &key, 1) == 1) { io.AddKeyEvent(ImGuiMod_Shift, key == 's' || key == 'b'); io.AddKeyEvent(ImGuiMod_Ctrl, key == 'c' || key == 'b'); io.AddKeyEvent(ImGuiMod_Alt, key == 'a'); }
         else if (op == 't') io.AddInputCharactersUTF8(arg + (*arg == ' '));
         else if (sscanf_s(arg, " %c", &key, 1) == 1) {
-            held = op == 'k' ? key == 'n' ? ImGuiKey_Enter : key == 't' ? ImGuiKey_Tab : key == 'e' ? ImGuiKey_End : key == 'v' ? ImGuiKey_DownArrow : key == 'w' ? ImGuiKey_UpArrow : key == 'f' ? ImGuiKey_F2 : ImGuiKey_Delete : (ImGuiKey)(ImGuiKey_A + (key - 'a'));
+            held = op == 'k' ? key == 'n' ? ImGuiKey_Enter : key == 't' ? ImGuiKey_Tab : key == 'e' ? ImGuiKey_End : key == 'v' ? ImGuiKey_DownArrow : key == 'w' ? ImGuiKey_UpArrow : key == 'f' ? ImGuiKey_F2 : key == 'l' ? ImGuiKey_LeftArrow : key == 'r' ? ImGuiKey_RightArrow : key == 'p' ? ImGuiKey_PageUp : key == 'q' ? ImGuiKey_PageDown : ImGuiKey_Delete : (ImGuiKey)(ImGuiKey_A + (key - 'a'));
             if (op == 'c') io.AddKeyEvent(ImGuiMod_Ctrl, true);
             io.AddKeyEvent(held, true);
         }

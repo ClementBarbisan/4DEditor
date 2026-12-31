@@ -9,7 +9,9 @@
 #include "../engine/Model.h"
 #include "../engine/Particles.h"
 #include "../engine/RenderData.h"
+#include "../engine/Script.h"
 #include "../engine/Sound.h"
+#include "Platform.h"
 #include "../engine/States.h"
 #include "Icons.h"
 #include <cmath>
@@ -23,10 +25,15 @@ struct FilePreview {
     Scene scene; GameObject *pivot = nullptr, *thing = nullptr; Animator* animator = nullptr; std::vector<std::string> clips; Vec4 middle; float radius = 1;
     std::vector<float> wave; std::vector<Vec4> places; float apart = 0; int width = 0, height = 0;
     Mat4 turn = RotatePlane(XZ, 20 * kDeg);
+    std::vector<std::pair<std::string, std::string>> parts; int shape = 0; float thickness = 0, twist = 0; std::string problem;      // for the Inspector: what a prefab holds, and the settings of a model before they are applied
 };
 
 static fs::file_time_type TimeOf(const std::string& p) { std::error_code ec; auto t = fs::last_write_time(fs::u8path(p), ec); return ec ? fs::file_time_type{} : t; }
 static std::string Many(size_t n, const char* what) { return std::to_string(n) + " " + what + (n == 1 ? "" : "s"); }
+static void ListParts(const Json& object, int depth, std::vector<std::pair<std::string, std::string>>& out) {
+    if (out.size() >= 200) return; std::string types; if (auto* c = object.Find("components")) for (auto& x : c->arr) if (auto* t = x.Find("type")) types += (types.empty() ? "" : ", ") + t->str;
+    auto* n = object.Find("name"); out.push_back({ std::string(depth * 3, ' ') + (n ? n->str : "Object"), types }); if (auto* c = object.Find("children")) for (auto& x : c->arr) ListParts(x, depth + 1, out);
+}
 static void KeepVisible(Json& object) {
     static const std::set<std::string> seen = { "MeshRenderer", "Animator", "Humanoid", "BoneAttachment", "ParticleSystem", "Light", "Camera", "FullscreenEffect" };
     for (auto& kv : object.obj) {
@@ -54,10 +61,10 @@ void Editor::LoadFilePreview() {
     auto fit = [&] { Vec4 low, high; bool any = false; Grow(f.scene, low, high, any); f.middle = (low + high) * 0.5f; f.radius = Reach(low, high, 1e-4f); return any; };
     auto words = [&](const std::string& t) { f.kind = FilePreview::Words; f.text = t; };
     if (ext == ".model4d") {
-        f.name = below("models", false); stand(); f.thing = Models::Place(f.scene, f.name, f.pivot, false); const Model* m = Models::Find(f.name); if (!f.thing || !m) { words("This model is damaged."); return; } fit();
+        f.name = below("models", false); stand(); f.thing = Models::Place(f.scene, f.name, f.pivot, false); const Model* m = Models::Find(f.name); if (!f.thing || !m) { words("This model is damaged."); return; } fit(); f.shape = m->shape; f.thickness = m->thickness; f.twist = m->twist;
         f.info = m->solid.empty() ? Many(m->triangles.size() / 3, "triangle") : std::to_string(m->solidTets.size() / 4) + " tetrahedra"; if (m->Moves()) f.info += ", " + Many(m->skeleton.bones.size(), "bone") + (m->skeleton.clips.empty() ? "" : ", " + Many(m->skeleton.clips.size(), "animation"));
     } else if (ext == ".prefab4d" || ext == ".scene4d") {
-        std::string t, e; Json j; if (!ReadTextFile(f.path, t) || !Json::Parse(t, j, e)) { words("This file is damaged. " + e); return; } KeepVisible(j);
+        std::string t, e; Json j; if (!ReadTextFile(f.path, t) || !Json::Parse(t, j, e)) { words("This file is damaged. " + e); return; } if (ext == ".prefab4d") ListParts(j, 0, f.parts); KeepVisible(j);
         if (ext == ".scene4d") { f.kind = FilePreview::Place; f.scene.Load(j); size_t n = 0; f.scene.ForEach([&](GameObject&) { n++; }); f.info = Many(n, "object"); return; }
         f.name = below("prefabs", false); stand(); f.thing = f.scene.Instantiate(j, f.pivot); f.thing->active = true; f.thing->transform.position = {}; size_t n = 0; f.scene.ForEach([&](GameObject&) { n++; }); f.info = Many(n - 1, "object"); if (f.thing->children.size() > 1) for (auto& c : f.thing->children) f.places.push_back(c->transform.position); if (f.name.size() > 7 && f.name.find(" Pieces") != std::string::npos) f.apart = old && old->path == f.path ? old->apart : 0.4f;
         if (!fit()) { std::string list; f.scene.ForEach([&](GameObject& o) { if (&o != f.pivot) list += o.name + "\n"; }); words("Nothing in this prefab can be seen by itself. It holds:\n\n" + list); return; }
@@ -83,11 +90,96 @@ void Editor::LoadFilePreview() {
     if (f.animator && !f.clip.empty()) { std::string e; Animator::Options o; o.fade = 0; o.loop = Animator::Loop; o.restart = true; if (!f.animator->Play(f.clip, o, e)) f.clip.clear(); }
 }
 
-// Returns false when the panel should show the selection instead.
-bool Editor::PreviewFile(float dt) {
+// Whether a clicked file is what the 4D Preview should show.
+bool Editor::FileShown() {
     if (projectFile != previewLast) { previewLast = previewFile = projectFile; previewSelection = selection; } if (selection != previewSelection) { previewSelection = selection; previewFile.clear(); } std::error_code ec;
     if (previewFile.empty() || !fs::is_regular_file(fs::u8path(previewFile), ec) || fs::u8path(previewFile).extension() == ".mat4d") { filePreview.reset(); return false; }
     if (!filePreview || filePreview->path != previewFile || filePreview->time != TimeOf(previewFile)) LoadFilePreview();
+    return true;
+}
+
+// What the Inspector shows for a file that was clicked in the Project panel. Materials have fields of their own, see InspectorPanel.
+bool Editor::AssetInspector() {
+    if (!FileShown() || (Primary() && inspectFile != previewFile)) return false;          // a file that was only just made does not hide the selected object
+    FilePreview& f = *filePreview; const fs::path p = fs::u8path(f.path); const std::string ext = p.extension().u8string(), path = f.path; const float em = ImGui::GetFontSize(); const bool stopped = play == Play::Stopped; std::error_code ec;
+    auto below = [&](const char* folder, bool ending) { fs::path r = p.lexically_relative(fs::u8path(assetDir + "/" + folder)); return (ending ? r : r.replace_extension()).generic_u8string(); };
+    const bool model = ext == ".model4d", prefab = ext == ".prefab4d", isScene = ext == ".scene4d", clip = ext == ".anim4d", states = ext == ".states4d", sound = ext == ".wav", image = Assets::IsImage(path), graph = ext == ".graph4d", shader = graph || ext == ".hlsl", lua = ext == ".lua", cpp = ext == ".cpp" || ext == ".h";
+    const char* icon = model ? ICON_CUBE : prefab ? ICON_PREFAB : isScene ? ICON_GLOBE : clip ? ICON_ANIMATION : states || graph ? ICON_GRAPH : sound ? ICON_SOUND : image ? ICON_IMAGE : shader ? ICON_SHADER : lua || cpp ? ICON_CODE : ICON_FILE;
+    const char* kind = model ? "4D model" : prefab ? "Prefab" : isScene ? "Scene" : clip ? "Animation" : states ? "Animation states" : sound ? "Sound" : image ? "Image" : graph ? "Shader graph" : shader ? "Shader" : lua ? "Lua script" : cpp ? "C++ script" : "File";
+    if (auto* o = Primary()) { if (ImGui::Button(("Back to " + (o->name.size() > 24 ? o->name.substr(0, 23) + "..." : o->name) + "##back").c_str())) { previewFile.clear(); return false; } ImGui::SetItemTooltip("Shows the selected object again"); }
+    ImGui::PushID(path.c_str()); ImGui::SeparatorText((std::string(icon) + "  " + p.stem().u8string()).c_str());
+
+    // Buttons go on in the next line when there is no more room.
+    bool first = true; auto button = [&](const char* text, const char* tip, bool on = true) {
+        const float w = ImGui::CalcTextSize(text).x + ImGui::GetStyle().FramePadding.x * 2; if (!first) { ImGui::SameLine(); if (ImGui::GetContentRegionAvail().x < w) ImGui::NewLine(); } first = false;
+        ImGui::BeginDisabled(!on); const bool r = ImGui::Button(text); ImGui::EndDisabled(); if (*tip) ImGui::SetItemTooltip("%s", tip); return r; };
+    auto rows = [&](const char* id) { if (!ImGui::BeginTable(id, 2, ImGuiTableFlags_SizingStretchProp)) return false; ImGui::TableSetupColumn("n", 0, 0.36f); ImGui::TableSetupColumn("v", 0, 0.64f); return true; };
+    auto label = [&](const char* n) { ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(n); ImGui::TableNextColumn(); };
+    auto row = [&](const char* n, const std::string& v) { label(n); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(v.c_str()); ImGui::PopTextWrapPos(); };
+    auto number = [](const char* format, auto... v) { char b[96]; snprintf(b, sizeof b, format, v...); return std::string(b); };
+
+    if (rows("file")) {
+        row("Kind", kind); row("File", path.substr(std::min(path.size(), root.size() + 1))); const auto bytes = fs::file_size(p, ec); if (!ec) row("Size on Disk", bytes < 1024 * 1024 ? number("%.1f KB", bytes / 1024.0) : number("%.1f MB", bytes / 1048576.0));
+        if (!f.info.empty()) row("Contains", f.info);
+        if (image) if (const TextureView v = renderer->Texture(f.name); v.raw) row("Pixels", number("%d x %d", v.width, v.height));
+        if (sound) if (auto c = Sounds::Find(f.name)) row("Samples", number("%d per second", c->rate));
+        if (shader) if (auto* s = Shaders::Find(f.name)) row("Used for", s->fullscreen ? "The whole picture" : "Materials");
+        if (model) if (auto* m = Models::Find(f.name)) { const Vec4 d = m->high - m->low; row("Size", number("%.2f x %.2f x %.2f", d.x, d.y, d.z)); row("In This Scene", Many(ObjectsOf(f.name).size(), "object")); }
+        if (prefab) { size_t n = 0; scene.ForEach([&](GameObject& o) { n += o.prefab == f.name && !o.part; }); row("In This Scene", n == 1 ? "1 copy" : std::to_string(n) + " copies"); }
+        ImGui::EndTable();
+    }
+    ImGui::Spacing();
+    if (model) {
+        if (button("Place in Scene", "In front of the camera. Or drag it from the Project panel onto a surface.", stopped)) if (auto* o = AddModel(f.name, nullptr)) { Select(o->id); Changed(); }
+        if (button("Humanoid...", "Give the figure bones, choose what they are, and try out movements", stopped)) OpenRig(f.name);
+        if (button("Break into Pieces...", "Makes pieces of it that fly apart when it breaks", stopped)) OpenBreak(f.name, nullptr);
+    }
+    if (prefab) { if (button("Open", "Edit it by itself. All copies follow.", stopped)) EditPrefab(PrefabName(path)); if (button("Place in Scene", "In front of the camera. Or drag it from the Project panel onto a surface.", stopped)) if (auto* o = InstantiatePrefab(path)) Select(o->id); }
+    if (isScene && button("Open", "", stopped)) Guard([this, path] { OpenScene(path); });
+    if (clip && button("Edit", "In the Animation panel, with the selected object")) OpenAnimation(below("animations", false));
+    if (states && button("Edit", "In the States panel")) OpenStates(below("animations", false));
+    if (sound) { const bool on = previewedSound == f.name && Audio::IsPlaying(previewVoice); if (button(on ? ICON_STOP " Stop" : ICON_PLAY " Listen", "")) PreviewSound(f.name); }
+    if (shader && button("Edit", "")) OpenScriptFile(below("shaders", true));
+    if (lua && button("Edit", "")) OpenScriptFile(p.lexically_relative(fs::u8path(Scripts::Folder())).generic_u8string());
+    if (cpp && button("Edit in Visual Studio", "")) OpenCpp(path, 0);
+    if (button("Rename...", "Everything that uses it follows", stopped)) OpenRename(path);
+    if (button("Show in Explorer", "")) Platform::Reveal(p.parent_path().generic_u8string());
+
+    if (const Model* m = model ? Models::Find(f.name) : nullptr) {
+        if (m->solid.empty() && ImGui::CollapsingHeader("Along W", ImGuiTreeNodeFlags_DefaultOpen)) {
+            ImGui::BeginDisabled(!stopped); if (rows("w")) {
+                static const char* const ways[] = { "Rounded", "Tapered", "Straight", "Body" }; label("Shape"); ImGui::SetNextItemWidth(-FLT_MIN); if (ImGui::BeginCombo("##shape", ways[std::clamp(f.shape, 0, 3)])) { for (int i : { 3, 0, 1, 2 }) if (ImGui::Selectable(ways[i], i == f.shape)) f.shape = i; ImGui::EndCombo(); }
+                ImGui::SetItemTooltip("Body: keeps its size and place while its limbs get thinner. Best for figures, animals and plants.\nRounded: shrinks towards both ends like a hypersphere.\nTapered: shrinks evenly to a point.\nStraight: stays the same, then ends at once, as a tesseract does.");
+                label("Thickness"); ImGui::SetNextItemWidth(-FLT_MIN); ImGui::DragFloat("##thick", &f.thickness, 0.01f, 0.01f, 10, "%.2f", ImGuiSliderFlags_AlwaysClamp); ImGui::SetItemTooltip("Size along W. The longest side of the model is 1.");
+                label("Twist"); ImGui::SetNextItemWidth(-FLT_MIN); ImGui::DragFloat("##twist", &f.twist, 1, -720, 720, "%.0f degrees", ImGuiSliderFlags_AlwaysClamp); ImGui::SetItemTooltip("How far the model turns from one end of W to the other"); ImGui::EndTable();
+            }
+            ImGui::BeginDisabled(f.shape == m->shape && f.thickness == m->thickness && f.twist == m->twist);
+            const bool apply = ImGui::Button("Apply"); ImGui::SetItemTooltip("Changes the model wherever it is used"); ImGui::SameLine(); if (ImGui::Button("Revert")) { f.shape = m->shape; f.thickness = m->thickness; f.twist = m->twist; f.problem.clear(); } ImGui::EndDisabled(); ImGui::EndDisabled();
+            if (!f.problem.empty()) { ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 0.5f, 0.4f, 1)); ImGui::TextWrapped("%s", f.problem.c_str()); ImGui::PopStyleColor(); }
+            if (apply) { Model copy = *m; copy.shape = f.shape; copy.thickness = f.thickness; copy.twist = f.twist; f.problem.clear(); m = nullptr; if (Models::Write(f.name, copy, f.problem)) { f.time = {}; } }      // the time: look at it again
+        }
+        if (m && !m->materials.empty() && ImGui::CollapsingHeader("Looks", ImGuiTreeNodeFlags_DefaultOpen) && rows("looks")) {
+            for (size_t i = 0; i < m->materials.size(); i++) { auto& l = m->materials[i]; ImGui::PushID((int)i); label(l.name.empty() ? "(no name)" : l.name.c_str()); ImGui::ColorButton("##c", ImVec4(l.color.x, l.color.y, l.color.z, 1), ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoDragDrop); if (!l.texture.empty()) { ImGui::SameLine(); ImGui::TextUnformatted(l.texture.c_str()); ImGui::SetItemTooltip("%s", l.texture.c_str()); } ImGui::PopID(); } ImGui::EndTable();
+        }
+        if (m && !m->skeleton.clips.empty() && ImGui::CollapsingHeader("Animations", ImGuiTreeNodeFlags_DefaultOpen) && rows("clips")) { for (auto& c : m->skeleton.clips) row(c.name.c_str(), number("%.2f seconds", c.length)); ImGui::EndTable(); }
+    }
+    if (prefab && !f.parts.empty() && ImGui::CollapsingHeader("Objects", ImGuiTreeNodeFlags_DefaultOpen) && rows("parts")) { for (auto& [n, c] : f.parts) row(n.c_str(), c.empty() ? "-" : c); ImGui::EndTable(); }
+    if (clip) if (auto* c = Animations::Find(below("animations", false)); c && ImGui::CollapsingHeader("Tracks", ImGuiTreeNodeFlags_DefaultOpen) && rows("tracks")) { for (auto& t : c->tracks) row(t.object.empty() ? "(itself)" : t.object.c_str(), t.component + ", " + t.field + ": " + Many(t.keys.size(), "key")); ImGui::EndTable(); }
+    if (states) if (auto* m = StateMachines::Find(below("animations", false))) {
+        if (ImGui::CollapsingHeader("States", ImGuiTreeNodeFlags_DefaultOpen) && rows("states")) { for (auto& s : m->states) row((s.name + (s.name == m->start ? " (start)" : "")).c_str(), s.clip.empty() ? "no animation" : s.clip); ImGui::EndTable(); }
+        if (!m->values.empty() && ImGui::CollapsingHeader("Values", ImGuiTreeNodeFlags_DefaultOpen) && rows("values")) { for (auto& v : m->values) row(v.name.c_str(), number("%g at the start", v.start)); ImGui::EndTable(); }
+    }
+    const std::vector<ScriptProperty>* fields = nullptr; if (shader) if (auto* s = Shaders::Find(f.name)) { if (s->ok) fields = &s->properties; else { ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 0.5f, 0.4f, 1)); ImGui::TextWrapped("%s", s->error.c_str()); ImGui::PopStyleColor(); } }
+    if (fields && !fields->empty() && ImGui::CollapsingHeader("Fields", ImGuiTreeNodeFlags_DefaultOpen) && rows("fields")) {
+        for (auto& x : *fields) row(x.name.c_str(), x.type == ScriptProperty::Number ? number("%g", x.number) : x.type == ScriptProperty::Bool ? x.flag ? "on" : "off" : x.type == ScriptProperty::Vector || x.type == ScriptProperty::Color ? number("%.2f, %.2f, %.2f, %.2f", x.vec.x, x.vec.y, x.vec.z, x.vec.w) : x.text.empty() ? "(none)" : x.text);
+        ImGui::EndTable(); ImGui::TextDisabled("The values that it starts with. Each material has its own.");
+    }
+    ImGui::PopID(); return true;
+}
+
+// Returns false when the panel should show the selection instead.
+bool Editor::PreviewFile(float dt) {
+    if (!FileShown()) return false;
     FilePreview& f = *filePreview; const float em = ImGui::GetFontSize();
     ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(fs::u8path(f.path).filename().u8string().c_str());
     if (auto* o = Primary()) { const std::string back = "Show " + (o->name.size() > 16 ? o->name.substr(0, 15) + "..." : o->name); const float w = ImGui::CalcTextSize(back.c_str()).x + ImGui::GetStyle().FramePadding.x * 2; ImGui::SameLine(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowContentRegionMax().x - w)); if (ImGui::Button((back + "##back").c_str())) previewFile.clear(); ImGui::SetItemTooltip("Shows the selected object again"); }

@@ -104,6 +104,8 @@ struct Transform4 {
     Mat4 rotation;             // orthonormal
     Vec4 scale{ 1, 1, 1, 1 };
     Affine4 Local() const { return { rotation * Diagonal(scale), position }; }
+    // Where its axes point, relative to the parent as everything here. GameObject has the same for the world.
+    Vec4 Right() const { return rotation.Col(0); } Vec4 Up() const { return rotation.Col(1); } Vec4 Forward() const { return rotation.Col(2); } Vec4 Ana() const { return rotation.Col(3); }
 };
 
 struct GameObject {
@@ -184,6 +186,7 @@ public:
     bool gameInput = false;                    // true when the game view has the mouse and keyboard
     std::shared_ptr<InputTracker> inputs;      // which actions are going on
     std::vector<std::string> hud;              // text lines, rebuilt by components every frame
+    struct GizmoLine { Vec4 from, to, color; float left; }; std::vector<GizmoLine> gizmos;       // see Gizmos.h. left: seconds, 0 for one frame
     struct Label { Vec4 at; std::string text; Vec4 color; }; std::vector<Label> labels;     // text at a place in the scene, rebuilt every frame too
     std::shared_ptr<class NetSession> net;     // the game with other machines, if any; kept when switching scenes
     std::string file;                          // the name that LoadScene knows this scene by, set by whoever loads it

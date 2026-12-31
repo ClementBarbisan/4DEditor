@@ -82,7 +82,7 @@ private:
 
     // SceneView.cpp
     void ScenePanel(float dt); void GamePanel(); bool DrawGame(RenderTarget& t, Scene& s, int w, int h); void StatsOverlay(ImVec2 pos, ImVec2 size); void PreviewPanel(float dt);
-    void FlyCamera(float dt); void Focus(); void Gizmo(const Camera4& cam, ImVec2 pos, ImVec2 size, bool hovered);
+    void FlyCamera(float dt); void ArrowCamera(float dt); void DropObjects(ImVec2 pos, ImVec2 size); void EndDrop(); void DrawGizmos(const Scene& s, const Camera4& cam, ImVec2 pos, ImVec2 size); void Focus(); void Gizmo(const Camera4& cam, ImVec2 pos, ImVec2 size, bool hovered);
     void AxisWidget(const Camera4& cam, ImVec2 center, float r); void WRuler(ImVec2 pos, ImVec2 size);
     struct RulerView { float range = 12, height = 0, scroll = 0, from = 0; int drag = 0; bool moved = false; uint64_t grabbed = 0, shown = 0; std::vector<std::pair<uint64_t, Vec4>> grabs; std::map<uint64_t, int> lanes; size_t count = 0; float packed = 0; int side = 0; float start[4] = {}; Vec4 part, scale, at; } wruler;       // drag: 1 the slice, 2 bars. height: in lines of text, 0 for the usual one. shown: the selected object that was scrolled to. side: the end of a bar that is dragged, -1 or 1; start: both ends and the range of Seen Whole before that, part: how much each axis of the object adds to its reach
     void Icons(const Camera4& cam, ImVec2 pos, ImVec2 size); void Pick(const Camera4& cam, ImVec2 pos, ImVec2 size); uint64_t ObjectAt(const Camera4& cam, ImVec2 pos, ImVec2 size, bool icons) const;
@@ -167,17 +167,18 @@ private:
     struct Waiting { std::string path, current, saved; std::vector<Step> undo, redo; std::vector<uint64_t> selection; uint64_t root = 0; Vec4 camPos; Mat4 camHeading; float camPitch = 0; }; std::vector<Waiting> outer; uint64_t prefabRoot = 0;
     std::function<void()> pending; bool openUnsaved = false, exiting = false;
 
-    RenderStats sceneStats, gameStats; bool showStats = true;
+    RenderStats sceneStats, gameStats; bool showStats = true, showGizmos = true;
     RenderTarget sceneRT, gameRT, previewRT, insetRT, particleRT;
     bool particlesPaused = false; float particleSpeed = 1, particleYaw = 0, particlePitch = -12, particleZoom = 5, particleW = 0;
     Vec4 camPos{ -7, 6, -15, 0 }; Mat4 camHeading = RotatePlane(XZ, -24 * kDeg); float camPitch = -17, camSpeed = 8; bool flying = false;
     ViewMode viewMode = ViewMode::Slice; bool showGrid = true, showGhosts = true, showShadows = true, showEffects = true;
     Tool tool = Tool::Move; bool localSpace = false, lockScale = false; float snap = 0.5f, snapAngle = 15; bool snapping = false;
 
+    struct { uint64_t id = 0; bool tried = false, over = false; std::vector<Vec4> outline; } drop;      // the object that follows the mouse while a model or prefab is dragged over the Scene view
     int gizmoHot = -1, gizmoActive = -1; ImVec2 gizmoMouse, gizmoDir, gizmoDir2; float gizmoUnits = 0; Vec4 gizmoA, gizmoB;
     struct Grab { uint64_t id; Vec4 pos; Mat4 rot; Vec4 scale; }; std::vector<Grab> grabs;
 
-    bool previewSpin = true; int previewMode = 2, previewFileMode = 0; Mat4 previewRot; std::string previewFile, previewLast; std::vector<uint64_t> previewSelection; std::shared_ptr<struct FilePreview> filePreview; void LoadFilePreview(); bool PreviewFile(float dt);      // previewFile: the clicked file, until something is selected
+    bool previewSpin = true; int previewMode = 2, previewFileMode = 0; Mat4 previewRot; std::string previewFile, previewLast; std::vector<uint64_t> previewSelection; std::shared_ptr<struct FilePreview> filePreview; std::string inspectFile; void LoadFilePreview(); bool FileShown(); bool PreviewFile(float dt); bool AssetInspector();      // previewFile: the clicked file, until something is selected
     char filter[128] = ""; uint64_t renaming = 0; char renameText[128] = ""; bool renameFocus = false;
     std::string selectedMaterial, materialDirty, materialBefore; int previewShape = 0; bool openNewMaterial = false; uint64_t newMaterialTarget = 0; char newMaterialName[64] = "";
     struct Thumbnail { RenderTarget target; std::string text; }; std::map<std::string, Thumbnail> thumbnails; double nextRefresh = 0;

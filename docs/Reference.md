@@ -23,6 +23,7 @@ This file is written by the editor itself: `4DSpace.exe --write-reference docs/R
   - [Input](#input)
   - [Scene](#scene)
   - [Physics](#physics)
+  - [Gizmos](#gizmos)
   - [Events](#events)
   - [Game](#game)
   - [Materials](#materials)
@@ -700,6 +701,7 @@ The usual Lua functions and `math`, `string`, `table`, `coroutine` and `utf8` ar
 | `object.local_rotation` | The same relative to the object above it. Can be set. |
 | `object.scale` | Size along each axis, relative to the object above it. Set a vec4, or one number for all. |
 | `object.right, object.up, object.forward, object.ana` | Directions of its axes in the world. `ana` is +W. Read only. |
+| `object.local_right, object.local_up, object.local_forward, object.local_ana` | The same relative to the object above it. Read only. |
 | `object.parent` | The object above it, or nil. Set it to put the object below another one; nil moves it to the top. It stays where it is in the world. |
 | `object.velocity` | Movement in units per second. Can be set. Needs a Rigidbody. |
 | `object.spin` | How fast it turns, in degrees per second for each plane of the world: `{ XZ = 90 }`. Missing ones are 0. Can be set. Needs a Rigidbody. |
@@ -834,6 +836,17 @@ Letters go by position on the keyboard: `W` is the key labelled Z on AZERTY.
 | `object:go_to(place)` | Sends an object with a Navigator to a place, or after another object. |
 | `object:stop_going()` | It stays where it is until the next `go_to`. |
 | `object:is_going()` | Whether it is on its way. |
+
+### Gizmos
+
+| Code | What it does |
+|---|---|
+| `gizmos.raycast(from, direction, distance, options, seconds)` | The same as `physics.raycast`, and shows it in the editor: green up to what was hit, with a cross and the direction of the surface, or red if nothing was. Lines stay for `seconds`, or for one frame if that is left out. Finished games show no gizmos. |
+| `gizmos.line(from, to, color, seconds)` | A line between two places. The color is a vec4 and yellow if left out. |
+| `gizmos.ray(from, direction, color, seconds)` | An arrow, as long as the direction. |
+| `gizmos.point(place, color, seconds)` | A small cross. |
+| `gizmos.sphere(center, radius, color, seconds)` | The outline of a ball. |
+| `gizmos.clear()` | Takes all of them away, also those that would stay for a while. |
 
 ### Events
 

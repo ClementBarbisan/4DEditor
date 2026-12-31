@@ -28,7 +28,7 @@
     <ListFunctions Objects="@(EngineObject)" Output="$(IntDir)engine.def" />
   </Target>
   <ItemGroup>
-    <EngineSource Include="Scene;Components;Destruction;Material;Mesh4D;Json;Log;Physics4D;Convex4D;Actions;Input;Animation;Skeleton;Model;Humanoid;Sound;Particles;CustomShader;Script;Results;Saves;Navigation;Layers;States;App;Net;NetLink;VR;Room;Assets;Behaviours;CppScripts;UI" />
+    <EngineSource Include="Scene;Components;Destruction;Material;Mesh4D;Json;Log;Physics4D;Gizmos;Convex4D;Actions;Input;Animation;Skeleton;Model;Humanoid;Sound;Particles;CustomShader;Script;Results;Saves;Navigation;Layers;States;App;Net;NetLink;VR;Room;Assets;Behaviours;CppScripts;UI" />
   </ItemGroup>
   <ItemDefinitionGroup><Link><ModuleDefinitionFile>$(IntDir)engine.def</ModuleDefinitionFile></Link></ItemDefinitionGroup>
 </Project>

@@ -14,6 +14,9 @@ uint64_t ParentOf(const std::string& text, const std::string& sceneFile);       
 
 // How far the object, with everything below it, is above what is under it. Negative if it is sunk in a little. False if there is no collider below.
 bool FloorBelow(const Scene& scene, const GameObject& o, float& gap);
+// The points of the object and of everything below it, as steps from its position. With them, the place where it touches a surface without sinking in.
+std::vector<Vec4> Outline(const GameObject& o);
+Vec4 PlaceOn(const std::vector<Vec4>& outline, const Vec4& point, const Vec4& normal);
 
 Json FieldsOf(Component& c);
 bool Patch(const Json& before, const Json& after, Json& other);        // makes the same change to `other`; of vectors only the numbers that changed

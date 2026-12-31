@@ -4,6 +4,7 @@
 #include "../engine/Prefabs.h"
 #include "Icons.h"
 #include "../engine/UI.h"
+#include <set>
 #include <cmath>
 namespace fs = std::filesystem;
 
@@ -36,16 +37,23 @@ void Editor::PrefabHeader(GameObject& o) {
     if (!there) { if (ImGui::SmallButton("Unpack")) UnpackPrefabs({ id }, false); return; }
     if (ImGui::SmallButton("Open")) EditPrefab(top->prefab); ImGui::SetItemTooltip("Edits the prefab itself. All copies follow when you save it."); ImGui::SameLine();
     const std::string count = std::to_string(changes.size()) + (changes.size() == 1 ? " change" : " changes"); ImGui::BeginDisabled(changes.empty());
-    if (ImGui::SmallButton((count + "###list").c_str())) ImGui::OpenPopup("changes"); ImGui::SetItemTooltip("What is different here"); ImGui::SameLine();
-    if (ImGui::SmallButton("Apply")) { const std::string name = top->prefab; EditCopy(id, [name](Json& j) { std::string e; if (!Prefabs::Write(name, j, e)) { LOG_ERROR("%s", e.c_str()); return false; } LOG_INFO("The prefab '%s' was changed. Its other copies follow, except where they differ.", name.c_str()); return true; }); shown = 0; ImGui::EndDisabled(); return; } ImGui::SetItemTooltip("Changes the prefab, and with it all of its copies in every scene"); ImGui::SameLine();
+    static std::set<std::string> left; auto key = [](const Prefabs::Change& c) { return std::to_string(c.part) + " " + c.what; };       // left: not ticked
+    if (ImGui::SmallButton((count + "###list").c_str())) { left.clear(); ImGui::OpenPopup("changes"); } ImGui::SetItemTooltip("What is different here"); ImGui::SameLine();
+    if (ImGui::SmallButton("Apply...")) { left.clear(); ImGui::OpenPopup("changes"); } ImGui::SetItemTooltip("Choose what goes into the prefab, and with it into all of its copies in every scene"); ImGui::SameLine();
     if (ImGui::SmallButton("Revert")) { EditCopy(id, [](Json& j) { Prefabs::Revert(j); return true; }); shown = 0; ImGui::EndDisabled(); return; } ImGui::SetItemTooltip("Makes this copy like the prefab again. Its place stays."); ImGui::EndDisabled(); ImGui::SameLine();
     if (ImGui::SmallButton("Unpack")) UnpackPrefabs({ id }, false); ImGui::SetItemTooltip("Makes it an ordinary object that no longer follows the prefab. It looks the same afterwards.");
     if (ImGui::BeginPopup("changes")) {
-        int undo4 = -1; for (int i = 0; i < (int)changes.size(); i++) {
-            auto& c = changes[i]; const char kind = c.what[0]; const std::string rest = c.what.substr(kind == '+' || kind == '-' ? 1 : 0); ImGui::PushID(i); if (ImGui::SmallButton("Revert")) undo4 = i; ImGui::SameLine();
-            if (rest == "object") ImGui::Text("%s was %s", c.object.c_str(), kind == '+' ? "added" : "deleted"); else if (kind == '+' || kind == '-') ImGui::Text("%s: %s was %s", c.object.c_str(), rest.c_str(), kind == '+' ? "added" : "removed"); else ImGui::Text("%s: %s", c.object.c_str(), rest.c_str()); ImGui::PopID();
+        const float em = ImGui::GetFontSize(); ImGui::TextDisabled("Changes of this copy"); if (ImGui::SmallButton("All")) left.clear(); ImGui::SameLine(); if (ImGui::SmallButton("None")) for (auto& c : changes) left.insert(key(c)); ImGui::Separator();
+        float wide = em * 16; std::vector<std::string> rows; for (auto& c : changes) {
+            const char kind = c.what[0]; const std::string rest = c.what.substr(kind == '+' || kind == '-' ? 1 : 0);
+            rows.push_back(rest == "object" ? c.object + " was " + (kind == '+' ? "added" : "deleted") : kind == '+' || kind == '-' ? c.object + ": " + rest + " was " + (kind == '+' ? "added" : "removed") : c.object + ": " + rest); wide = std::max(wide, ImGui::CalcTextSize(rows.back().c_str()).x + em * 3.5f);
         }
-        if (changes.empty()) ImGui::TextDisabled("Nothing is different."); ImGui::EndPopup(); if (undo4 >= 0) { const auto one = changes[undo4]; EditCopy(id, [one](Json& j) { Prefabs::Revert(j, &one); return true; }); shown = 0; }
+        ImGui::BeginChild("rows", ImVec2(std::min(wide, em * 34), std::min((float)std::max<size_t>(changes.size(), 1), 14.0f) * ImGui::GetFrameHeightWithSpacing())); std::vector<Prefabs::Change> chosen;
+        for (size_t i = 0; i < changes.size(); i++) { const std::string k = key(changes[i]); bool on = !left.count(k); ImGui::PushID((int)i); if (ImGui::Checkbox(rows[i].c_str(), &on)) { if (on) left.erase(k); else left.insert(k); } ImGui::PopID(); if (on) chosen.push_back(changes[i]); }
+        if (changes.empty()) ImGui::TextDisabled("Nothing is different."); ImGui::EndChild(); ImGui::Separator();
+        const std::string n = std::to_string(chosen.size()); ImGui::BeginDisabled(chosen.empty());
+        if (ImGui::Button(("Apply " + n + " to Prefab###apply").c_str())) { const std::string name = top->prefab; EditCopy(id, [name, chosen](Json& j) { std::string e; if (!Prefabs::Apply(j, chosen, e)) { LOG_ERROR("%s", e.c_str()); return false; } LOG_INFO("The prefab '%s' got %d change%s. Its other copies follow, except where they differ.", name.c_str(), (int)chosen.size(), chosen.size() == 1 ? "" : "s"); return true; }); shown = 0; ImGui::CloseCurrentPopup(); } ImGui::SetItemTooltip("All copies of the prefab get them, in every scene. What is not ticked stays a change of this copy.");
+        ImGui::SameLine(); if (ImGui::Button(("Revert " + n + "###revert").c_str())) { EditCopy(id, [chosen](Json& j) { for (auto& c : chosen) Prefabs::Revert(j, &c); return true; }); shown = 0; ImGui::CloseCurrentPopup(); } ImGui::SetItemTooltip("Makes this copy like the prefab again there"); ImGui::EndDisabled(); ImGui::EndPopup();
     }
 }
 

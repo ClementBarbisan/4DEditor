@@ -65,6 +65,7 @@
     <ClCompile Include="src\engine\Log.cpp" />
     <ClCompile Include="src\engine\Mesh4D.cpp" />
     <ClCompile Include="src\engine\Physics4D.cpp" />
+    <ClCompile Include="src\engine\Gizmos.cpp" />
     <ClCompile Include="src\engine\Scene.cpp" />
     <ClCompile Include="src\engine\CppScripts.cpp" />
     <ClCompile Include="src\engine\UI.cpp" />

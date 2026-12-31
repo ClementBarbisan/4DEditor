@@ -1,10 +1,13 @@
 // The Scene, Game and 4D Preview panels, including the four-axis gizmo.
+#include "FrameTimes.h"
 #include "../game/Behaviours.h"
 #include "../engine/Navigation.h"
 #include "../engine/VR.h"
 #include "../engine/Humanoid.h"
 #include "../engine/Input.h"
 #include "Editor.h"
+#include "ObjectTools.h"
+#include "../engine/Physics4D.h"
 #include "../engine/UI.h"
 #include "Icons.h"
 
@@ -52,6 +55,61 @@ void Editor::FlyCamera(float dt) {
     Vec4 v = SceneCamera().basis * Vec4(axis(Key::D, Key::A), 0, axis(Key::W, Key::S), axis(Key::C, Key::Z));
     v.y += axis(Key::E, Key::Q);
     camPos += v * (camSpeed * dt * (Input::Down(Key::Shift) ? 3.0f : 1.0f));
+}
+
+// What scripts show with Gizmos. A line may go on along W: the part in the slice is bright, the rest faint.
+void Editor::DrawGizmos(const Scene& s, const Camera4& cam, ImVec2 pos, ImVec2 size) {
+    if (!showGizmos || s.gizmos.empty()) return; const Projector pr(cam, pos, size); auto* dl = ImGui::GetWindowDrawList(); dl->PushClipRect(pos, pos + size, true); const float close = cam.nearZ * 1.01f; const ImVec2 room = size * 2.0f;
+    for (auto& g : s.gizmos) {
+        Vec4 a = cam.ToView(g.from), b = cam.ToView(g.to); if (a.z < close && b.z < close) continue;
+        if (a.z < close) a = a + (b - a) * ((close - a.z) / (b.z - a.z)); else if (b.z < close) b = b + (a - b) * ((close - b.z) / (a.z - b.z));
+        ImVec2 p, q; if (!pr.View(a, p) || !pr.View(b, q)) continue; const int steps = std::fabs(a.w - b.w) > 0.1f ? 24 : 1;
+        for (int i = 0; i < steps; i++) {
+            // Straight lines stay straight on the screen; only the depth goes on unevenly.
+            const float t0 = (float)i / steps, t1 = (float)(i + 1) / steps; ImVec2 from, to; const Vec4 u = a + (b - a) * t0, v = a + (b - a) * t1; if (!pr.View(u, from) || !pr.View(v, to)) continue;
+            const float away = u.w * v.w <= 0 ? 0 : std::min(std::fabs(u.w), std::fabs(v.w)), seen = away < 0.15f ? 1.0f : 0.3f;
+            // Points beside the camera are very far out on the screen, which the drawing cannot take.
+            float l0 = 0, l1 = 1; const ImVec2 d = to - from; bool in = true; const float lo[2] = { pos.x - room.x, pos.y - room.y }, hi[2] = { pos.x + size.x + room.x, pos.y + size.y + room.y }, at[2] = { from.x, from.y }, go[2] = { d.x, d.y };
+            for (int k = 0; k < 2 && in; k++) { if (std::fabs(go[k]) < 1e-6f) { in = at[k] >= lo[k] && at[k] <= hi[k]; continue; } float x = (lo[k] - at[k]) / go[k], y = (hi[k] - at[k]) / go[k]; if (x > y) std::swap(x, y); l0 = std::max(l0, x); l1 = std::min(l1, y); in = l0 < l1; } if (!in) continue;
+            const ImVec2 x = from + d * l0, y = from + d * l1; dl->AddLine(x, y, IM_COL32(0, 0, 0, (int)(130 * seen)), 3.5f); dl->AddLine(x, y, ImGui::ColorConvertFloat4ToU32(ImVec4(g.color.x, g.color.y, g.color.z, std::clamp(g.color.w, 0.0f, 1.0f) * seen)), 1.8f);
+        }
+    }
+    dl->PopClipRect();
+}
+
+// A model or prefab that is dragged over the view already shows where it would be: on the first collider under the mouse.
+void Editor::DropObjects(ImVec2 pos, ImVec2 size) {
+    for (const char* kind : { "MODEL", "PREFAB" }) {
+        const ImGuiPayload* p = ImGui::AcceptDragDropPayload(kind, ImGuiDragDropFlags_AcceptBeforeDelivery | ImGuiDragDropFlags_AcceptNoDrawDefaultRect); if (!p) continue;
+        const bool let = p->IsDelivery(); drop.over = true; if (!let && play != Play::Stopped) return;       // a running game gets it only when it is dropped
+        if (!drop.id && !drop.tried) {
+            drop.tried = true; const bool was = dirty; const std::string what = (const char*)p->Data; auto* made = kind[0] == 'M' ? AddModel(what, nullptr) : InstantiatePrefab(what); dirty = was;
+            if (made) { drop.id = made->id; drop.outline = ObjectTools::Outline(*made); }
+        }
+        GameObject* o = drop.id ? scene.Find(drop.id) : nullptr; if (!o) { drop.id = 0; return; }
+        const Camera4 cam = SceneCamera(); const ImVec2 m = ImGui::GetMousePos(); const Projector pr(cam, pos, size); const ImGuiIO& io = ImGui::GetIO();
+        const Vec4 way = Normalize(cam.basis * Vec4((m.x - pos.x - size.x / 2) / pr.f, -(m.y - pos.y - size.y / 2) / pr.f, 1, 0)); QueryFilter others; others.ignore = { o }; RayHit h;
+        if (Raycast(scene, cam.pos, way, 1000, h, 0, others)) {
+            if (snapping != io.KeyCtrl && snap > 0) for (int i = 0; i < 4; i++) if (std::fabs(h.normal[i]) > 0.999f) { for (int k = 0; k < 3; k++) if (k != i) h.point[k] = std::round(h.point[k] / snap) * snap; break; }     // along a straight surface
+            o->SetWorldPosition(ObjectTools::PlaceOn(drop.outline, h.point, h.normal));
+        } else o->SetWorldPosition(cam.pos + way * 7);
+        if (let) { Select(o->id); drop.id = 0; Changed(); } return;
+    }
+}
+// Dragged out of the view again, or let go somewhere else.
+void Editor::EndDrop() {
+    if (!drop.over) { if (auto* o = drop.id ? scene.Find(drop.id) : nullptr) { scene.Destroy(*o); scene.FlushDestroyed(); } drop.id = 0; drop.tried = false; }
+    drop.over = false;
+}
+
+// The arrow keys move the camera without the mouse, once the Scene view was clicked.
+void Editor::ArrowCamera(float dt) {
+    const ImGuiIO& io = ImGui::GetIO(); if (io.WantTextInput || io.KeyAlt || scene.gameInput || !ImGui::IsWindowFocused()) return;
+    auto axis = [](ImGuiKey p, ImGuiKey n) { return (float)ImGui::IsKeyDown(p) - (float)ImGui::IsKeyDown(n); };
+    const float ahead = axis(ImGuiKey_UpArrow, ImGuiKey_DownArrow);
+    Vec4 v = SceneCamera().basis * Vec4(axis(ImGuiKey_RightArrow, ImGuiKey_LeftArrow), 0, io.KeyCtrl ? 0 : ahead, io.KeyCtrl ? ahead : 0);
+    v.y += axis(ImGuiKey_PageUp, ImGuiKey_PageDown);
+    camPos += v * (camSpeed * dt * (io.KeyShift ? 3.0f : 1.0f));
 }
 
 void Editor::Focus() {
@@ -356,7 +414,7 @@ void Editor::ScenePanel(float dt) {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
     bool open = ImGui::Begin("Scene", nullptr, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     ImGui::PopStyleVar();
-    if (!open) { ImGui::End(); if (flying) { flying = false; Input::CaptureMouse(false); } return; }
+    if (!open) { EndDrop(); ImGui::End(); if (flying) { flying = false; Input::CaptureMouse(false); } return; }
 
     float em = ImGui::GetFontSize();
     ImGui::SetCursorPos(ImGui::GetCursorPos() + ImVec2(em * 0.4f, em * 0.25f));
@@ -369,6 +427,7 @@ void Editor::ScenePanel(float dt) {
     ImGui::SameLine(); ImGui::Checkbox("Ghosts", &showGhosts); ImGui::SetItemTooltip("Outline objects outside the slice: blue towards -W (kata), orange towards +W (ana)");
     ImGui::SameLine(); ImGui::Checkbox("Shadows", &showShadows);
     ImGui::SameLine(); ImGui::Checkbox("Effects", &showEffects); ImGui::SetItemTooltip("Show fullscreen shaders in this view too");
+    ImGui::SameLine(); ImGui::Checkbox("Gizmos", &showGizmos); ImGui::SetItemTooltip("Show the lines that scripts draw with Gizmos, here and in the Game view. Finished games never show them.");
     ImGui::SameLine(); ImGui::SetNextItemWidth(em * 6); ImGui::DragFloat("##speed", &camSpeed, 0.1f, 0.1f, 200, "Speed %.1f");
     ImGui::SameLine();
     if (ImGui::Button("Reset W view")) { camHeading = Mat4(); camPitch = -15; camPos.w = 0; }
@@ -380,16 +439,17 @@ void Editor::ScenePanel(float dt) {
     ImGui::InvisibleButton("view", size, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
     bool hovered = ImGui::IsItemHovered();
     if (ImGui::BeginDragDropTarget()) {
-        if (auto* p = ImGui::AcceptDragDropPayload("MODEL")) if (auto* o = AddModel((const char*)p->Data, nullptr)) { Select(o->id); Changed(); }
-        if (auto* p = ImGui::AcceptDragDropPayload("PREFAB")) if (auto* o = InstantiatePrefab((const char*)p->Data)) Select(o->id);
+        DropObjects(pos, size);
         for (const char* kind : { "MATERIAL", "TEXTURE" }) if (auto* p = ImGui::AcceptDragDropPayload(kind))
             if (auto* o = scene.Find(ObjectAt(SceneCamera(), pos, size, false))) { if (kind[0] == 'M') SetMaterial(*o, (const char*)p->Data); else SetTexture(*o, (const char*)p->Data); Select(o->id); }
         ImGui::EndDragDropTarget();
     }
+    EndDrop();
 
     if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) { flying = true; ImGui::SetWindowFocus(); Input::CaptureMouse(true); }
     if (flying && !ImGui::IsMouseDown(ImGuiMouseButton_Right)) { flying = false; Input::CaptureMouse(false); }
     if (flying) { ImGui::SetMouseCursor(ImGuiMouseCursor_None); FlyCamera(dt); }
+    ArrowCamera(dt);
     Camera4 cam = SceneCamera(); ImGuiIO& io = ImGui::GetIO();
     if (hovered && ImGui::IsMouseDragging(ImGuiMouseButton_Middle, 0)) camPos += cam.basis.Col(0) * (-io.MouseDelta.x * 0.015f) + cam.basis.Col(1) * (io.MouseDelta.y * 0.015f);
     if (hovered && io.MouseWheel != 0) {
@@ -408,12 +468,12 @@ void Editor::ScenePanel(float dt) {
     dl->PushClipRect(pos, pos + size, true);
     Icons(cam, pos, size);
     bool wasActive = gizmoActive >= 0;
-    Gizmo(cam, pos, size, hovered); DrawBones(cam, pos, size); DrawLinks(cam, pos, size);
+    DrawGizmos(scene, cam, pos, size); Gizmo(cam, pos, size, hovered); DrawBones(cam, pos, size); DrawLinks(cam, pos, size);
     AxisWidget(cam, pos + ImVec2(size.x - em * 4, em * 4), em * 2.3f);
     if (hovered && !wasActive && gizmoHot < 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) Pick(cam, pos, size);
 
-    std::string hint = flying ? Input::Label(Key::W) + Input::Label(Key::A) + Input::Label(Key::S) + Input::Label(Key::D) + " fly  " + Input::Label(Key::Q) + "/" + Input::Label(Key::E) +
-        " down/up  " + Input::Label(Key::Z) + "/" + Input::Label(Key::C) + " kata/ana (W)  Alt+mouse turn into W  Shift faster" : "Hold right mouse to fly   Shift+wheel moves along W";
+    std::string hint = drop.id ? "Let go to place it here   Ctrl switches snapping" : flying ? Input::Label(Key::W) + Input::Label(Key::A) + Input::Label(Key::S) + Input::Label(Key::D) + " fly  " + Input::Label(Key::Q) + "/" + Input::Label(Key::E) +
+        " down/up  " + Input::Label(Key::Z) + "/" + Input::Label(Key::C) + " kata/ana (W)  Alt+mouse turn into W  Shift faster" : "Arrows move   Page Up/Down up/down   Ctrl+Up/Down along W   Hold right mouse to fly";
     dl->AddText(pos + ImVec2(em * 0.6f + 1, size.y - em * 1.5f + 1), IM_COL32(0, 0, 0, 170), hint.c_str());
     dl->AddText(pos + ImVec2(em * 0.6f, size.y - em * 1.5f), IM_COL32(255, 255, 255, 200), hint.c_str());
 
@@ -433,15 +493,15 @@ void Editor::ScenePanel(float dt) {
 
 // The view of one of several players.
 void Editor::GameView4(int i, ImVec2 pos, ImVec2 size) {
-    Scene& s = PlayerScene(i); auto* dl = ImGui::GetWindowDrawList(); ImGui::SetCursorScreenPos(pos); ImGui::PushID(i); ImGui::InvisibleButton("view", size); const bool clicked = ImGui::IsItemClicked(), focus = i == testFocus; ImGui::PopID(); const float em = ImGui::GetFontSize(); RenderTarget& rt = i ? guests[i - 1]->view : gameRT;
-    dl->PushClipRect(pos, pos + size, true); if (RenderGame(*renderer, rt, s, (int)size.x, (int)size.y)) dl->AddImage((ImTextureID)(intptr_t)rt.srv.Get(), pos, pos + size); else dl->AddText(pos + size * 0.5f - ImVec2(60, 0), IM_COL32(200, 200, 200, 255), s.net && s.net->state == NetSession::Joining ? "Joining..." : "No active Camera");
+    Scene& s = PlayerScene(i); auto* dl = ImGui::GetWindowDrawList(); ImGui::SetCursorScreenPos(pos); ImGui::PushID(i); ImGui::SetNextItemAllowOverlap(); ImGui::InvisibleButton("view", size); const bool clicked = ImGui::IsItemClicked(), focus = i == testFocus; ImGui::PopID(); const float em = ImGui::GetFontSize(); RenderTarget& rt = i ? guests[i - 1]->view : gameRT;
+    dl->PushClipRect(pos, pos + size, true); if (DrawGame(rt, s, (int)size.x, (int)size.y)) dl->AddImage((ImTextureID)(intptr_t)rt.srv.Get(), pos, pos + size); else dl->AddText(pos + size * 0.5f - ImVec2(60, 0), IM_COL32(200, 200, 200, 255), s.net && s.net->state == NetSession::Joining ? "Joining..." : "No active Camera");
     if (play == Play::Playing) {
         if (testControl && focus) s.gameInput = true;
         if (clicked && !s.gameInput) { PlayerScene(testFocus).gameInput = false; testFocus = i; s.gameInput = true; Input::CaptureMouse(true); }
         if (focus && s.gameInput && !testControl && (ImGui::IsKeyPressed(ImGuiKey_Escape) || !Input::MouseCaptured())) { s.gameInput = false; Input::CaptureMouse(false); }
         if (focus && s.gameInput) ImGui::SetMouseCursor(ImGuiMouseCursor_None);
     }
-    DrawHud(*renderer, dl, pos, size, s, s.gameInput); const int id = s.net ? s.net->me : 0; const Vec4 c = Net::ColorOf(id ? id : i + 1); const ImU32 color = ImGui::ColorConvertFloat4ToU32(ImVec4(c.x, c.y, c.z, 1));
+    if (auto* c = FindGameCamera(s)) DrawGizmos(s, c->View(), pos, size); DrawHud(*renderer, dl, pos, size, s, s.gameInput); const int id = s.net ? s.net->me : 0; const Vec4 c = Net::ColorOf(id ? id : i + 1); const ImU32 color = ImGui::ColorConvertFloat4ToU32(ImVec4(c.x, c.y, c.z, 1));
     const std::string text = "Player " + std::to_string(id ? id : i + 1) + (i ? "" : " (host)") + (s.net && s.net->state == NetSession::Ended ? "  not connected" : s.gameInput ? "  Esc releases the mouse" : "  Click to control"); const ImVec2 at = pos + ImVec2(em, size.y - em * 1.8f), n = ImGui::CalcTextSize(text.c_str());
     dl->AddRectFilled(at - ImVec2(6, 2), at + n + ImVec2(6, 3), IM_COL32(0, 0, 0, 130), 4); dl->AddText(at, color, text.c_str()); if (i == testFocus) dl->AddRect(pos, pos + size, color, 0.0f, 2.0f); dl->PopClipRect();
 }
@@ -455,15 +515,16 @@ void Editor::GamePanel() {
     ImDrawList* dl = ImGui::GetWindowDrawList();
     if (!guests.empty() && !VR::IsActive()) {
         const int n = (int)guests.size() + 1, columns = n > 2 || size.x > size.y * 1.1f ? 2 : 1, rows = (n + columns - 1) / columns; const float gap = 4; const ImVec2 each((size.x - gap * (columns - 1)) / columns, (size.y - gap * (rows - 1)) / rows);
-        for (int i = 0; i < n; i++) GameView4(i, pos + ImVec2((i % columns) * (each.x + gap), (i / columns) * (each.y + gap)), each); ImGui::End(); return;
+        for (int i = 0; i < n; i++) GameView4(i, pos + ImVec2((i % columns) * (each.x + gap), (i / columns) * (each.y + gap)), each); StatsOverlay(pos, size); ImGui::End(); return;
     }
-    ImGui::InvisibleButton("game", size);
+    ImGui::SetNextItemAllowOverlap(); ImGui::InvisibleButton("game", size);
     const bool vr = play != Play::Stopped && VR::IsActive();
     if (vr) MirrorVR(dl, pos, size);
-    else if (RenderGame(*renderer, gameRT, scene, (int)size.x, (int)size.y)) dl->AddImage((ImTextureID)(intptr_t)gameRT.srv.Get(), pos, pos + size);
+    else if (DrawGame(gameRT, scene, (int)size.x, (int)size.y)) dl->AddImage((ImTextureID)(intptr_t)gameRT.srv.Get(), pos, pos + size);
     else if (InPrefab()) { RenderOptions o; o.lamp = true; o.time = ShaderTime(); renderer->Resize(gameRT, (int)size.x, (int)size.y); renderer->Render(gameRT, SceneCamera(), scene, o); dl->AddImage((ImTextureID)(intptr_t)gameRT.srv.Get(), pos, pos + size); }      // a prefab rarely has a camera: seen from the Scene view
     else dl->AddText(pos + size * 0.5f - ImVec2(120, 0), IM_COL32(200, 200, 200, 255), "No active Camera in the scene");
 
+    if (auto* c = vr ? nullptr : FindGameCamera(scene)) DrawGizmos(scene, c->View(), pos, size);
     if (play == Play::Stopped) PlaceUI(pos, size, ImGui::IsItemHovered());
     if (vr) scene.gameInput = play == Play::Playing && VR::Get().focused;
     else if (play == Play::Playing) {
@@ -476,17 +537,39 @@ void Editor::GamePanel() {
         const char* t = scene.gameInput ? "Esc releases the mouse" : "Click to control the game";
         dl->AddText(pos + ImVec2(size.x - ImGui::CalcTextSize(t).x - ImGui::GetFontSize(), size.y - ImGui::GetFontSize() * 1.6f), IM_COL32(255, 255, 255, 190), t);
     }
-    ImGui::End();
+    StatsOverlay(pos, size); ImGui::End();
+}
+
+bool Editor::DrawGame(RenderTarget& t, Scene& s, int w, int h) {
+    FrameTimes::Measure m(FrameTimes::Drawing); FrameTimes::MeasureGame g; if (!RenderGame(*renderer, t, s, w, h)) return false; gameStats.drawn += renderer->stats.drawn; gameStats.culled += renderer->stats.culled; gameStats.tetrahedra += renderer->stats.tetrahedra; return true;
+}
+// Frame rate and where the time goes, in the corner of the Game view.
+void Editor::StatsOverlay(ImVec2 pos, ImVec2 size) {
+    const float em = ImGui::GetFontSize(), line = std::floor(em * 1.3f); auto* dl = ImGui::GetWindowDrawList(); bool control = false; for (int i = 0; i <= (int)guests.size(); i++) control |= PlayerScene(i).gameInput; const RenderStats drawn = gameStats; gameStats = {};
+    const ImVec2 button(em * 3.6f, line + 4), at(pos.x + size.x - button.x - em * 0.6f, pos.y + em * 0.6f); if (size.x < em * 18 || size.y < em * 6) return;
+    if (!control) {         // while the game has the mouse there is nothing to click
+        ImGui::SetCursorScreenPos(at); if (ImGui::InvisibleButton("##stats", button)) { showStats = !showStats; std::error_code ec; if (showStats) std::filesystem::remove(std::filesystem::u8path(home + "/hide_stats"), ec); else WriteTextFile(home + "/hide_stats", "The Stats in the Game view are hidden.\n"); }
+        const bool hot = ImGui::IsItemHovered(); ImGui::SetItemTooltip(showStats ? "Hide the frame rate and times" : "Show the frame rate and times"); dl->AddRectFilled(at, at + button, hot ? IM_COL32(110, 85, 180, 230) : IM_COL32(0, 0, 0, 150), 4); const ImVec2 n = ImGui::CalcTextSize("Stats"); dl->AddText(at + (button - n) * 0.5f, IM_COL32(255, 255, 255, 230), "Stats");
+    }
+    const auto& t = FrameTimes::Last(); if (!showStats || !t.known) return;
+    struct Row { const char* name; std::string value; bool part; }; std::vector<Row> rows; auto ms = [](float v) { char b[32]; snprintf(b, sizeof b, "%.2f ms", v); return std::string(b); }; auto count = [](long long n) { std::string s = std::to_string(n); for (int i = (int)s.size() - 3; i > 0; i -= 3) s.insert(i, " "); return s; };
+    char fps[32]; snprintf(fps, sizeof fps, "%.0f", t.Fps()); rows = { { "FPS", fps, false }, { "Frame", ms(t.frame), false }, { "Slowest", ms(t.slowest), false }, { "CPU", ms(t.cpu), false } };
+    float game = 0; for (float p : t.part) game += p; if (play != Play::Stopped) { rows.push_back({ "Scripts, animation", ms(t.part[FrameTimes::Logic]), true }); rows.push_back({ "Physics", ms(t.part[FrameTimes::Physics]), true }); } rows.push_back({ "Drawing the game", ms(t.part[FrameTimes::Drawing]), true }); rows.push_back({ "Editor", ms(std::max(t.cpu - game, 0.0f)), true });
+    rows.push_back({ "GPU", t.gpuKnown ? ms(t.gpu) : "not known", false }); if (t.gpuKnown) { rows.push_back({ "Game", ms(t.gpuGame), true }); rows.push_back({ "Editor", ms(std::max(t.gpu - t.gpuGame, 0.0f)), true }); }
+    rows.push_back({ "Objects drawn", count(drawn.drawn), false }); rows.push_back({ "Tetrahedra", count(drawn.tetrahedra), false }); if (play != Play::Stopped) { long long bodies = physics.bodyCount, contacts = physics.contactCount; for (auto& g : guests) { bodies += g->physics.bodyCount; contacts += g->physics.contactCount; } rows.push_back({ "Bodies", count(bodies), false }); rows.push_back({ "Contacts", count(contacts), false }); }
+    const float width = em * 15; const ImVec2 box(pos.x + size.x - width - em * 0.6f, at.y + button.y + 4), end(box.x + width, box.y + rows.size() * line + em * 0.6f); dl->PushClipRect(pos, pos + size, true); dl->AddRectFilled(box, end, IM_COL32(0, 0, 0, 165), 4); float y = box.y + em * 0.3f;
+    for (auto& r : rows) { const ImU32 c = r.part ? IM_COL32(185, 190, 205, 255) : IM_COL32(255, 255, 255, 255); dl->AddText(ImVec2(box.x + em * (r.part ? 1.4f : 0.6f), y), c, r.name); dl->AddText(ImVec2(end.x - em * 0.6f - ImGui::CalcTextSize(r.value.c_str()).x, y), c, r.value.c_str()); y += line; } dl->PopClipRect();
 }
 
 void Editor::PreviewPanel(float dt) {
     if (!ImGui::Begin("4D Preview", nullptr, ImGuiWindowFlags_NoScrollbar)) { ImGui::End(); return; }
+    if (PreviewFile(dt)) { ImGui::End(); return; }
     GameObject* o = Primary(); MeshRenderer* m = o ? o->Get<MeshRenderer>() : nullptr;
     static MeshRenderer sample; static GameObject stand; static const char* shapes[] = { "Tesseract", "Hypersphere", "24-Cell", "Duocylinder" };
     bool material = !o && !selectedMaterial.empty();
     if (material) { sample.material = selectedMaterial; sample.mesh = shapes[previewShape]; m = &sample; o = &stand; }
     const Mesh4D* mesh = m ? m->Shape() : nullptr;
-    if (!mesh) { ImGui::TextWrapped("Select an object with a mesh to see its complete 4D shape."); ImGui::End(); return; }
+    if (!mesh) { ImGui::TextWrapped("Select an object with a mesh to see its complete 4D shape, or click a file in the Project panel."); ImGui::End(); return; }
     float em = ImGui::GetFontSize();
     ImGui::Checkbox("Spin", &previewSpin); ImGui::SameLine(); ImGui::SetNextItemWidth(em * 7);
     ImGui::Combo("##pm", &previewMode, "Slice\0Projection\0Both\0");

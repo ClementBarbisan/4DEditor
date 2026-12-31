@@ -207,6 +207,7 @@ void Editor::InputWindow() {
 
 void Editor::Shortcuts() {
     if (ListeningForKey()) return;
+    if (drop.id) return;         // it is not part of the scene yet
     ImGuiIO& io = ImGui::GetIO();
     // Works even while the game has the mouse and keyboard.
     if (!ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) && ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_P)) { if (play == Play::Stopped) StartPlay(); else StopPlay(); return; }
@@ -676,7 +677,7 @@ void Editor::ProjectPanel() {
             ImVec2 p = ImGui::GetCursorScreenPos();
             bool clicked = ImGui::Selectable("##f", path == scenePath || path == projectFile || (material && materialName == selectedMaterial), ImGuiSelectableFlags_AllowDoubleClick, ImVec2(cell, cell * 0.85f));
             bool dbl = ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0);
-            if (clicked || (ImGui::IsItemHovered() && ImGui::IsMouseClicked(1))) { projectFile = path; if (clicked && !folder) { previewFile = path; previewSelection = selection; } }
+            if (clicked || (ImGui::IsItemHovered() && ImGui::IsMouseClicked(1))) { projectFile = path; if (clicked && !folder) { previewFile = previewLast = inspectFile = path; previewSelection = selection; if (!material) selectedMaterial.clear(); } }
             if (clicked && material) { selection.clear(); selectedMaterial = materialName; }
             TextureView view = image ? renderer->Texture(imageName) : TextureView();
             if (view.raw) {

@@ -22,6 +22,7 @@
 #include "Mesh4D.h"
 #include "Particles.h"
 #include "Physics4D.h"
+#include "Gizmos.h"
 #include "lua.h"
 #include "lauxlib.h"
 #include "lualib.h"
@@ -383,7 +384,7 @@ int ObjIndex(lua_State* L) {
     for (auto& m : kMethods) if (!strcmp(k, m.name)) { lua_pushcfunction(L, m.func); return 1; }
     auto& o = Object(L, 1); auto is = [&](const char* n) { return !strcmp(k, n); };
     static const char* dirs[] = { "right", "up", "forward", "ana" };
-    for (int i = 0; i < 4; i++) if (is(dirs[i])) { Push(L, o.WorldRotation().Col(i)); return 1; }
+    for (int i = 0; i < 4; i++) { if (is(dirs[i])) { Push(L, o.WorldRotation().Col(i)); return 1; } if (!strncmp(k, "local_", 6) && !strcmp(k + 6, dirs[i])) { Push(L, o.transform.rotation.Col(i)); return 1; } }
     if (is("name")) lua_pushstring(L, o.name.c_str());
     else if (is("mine")) { auto& s = SceneOf(L); lua_pushboolean(L, !InNet(s) || s.net->Mine(o)); }
     else if (is("tag")) lua_pushstring(L, o.tag.c_str());
@@ -469,6 +470,18 @@ int Ray(lua_State* L, bool all) {               // (from, direction [, distance]
     lua_newtable(L); for (size_t i = 0; i < hits.size(); i++) { Push(L, hits[i]); lua_rawseti(L, -2, (lua_Integer)i + 1); } return 1;
 }
 int PhysRaycast(lua_State* L) { return Ray(L, false); }
+// gizmos: lines that only the editor shows
+Vec4 GizmoColor(lua_State* L, int i) { return lua_isnoneornil(L, i) ? Gizmos::kYellow : ToVec(L, i); } float GizmoTime(lua_State* L, int i) { return (float)luaL_optnumber(L, i, 0); }
+int GizmoLine(lua_State* L) { const Vec4 a = ToVec(L, 1), b = ToVec(L, 2), c = GizmoColor(L, 3); Gizmos::Line(SceneOf(L), a, b, c, GizmoTime(L, 4)); return 0; }
+int GizmoRay(lua_State* L) { const Vec4 a = ToVec(L, 1), b = ToVec(L, 2), c = GizmoColor(L, 3); Gizmos::Ray(SceneOf(L), a, b, c, GizmoTime(L, 4)); return 0; }
+int GizmoPoint(lua_State* L) { const Vec4 a = ToVec(L, 1), c = GizmoColor(L, 2); Gizmos::Point(SceneOf(L), a, c, GizmoTime(L, 3)); return 0; }
+int GizmoSphere(lua_State* L) { const Vec4 a = ToVec(L, 1); const float r = (float)luaL_checknumber(L, 2); const Vec4 c = GizmoColor(L, 3); Gizmos::Sphere(SceneOf(L), a, r, c, GizmoTime(L, 4)); return 0; }
+int GizmoClear(lua_State* L) { Gizmos::Clear(SceneOf(L)); return 0; }
+int GizmoRaycast(lua_State* L) {               // (from, direction [, distance] [, options] [, seconds])
+    const Vec4 from = ToVec(L, 1), dir = ToVec(L, 2); float distance = 1000, radius = 0; QueryFilter f; int options = 4; if (lua_istable(L, 3)) options = 3; else distance = (float)luaL_optnumber(L, 3, 1000);
+    float seconds = 0; if (options == 4 && lua_type(L, 4) == LUA_TNUMBER) seconds = GizmoTime(L, 4); else { ReadOptions(L, options, f, &radius, nullptr); seconds = GizmoTime(L, options + 1); }
+    if (!(Length(dir) > 0)) return luaL_error(L, "the direction of a ray cannot be zero"); RayHit h; if (Gizmos::Raycast(SceneOf(L), from, dir, distance, h, radius, f, seconds)) Push(L, h); else lua_pushnil(L); return 1;
+}
 int PhysRaycastAll(lua_State* L) { return Ray(L, true); }
 int PhysOverlapSphere(lua_State* L) { Vec4 c = ToVec(L, 1); float r = (float)luaL_checknumber(L, 2); QueryFilter f; ReadOptions(L, 3, f, nullptr, nullptr); PushList(L, OverlapSphere(SceneOf(L), c, r, f)); return 1; }
 int PhysOverlapBox(lua_State* L) { Vec4 c = ToVec(L, 1), s = ScaleArg(L, 2); QueryFilter f; Mat4 r; ReadOptions(L, 3, f, nullptr, &r); PushList(L, OverlapBox(SceneOf(L), c, s, r, f)); return 1; }
@@ -888,6 +901,7 @@ ScriptRuntime::ScriptRuntime(Scene* s) : scene(s) {
     static const luaL_Reg ap[] = { { "quit", AppQuit }, { "pause", AppPause }, { "speed", AppSpeed }, { "time", AppTime }, { "fullscreen", AppFullscreen }, { "size", AppSize }, { nullptr, nullptr } }; luaL_newlib(L, ap); lua_setglobal(L, "app");
     static const luaL_Reg sv[] = { { "write", SaveWrite }, { "read", SaveRead }, { "list", SaveList }, { "delete", SaveDelete }, { nullptr, nullptr } }; luaL_newlib(L, sv); lua_setglobal(L, "saves");
     static const luaL_Reg mt[] = { { "list", MaterialList }, { "get", MaterialGet }, { "set", MaterialSet }, { nullptr, nullptr } }; luaL_newlib(L, mt); lua_setglobal(L, "materials");
+    static const luaL_Reg gz[] = { { "line", GizmoLine }, { "ray", GizmoRay }, { "point", GizmoPoint }, { "sphere", GizmoSphere }, { "raycast", GizmoRaycast }, { "clear", GizmoClear }, { nullptr, nullptr } }; luaL_newlib(L, gz); lua_setglobal(L, "gizmos");
     luaL_newlib(L, ph); lua_setglobal(L, "physics"); lua_register(L, "event", EventNew);
     meta("vec4", vec); meta("object", obj); lua_pop(L, 2);
     luaL_newlib(L, sc); lua_setglobal(L, "scene"); luaL_newlib(L, in); lua_setglobal(L, "input");
@@ -902,7 +916,7 @@ ScriptRuntime::ScriptRuntime(Scene* s) : scene(s) {
 
 std::vector<std::string> Scripts::Names() {
     ScriptRuntime rt(nullptr); lua_State* L = rt.L; std::vector<std::string> r; for (auto& m : kMethods) r.push_back(std::string("object:") + m.name);
-    for (const char* f : { "name", "tag", "layer", "active", "position", "local_position", "rotation", "local_rotation", "scale", "right", "up", "forward", "ana", "parent", "velocity", "spin", "grounded", "color", "material", "mesh", "visible", "mine" }) r.push_back(std::string("object.") + f);
+    for (const char* f : { "name", "tag", "layer", "active", "position", "local_position", "rotation", "local_rotation", "scale", "right", "up", "forward", "ana", "local_right", "local_up", "local_forward", "local_ana", "parent", "velocity", "spin", "grounded", "color", "material", "mesh", "visible", "mine" }) r.push_back(std::string("object.") + f);
     const std::set<std::string> usual = { "_G", "math", "string", "table", "coroutine", "utf8" }; lua_State* plain = luaL_newstate(); luaL_requiref(plain, "_G", luaopen_base, 1); lua_settop(plain, 0);
     lua_pushglobaltable(L); for (lua_pushnil(L); lua_next(L, 1); lua_settop(L, 2)) {
         const std::string n = lua_tostring(L, 2); const bool own = lua_getglobal(plain, n.c_str()) == LUA_TNIL || n == "print"; lua_settop(plain, 0); if (!own || usual.count(n)) continue; const size_t before = r.size();

@@ -15,6 +15,7 @@
 #include "engine/Assets.h"
 #include "engine/Components.h"
 #include "engine/Humanoid.h"
+#include "engine/Gizmos.h"
 #include "engine/Input.h"
 #include "engine/Log.h"
 #include "engine/Net.h"

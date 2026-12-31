@@ -36,7 +36,7 @@ std::vector<GameObject*> ObjectTools::Paste(Scene& scene, const std::string& tex
     return r;
 }
 
-bool ObjectTools::FloorBelow(const Scene& scene, const GameObject& o, float& gap) {
+static std::vector<Vec4> PointsOf(const GameObject& o) {
     std::vector<Vec4> points; const std::function<void(const GameObject&)> add = [&](const GameObject& g) {
         if (!g.active || g.destroyed) return; const Affine4 w = g.World(); if (auto* r = g.Get<MeshRenderer>(); r && r->enabled) if (auto* m = GetMesh(r->mesh)) for (auto& v : m->verts) points.push_back(w.Point(v.p));
         if (auto* c = g.Get<Collider>(); c && c->enabled && !c->isTrigger) {
@@ -48,6 +48,13 @@ bool ObjectTools::FloorBelow(const Scene& scene, const GameObject& o, float& gap
         Scene test; if (auto* p = test.SpawnPrefab(spot->player, o.WorldPosition(), o.WorldRotation())) { p->active = true; if (p->Get<PlayerController>()) CompletePlayer(test, *p); add(*p); }
     }
     if (points.empty()) points.push_back(o.WorldPosition());
+    return points;
+}
+std::vector<Vec4> ObjectTools::Outline(const GameObject& o) { auto r = PointsOf(o); const Vec4 at = o.WorldPosition(); for (auto& p : r) p = p - at; return r; }
+Vec4 ObjectTools::PlaceOn(const std::vector<Vec4>& outline, const Vec4& point, const Vec4& normal) { float low = outline.empty() ? 0 : 1e30f; for (auto& p : outline) low = std::min(low, Dot(p, normal)); return point - normal * low; }
+
+bool ObjectTools::FloorBelow(const Scene& scene, const GameObject& o, float& gap) {
+    std::vector<Vec4> points = PointsOf(o);
     Vec4 low = points[0], high = low; for (auto& p : points) for (int i = 0; i < 4; i++) { low[i] = std::min(low[i], p[i]); high[i] = std::max(high[i], p[i]); }
     // The lowest points count most; some of the others are for uneven ground. The middle is for things that are narrower than this object.
     std::sort(points.begin(), points.end(), [](const Vec4& a, const Vec4& b) { return a.y < b.y; }); std::vector<Vec4> ask; const size_t n = points.size(), first = std::min<size_t>(n, 160), step = std::max<size_t>(1, (n - first) / 80); for (size_t i = 0; i < n; i += i < first ? 1 : step) ask.push_back(points[i]);

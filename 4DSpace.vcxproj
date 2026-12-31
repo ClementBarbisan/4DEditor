@@ -95,6 +95,7 @@
     <ClCompile Include="src\engine\Log.cpp" />
     <ClCompile Include="src\engine\Mesh4D.cpp" />
     <ClCompile Include="src\engine\Physics4D.cpp" />
+    <ClCompile Include="src\engine\Gizmos.cpp" />
     <ClCompile Include="src\engine\Renderer.cpp" />
     <ClCompile Include="src\engine\Scene.cpp" />
     <ClCompile Include="src\engine\CppScripts.cpp" />
@@ -189,6 +190,7 @@
     <ClInclude Include="src\engine\Math4D.h" />
     <ClInclude Include="src\engine\Mesh4D.h" />
     <ClInclude Include="src\engine\Physics4D.h" />
+    <ClInclude Include="src\engine\Gizmos.h" />
     <ClInclude Include="src\engine\Renderer.h" />
     <ClInclude Include="src\engine\Scene.h" />
     <ClInclude Include="src\engine\CppScripts.h" />

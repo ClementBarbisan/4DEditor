@@ -230,7 +230,7 @@ void Scene::Update(float real) {
     MakeCurrent();
     hold = false; const bool stopped = IsStopped(); const float dt = Scaled(real);
     time += dt; clock += real;
-    hud.clear(); labels.clear();
+    hud.clear(); labels.clear(); gizmos.erase(std::remove_if(gizmos.begin(), gizmos.end(), [&](GizmoLine& g) { g.left -= dt; return g.left <= 0 && (dt > 0 || g.left == 0); }), gizmos.end());
     if (!begun) { begun = true; StartSpot::Begin(*this); }
     const auto session = net; if (session) session->Begin(*this, real);
     std::vector<Component*> live;
@@ -366,7 +366,7 @@ Json Scene::Save() const {
     return j;
 }
 
-void Scene::Clear() { Audio::Hold(this, false); Audio::StopScene(this, true, 0.05f); paused = false; speed = 1; clock = 0; native.events.clear(); native.timers.clear(); begun = false; roots.clear(); index.clear(); indexStale = true; scripts.reset(); inputs.reset(); env = {}; name = "Untitled"; nextId = firstMade = 1; time = 0; score = 0; globals.clear(); nextScene.clear(); hud.clear(); const float width = ui.width, pixels = ui.pixels; ui = {}; ui.width = width; ui.pixels = pixels; }
+void Scene::Clear() { gizmos.clear(); Audio::Hold(this, false); Audio::StopScene(this, true, 0.05f); paused = false; speed = 1; clock = 0; native.events.clear(); native.timers.clear(); begun = false; roots.clear(); index.clear(); indexStale = true; scripts.reset(); inputs.reset(); env = {}; name = "Untitled"; nextId = firstMade = 1; time = 0; score = 0; globals.clear(); nextScene.clear(); hud.clear(); const float width = ui.width, pixels = ui.pixels; ui = {}; ui.width = width; ui.pixels = pixels; }
 
 void Scene::Load(const Json& j) {
     Clear();
