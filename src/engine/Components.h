@@ -17,7 +17,8 @@ struct MeshRenderer : Component, Drawable {
     const char* TypeName() const override;
     void Reflect(Visitor& v) override;
     std::shared_ptr<Mesh4D> posed; const Mesh4D* posedFrom = nullptr; uint64_t posedKey = 0;    // the shape of this moment while an Animator moves the model, see PoseModels
-    const Mesh4D* Shape() const { return posed ? posed.get() : GetMesh(mesh); }
+    std::shared_ptr<Mesh4D> carved; std::shared_ptr<struct ConvexSet> carvedSet;      // what is left of it, and how it collides, once there are holes in it, see Carving.h
+    const Mesh4D* Shape() const { return carved ? carved.get() : posed ? posed.get() : GetMesh(mesh); }
 };
 
 struct FullscreenEffect : Component {          // runs a fullscreen shader over the finished image; several run one after another
@@ -53,6 +54,7 @@ struct Rigidbody : Component {
     bool remote = false;       // another machine moves it, see Net.h
     // Rubble: once it has lain still for a while it costs nothing, until something moves near it, or a script gives it a speed or another place.
     bool canRest = false; float still = 0; Vec4 restsAt; Mat4 restsTurned; bool IsResting() const { return canRest && still >= 0.5f; }
+    uint64_t leaves = 0; float leaving = 0;     // debris passes through the object that it came from for that many seconds
     bool IsHeld() const { return kinematic || remote; }     // physics does not move it
     const char* TypeName() const override;
     void Reflect(Visitor& v) override;

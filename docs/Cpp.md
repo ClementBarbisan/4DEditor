@@ -57,9 +57,55 @@ Everything in `Reflect` appears in the Inspector, is saved with the scene and ca
 | `v.Color("Color", c)` | A color, a `Vec4` |
 | `v.Enum("Mode", i, names, 3)` | A choice; `names` is an array of texts, `i` an `int` |
 | `v.PrefabRef("Bullet", p)` | A prefab, a `Prefab`: drag one onto the field. Then `p.Spawn(scene, place)`, or `p.Spawn(scene, place, rotation)` |
+| `v.ComponentRef("Body", r)` | A component of any object, a `Ref<Rigidbody>`: drag the object onto the field, or choose it. See [References](#references) |
+| `v.ObjectRef("Door", r)` | An object, a `Ref<GameObject>` |
 | `v.TextureRef("Image", s)` | An image. Also `SceneRef`, `SoundRef`, `MaterialRef`, `MeshRef` and `ScriptRef` |
 
 When a field gets another name, the values that scenes have under the old one are lost.
+
+Write a comment next to a variable, and the Inspector shows it when the mouse rests on the name of the field:
+
+    float speed = 90;            // degrees per second
+
+    // How often it can jump before it has to land.
+    int jumps = 2;
+
+It can stand behind the variable, on the lines right above it, or behind its line in `Reflect`. Saving the file is enough; nothing has to be compiled.
+
+### References
+
+`Ref<Type>` refers to a component of any object, also to one of your own scripts. `Ref<GameObject>` refers to an object. You choose it in the Inspector, and the script uses it like a pointer:
+
+```cpp
+#include "4DSpace.h"
+
+struct Opener : Behaviour {
+    Ref<GameObject> door;
+    Ref<Collider> barrier;
+    Ref<Light> lamp;
+    void Reflect(Visitor& v) override {
+        v.ObjectRef("Door", door);
+        v.ComponentRef("Barrier", barrier);
+        v.ComponentRef("Lamp", lamp);
+    }
+    void OnCollision(Scene&, GameObject& other) override {
+        if (barrier) barrier->enabled = false;
+        if (door) door->Move({ 0, 3, 0, 0 });
+        if (!lamp) lamp = other.Get<Light>();             // set by the script
+        if (lamp) lamp->intensity = 5;
+    }
+};
+SCRIPT(Opener)
+```
+
+- **Setting it in a script** works as with a pointer: `barrier = owner->Get<Collider>()`, `barrier = nullptr`. A script can also set the reference of another one: `hit.object->Get<Opener>()->lamp = light`.
+- **Ask with `if (barrier)`** before you use it. It is empty when nothing is chosen, and again once the object or the component is gone. Using an empty one stops the script with a message.
+- **Names do not matter.** The object can get another name, and several can have the same one.
+- **Copies and prefabs:** a reference to something inside the copied group or prefab leads to the same part of the copy. A prefab cannot refer to objects of a scene, so such a reference only stays on the copy where you chose it.
+- `barrier.Get()` is the pointer itself: `if (auto* c = barrier.Get())`.
+- For a script of your own, such as `Ref<Player>`, write `struct Player;` in the header and `#include "Player.h"` in the .cpp file.
+
+In Lua, `object:get("Opener", "Lamp")` gives the object that has the component, or nil, and `object:set("Opener", "Lamp", other)` sets it.
 
 ## The object and its place
 
@@ -373,6 +419,26 @@ SCRIPT(Explosive)
 ```
 
 `Break(scene)` breaks it at once, `Break(scene, place, force)` from a place. `scene.On(*object, "break", this, ...)` hears about it.
+
+### Holes
+
+A Carvable lets holes be knocked into the model itself, where it is hit, with nothing baked before. Fast bodies do that on their own. A shot tells where it goes:
+
+```cpp
+#include "4DSpace.h"
+
+struct HoleGun : Behaviour {
+    void OnInput(Scene& scene, const InputEvent& e) override {
+        if (e.action != "Shoot" || e.phase != InputEvent::Start) return;
+        RayHit hit; const Vec4 from = owner->WorldPosition(), way = owner->WorldRotation().Col(2);
+        if (Raycast(scene, from, way, 100, hit))
+            if (auto* wall = hit.object->Get<Carvable>()) wall->Carve(scene, hit.point, way, 1.5f);
+    }
+};
+SCRIPT(HoleGun)
+```
+
+The last number is how wide the hole is; without it the component decides. Without a direction the hole is made around the place. It appears a few frames later, because it is cut beside the game. `scene.On(*object, "carve", this, ...)` hears about it.
 
 ### Animation states
 

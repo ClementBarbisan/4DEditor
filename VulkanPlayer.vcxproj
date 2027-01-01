@@ -77,6 +77,8 @@
     <ClCompile Include="src\engine\Skeleton.cpp" />
     <ClCompile Include="src\engine\Animation.cpp" />
     <ClCompile Include="src\engine\Humanoid.cpp" />
+    <ClCompile Include="src\engine\Carving.cpp" />
+    <ClCompile Include="src\engine\Cutting.cpp" />
     <ClCompile Include="src\engine\Destruction.cpp" />
     <ClCompile Include="src\engine\Sound.cpp" />
     <ClCompile Include="src\engine\Results.cpp" />

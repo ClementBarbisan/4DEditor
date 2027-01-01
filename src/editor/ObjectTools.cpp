@@ -25,9 +25,10 @@ std::string ObjectTools::Copy(const std::vector<GameObject*>& objects, const std
 bool ObjectTools::IsCopy(const std::string& text) { return text.compare(0, 1, "{") == 0 && text.find(kFormat) != std::string::npos; }
 uint64_t ObjectTools::ParentOf(const std::string& text, const std::string& file) { Json j; if (!Read(text, j) || j.Find("objects")->arr.empty()) return 0; auto *s = j.Find("scene"), *p = j.Find("objects")->arr[0].Find("parent"); return s && s->str == file && p ? (uint64_t)p->num : 0; }
 std::vector<GameObject*> ObjectTools::Paste(Scene& scene, const std::string& text, const std::string& file, GameObject* parent) {
-    std::vector<GameObject*> r; Json j; if (!Read(text, j)) return r; auto* s = j.Find("scene"); const bool here = s && s->str == file;
+    std::vector<GameObject*> r; Json j; if (!Read(text, j)) return r; auto* s = j.Find("scene"); const bool here = s && s->str == file; std::vector<std::pair<const Json*, GameObject*>> all; for (auto& one : j.Find("objects")->arr) if (auto* data = one.Find("object"); data && data->type == Json::Object) all.push_back({ data, parent });
+    const auto made = scene.Instantiate(all, [&](uint64_t id) { return here && scene.Find(id); }); size_t n = 0;
     for (auto& one : j.Find("objects")->arr) {
-        auto *data = one.Find("object"), *from = one.Find("parent"), *turn = one.Find("turn"); if (!data || data->type != Json::Object) continue; auto* o = scene.Instantiate(*data, parent); r.push_back(o); if (o->prefab.empty()) o->part = 0;
+        auto *data = one.Find("object"), *from = one.Find("parent"), *turn = one.Find("turn"); if (!data || data->type != Json::Object) continue; auto* o = made[n++]; r.push_back(o); if (o->prefab.empty()) o->part = 0;
         if (here && from && (uint64_t)from->num == (parent ? parent->id : 0)) continue;        // the same place as before: nothing to work out
         const Vec4 size = Vector(one.Find("size"), o->transform.scale), above = parent ? Stretch(parent->World().m) : Vec4(1, 1, 1, 1); for (int i = 0; i < 4; i++) o->transform.scale[i] = size[i] / above[i];
         for (int i = 0; i < 4; i++) if (data->Find("scale") && Vector(data->Find("scale"), size)[i] < 0) o->transform.scale[i] *= -1;       // mirrored

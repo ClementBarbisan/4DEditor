@@ -73,6 +73,11 @@ bool Extrude(const std::vector<Vec4>& hull, const std::vector<Run>& runs, Convex
 }
 }
 
+bool WrapConvex(const std::vector<Vec4>& points, ConvexPiece& out, float* volume, Vec4* centroid, Vec4* moment) {
+    Mass m; if (!Wrap(points, out, m) || !(m.v > 1e-12)) return false; if (volume) *volume = (float)m.v; Vec4 c; for (int i = 0; i < 4; i++) c[i] = (float)(m.first[i] / m.v); if (centroid) *centroid = c;
+    if (moment) for (int i = 0; i < 4; i++) (*moment)[i] = std::max((float)(m.second[i] / m.v) - c[i] * c[i], 1e-6f); return true;
+}
+
 Vec4 Model::GridPoint(int i, int j, int k) const {
     const int at[] = { i, j, k }; Vec4 p; for (int a = 0; a < 3; a++) p[a] = low[a] - (high[a] - low[a]) * 0.02f - 0.002f + ((high[a] - low[a]) * 1.04f + 0.004f) * at[a] / (grid - 1); return p;
 }

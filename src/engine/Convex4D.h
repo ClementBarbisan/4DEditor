@@ -18,10 +18,11 @@ struct ConvexShape {
 const ConvexShape* GetConvexShape(const std::string& mesh);   // nullptr if the mesh is not convex
 // Objects that are not convex, such as rings, as a set of convex parts with the mass of the whole. nullptr if the mesh has none.
 struct ConvexSet {
-    struct Part { ConvexShape shape; float round = 0; Vec4 center; float reach = 0, inner = 0; };   // reach: a ball around center that holds the part, inner: one inside it
+    struct Part { ConvexShape shape; float round = 0; Vec4 center; float reach = 0, inner = 0; Vec4 low, high; };   // reach: a ball around center that holds the part, inner: one inside it; low, high: the box around it
     std::vector<Part> parts; Vec4 centroid, moment; float bound = 0;
 };
 const ConvexSet* GetConvexSet(const std::string& mesh);
+ConvexSet MakeConvexSet(const struct Mesh4D& m);             // of its pieces
 void ForgetConvex(const std::string& mesh);                    // after a mesh has changed
 const ConvexShape* PointShape();                              // with a radius: a hypersphere
 

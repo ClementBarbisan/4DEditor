@@ -42,7 +42,10 @@
 #include "editor/ModelImport.h"
 #include "editor/ModelBreak.h"
 #include "engine/Destruction.h"
+#include "engine/Carving.h"
+#include "engine/Cutting.h"
 #include "editor/Reference.h"
+#include "editor/Hints.h"
 #include "engine/Image.h"
 #include "engine/Script.h"
 #include "engine/Physics4D.h"
@@ -351,6 +354,58 @@ static void TestInput() {
     // --- the way to the source code
     { std::string home = std::filesystem::current_path().generic_u8string(); if (Code::HasSource(home)) { auto a = Code::Find(home, "FirstPersonController", false), b = Code::Find(home, "FirstPersonController", true), c = Code::Find(home, "BallLauncher", false); std::string t; ReadTextFile(a.file, t); size_t p = 0; for (int i = 1; i < a.line; i++) p = t.find('\n', p) + 1; Check(a.line > 0 && t.compare(p, 29, "void PlayerController::Update") == 0 && b.file.find("Behaviours.h") != std::string::npos && c.line > a.line, "finds the code of a behaviour", a.line, c.line); Check(!Code::Find(home, "Nothing", false).line, "or says that there is none");
         auto errors = Code::Errors("  Behaviours.cpp\r\n" + home + "/src/game/Behaviours.cpp(12,3): error C2065: 'x': undeclared [" + home + "/4DSpace.vcxproj]\r\n" + home + "/src/game/Behaviours.cpp(12,3): error C2065: 'x': undeclared [y]\r\nLINK : fatal error LNK1104: no\r\n", home); Check(errors.size() == 2 && errors[0] == "src/game/Behaviours.cpp(12,3): error C2065: 'x': undeclared", "reads the compiler's errors", (double)errors.size(), 2); auto at = Code::FromMessage(home, errors.empty() ? "" : errors[0]); Check(at.line == 12 && at.file == home + "/src/game/Behaviours.cpp" && !Code::FromMessage(home, "src/../x(3)").line, "and finds their place"); } }
+}
+
+// Comments next to variables become tips in the Inspector.
+static void TestHints() {
+    auto is = [](const Hints::Map& m, const char* field, const std::string& want) { auto i = m.find(field); const std::string got = i == m.end() ? "" : i->second; Check(got == want, (std::string("the tip of ") + field + " is '" + want + "', got '" + got + "'").c_str()); };
+    const std::string header = R"(#pragma once
+struct Other : Behaviour { float speed = 1; // not this one
+};
+// About the whole thing
+struct Hero : public Walker {
+public:
+    // ----------
+    // How fast it runs.
+    /// In units per second
+    float speed = 90;
+    int lives = 3, coins{ 2 };   // both of them
+    std::map<std::string, int> bag;      /* what it
+                                            carries */
+    float a,                     // first
+          b;                     // second
+    const char* url = "http://x"; Vec4 way = { 1, 2, 3, 4 };   //< the way
+    float high = 2;              // a long one
+                                 // that goes on
+    float plain;
+
+    struct Part { int lost = 1; } part;          // the part
+    Ref<Rigidbody> body = nullptr;   // moves
+    void Reflect(Visitor& v) override;           // not a variable
+    float Twice(float f) { return f * 2; }       // neither
+    float after = 1;             // after a function
+};
+)", source = R"(#include "Hero.h"
+SCRIPT(Hero)
+void Hero::Reflect(Visitor& v) {
+    v.Float("Speed", speed, 0.1f, 0, 10); v.Int("Lives", this->lives);
+    v.Int("Coins", coins);
+    v.Text("Bag", bag); v.Float("A", a); v.Float("B", b); v.Vector("Way", way); v.Float("High", high);
+    v.Float("Plain", plain);     // written here
+    v.Int("Lost (old) one", part.lost); v.ComponentRef("Body", body); v.Float("After", after);
+    // v.Float("Gone", speed);
+    Walker::Reflect(v);
+}
+)", base = "struct Walker : Behaviour {\r\n    float step = 1; // one step\r\n    void Reflect(Visitor& v) override { v.Float(\"Step\", step); }\r\n};\r\n";
+    const auto m = Hints::InCpp("Hero", { header, source, base }); is(m, "Speed", "How fast it runs.\nIn units per second"); is(m, "Lives", "both of them"); is(m, "Coins", "both of them"); is(m, "Bag", "what it carries"); is(m, "A", "first"); is(m, "B", "second"); is(m, "Way", "the way"); is(m, "High", "a long one that goes on");
+    is(m, "Plain", "written here"); is(m, "Lost (old) one", "the part"); is(m, "Body", "moves"); is(m, "After", "after a function"); is(m, "Step", "one step"); Check(!m.count("Gone"), "what is commented out has no tip"); Check(Hints::InCpp("Nobody", { header, source }).empty(), "nor has an unknown script");
+    for (size_t n = 0; n < header.size(); n += 3) Hints::InCpp("Hero", { header.substr(0, n), source.substr(0, n) });       // while it is being written
+    const std::string lua = "-- top\nlocal x = 1\nproperties = {\n    speed = 45,   -- how fast\n    -- who it follows\n    target = \"a, b = 2 -- no\", size = vec4(1, 2, 3, 4),\n    bullet = prefab(\"B\"), --[[ what it shoots ]]\n    [\"Long Name\"] = true -- with a space\n}\nfunction update(dt) end -- no\n"; const auto l = Hints::InLua(lua);
+    is(l, "speed", "how fast"); is(l, "target", "who it follows"); is(l, "bullet", "what it shoots"); is(l, "Long Name", "with a space"); Check(l.size() == 5, "only the properties", (double)l.size(), 5); for (size_t n = 0; n < lua.size(); n++) Hints::InLua(lua.substr(0, n));
+    const auto h = Hints::InShader("// The color\nproperty color tint = (1, 0, 0);\nproperty float speed = 2 range(0, 10);   // of the waves\nvoid surface(inout SurfaceInfo s) {}\n"); is(h, "tint", "The color"); is(h, "speed", "of the waves");
+    namespace fs = std::filesystem; const std::string before = Assets::Root(), root = (fs::temp_directory_path() / ("4dspace_hint_test_" + std::to_string(GetCurrentProcessId()))).generic_u8string(); std::error_code ec; fs::create_directories(fs::u8path(root + "/scripts"), ec); Assets::SetRoot(root); WriteTextFile(root + "/scripts/Turn.lua", "properties = { speed = 1 } -- one\n");
+    LuaScript s; s.script = "Turn.lua"; Check(Hints::For(s, "speed") == "one", "a tip from a file"); WriteTextFile(root + "/scripts/Turn.lua", "properties = { speed = 1 } -- another\n"); Check(Hints::For(s, "speed") == "another", "follows the file"); Assets::SetRoot(before); fs::remove_all(fs::u8path(root), ec);
+    Destructible d; Check(Hints::For(d, "Health").find("object:damage") != std::string::npos && Hints::For(d, "Health").find('`') == std::string::npos, "components of the engine have tips as well"); MeshRenderer r; Check(!Hints::For(r, "Roughness").empty() && !Hints::ForObject("Rotation").empty() && !Hints::ForScene("Gravity").empty(), "and looks, objects and scenes");
 }
 
 static void TestReference() {
@@ -1475,6 +1530,44 @@ static void TestPaths() {
       Scene s; Physics4D ph; box(s, "Floor", { 0, -0.5f, 0, 0 }, { 40, 1, 40, 40 }); s.Create("Goal")->transform.position = { -8, 1, 0, 0 }; auto* o = s.Create("Walker"); o->transform.position = { 0, 1, 0, 0 }; auto* n = o->Add<Navigator>(); auto* l = o->Add<LuaScript>(); l->script = "N.lua"; for (int i = 0; i < 600; i++) { s.Update(dt); ph.Update(s, dt); } Check(!l->failed && l->env, "the script about ways"); for (auto [k, w] : std::map<std::string, double>{ { "all", 1 }, { "points", 2 }, { "last", 6 }, { "bad", 0 }, { "going", 1 }, { "arrived", 2 }, { "still", 0 }, { "none", 0 } }) Check(s.globals[k] == w, ("ways: " + k).c_str(), s.globals[k], w); Near(s.globals["at"], -6.5, 0.2, "at the second goal"); n->GoTo(Vec4(0, 1, 60, 0)); for (int i = 0; i < 120; i++) { s.Update(dt); ph.Update(s, dt); } Check(s.globals["none"] == 1, "no way is told once", s.globals["none"], 1); n->Stop(); const Vec4 at = o->transform.position; for (int i = 0; i < 30; i++) s.Update(dt); Check(Length(o->transform.position - at) < 1e-4f && !n->IsGoing(), "stop"); n->notice = 3; n->target = "Goal"; l->enabled = false; Scene c; c.Load(s.Save()); auto* m = c.Find(std::string("Walker"))->Get<Navigator>(); for (int i = 0; i < 60; i++) c.Update(dt); Check(!m->IsGoing(), "too far to notice"); Assets::SetRoot(before); std::filesystem::remove_all(std::filesystem::u8path(root), ec); }
 }
 
+// Holes knocked into models while the game runs.
+static void TestCarving() {
+    using namespace Cutting; namespace fs = std::filesystem; const std::string before = Assets::Root();
+    auto bits = [](const GameObject& o) { std::vector<Bit> r; std::function<void(const GameObject&)> add = [&](const GameObject& g) { if (auto* m = g.Get<MeshRenderer>()) if (auto* s = m->Shape()) for (size_t t = 0; t + 3 < s->tets.size(); t += 4) r.push_back({ { s->verts[s->tets[t]], s->verts[s->tets[t + 1]], s->verts[s->tets[t + 2]], s->verts[s->tets[t + 3]] }, 0 }); for (auto& c : g.children) add(*c); }; add(o); return r; };
+    auto gap = [](const std::vector<Bit>& b) { Vec4 sum; double all = 0; for (auto& x : b) { Vec4 n = Across(x); all += Length(n); sum += Dot(n, x.c[0].n + x.c[1].n + x.c[2].n + x.c[3].n) < 0 ? -n : n; } return all > 0 ? Length(sum) / all : 1.0; };
+    auto run = [](Scene& s, Physics4D& ph, int n) { for (int i = 0; i < n; i++) { s.Update(1 / 60.0f); ph.Update(s, 1 / 60.0f); s.FlushDestroyed(); } }; auto debris = [](Scene& s, const std::string& of) { std::vector<GameObject*> r; for (auto& o : s.roots) if (o->name == of + " Debris" && !o->destroyed) r.push_back(o.get()); return r; };
+    const std::string root = (fs::temp_directory_path() / ("4dspace_carve_test_" + std::to_string(GetCurrentProcessId()))).generic_u8string(); std::error_code ec; fs::create_directories(fs::u8path(root + "/models"), ec); Assets::SetRoot(root); Prefabs::Forget(); Models::Forget(); std::string e;
+    { Model m = BoxModel(); m.shape = Model::Straight; m.thickness = 1; Check(Models::Write("Box", m, e), "a model"); m.shape = Model::Rounded; Models::Write("Round", m, e); }
+    for (const char* mesh : { "Tesseract", "Box", "Round", "24-Cell" }) {
+        Scene s; s.env.gravity = {}; GameObject* o; if (strcmp(mesh, "Tesseract") && strcmp(mesh, "24-Cell")) o = Models::Place(s, mesh, nullptr, true); else { o = s.Create(mesh); o->Add<MeshRenderer>()->mesh = mesh; o->Add<Collider>()->shape = Collider::For(mesh); } const std::string n = std::string(mesh) + ": ";
+        o->transform.scale = { 4, 4, 4, 4 }; auto* c = o->Add<Carvable>(); c->size = 1.2f; c->debrisSeconds = 0; c->force = 0; Physics4D ph; run(s, ph, 1); const double whole = std::fabs(Volume(bits(*o))) * 256; int heard = 0; s.On(*o, "carve", nullptr, [&](const Json&) { heard++; });
+        RayHit hit; Check(Raycast(s, { 0.1f, 0.2f, -9, 0.1f }, Axis(2), 50, hit) && hit.object == o, (n + "solid before").c_str()); const float front = hit.distance; double left = whole;
+        for (int i = 0; i < 3; i++) {
+            c->Carve(s, { 0.1f, 0.2f, -9, 0.1f }, Axis(2)); c->Finish(s); const auto b = bits(*o); const double now = std::fabs(Volume(b)) * 256; double out = 0; for (auto* d : debris(s, o->name)) { const auto x = bits(*d); out += std::fabs(Volume(x)) * 256; Check(gap(x) < 0.002, (n + "debris is closed").c_str(), gap(x), 0); }
+            printf("      %shole %d: %.4f of %.4f left, %.4f in debris, gap %.6f\n", n.c_str(), i + 1, now, whole, out, gap(b)); Check(now < left - 0.1, (n + "a hole takes something away").c_str(), now, left); Check(gap(b) < 0.001, (n + "and its walls are closed").c_str(), gap(b), 0); Check(out > (whole - now) * 0.85 && out < (whole - now) * 1.01, (n + "which flies out").c_str(), out, whole - now); left = now;
+        }
+        Check(heard == 3, (n + "events tell").c_str(), heard, 3); for (auto* d : debris(s, o->name)) s.Destroy(*d); s.FlushDestroyed(); Check(Raycast(s, { 0.1f, 0.2f, -9, 0.1f }, Axis(2), 50, hit) && hit.distance > front + 0.8f, (n + "a ray goes into the hole").c_str(), hit.distance, front + 1); Check(Raycast(s, { -1.0f, -1.0f, -9, 0 }, Axis(2), 50, hit) && hit.distance < front + 1.5f, (n + "but not beside it").c_str(), hit.distance, front);
+        for (int i = 0; i < 12; i++) c->Carve(s, { 0.1f, 0.2f, -9, 0.1f }, Axis(2)); c->Finish(s); for (auto* d : debris(s, o->name)) s.Destroy(*d); s.FlushDestroyed(); Check(!Raycast(s, { 0.1f, 0.2f, -9, 0.1f }, Axis(2), 50, hit), (n + "in the end all the way through").c_str(), hit.distance, 99); Check(c->Holes() < 15, (n + "shots through the opening do nothing").c_str(), c->Holes(), 8); Check(gap(bits(*o)) < 0.001, (n + "still closed").c_str(), gap(bits(*o)), 0);
+    }
+    auto wall = [](Scene& s, float ball) { auto* w = s.Create("Wall"); w->transform.scale = { 4, 4, 0.5f, 4 }; w->Add<MeshRenderer>()->color = { 1, 0, 0, 1 }; w->Add<Collider>(); w->Add<Carvable>()->size = 1.5f; w->Add<NetworkObject>(); s.env.gravity = {}; if (ball > 0) { auto* b = s.Create("Ball"); b->transform.position = { 0, 0, -2, 0 }; b->transform.scale = Vec4(1, 1, 1, 1) * 0.3f; b->Add<Collider>()->shape = Collider::Hypersphere; b->Add<Rigidbody>()->startVelocity = { 0, 0, ball, 0 }; } return w; };
+    auto through = [](Scene& s, const Vec4& at) { RayHit h; return !Raycast(s, at + Vec4(0, 0, -5, 0), Axis(2), 4.9f, h); }; auto wait = [&](Scene& s, Physics4D& ph, GameObject* w, int n) { run(s, ph, n); w->Get<Carvable>()->Finish(s); };
+    {   Scene s; auto* w = wall(s, 0); s.env.gravity = { 0, -9.81f, 0, 0 }; w->transform.scale.z = 1.5f; w->Get<Carvable>()->debrisSeconds = 0; auto* f = s.Create("Floor"); f->transform.position = { 0, -2.5f, 0, 0 }; f->transform.scale = { 40, 1, 40, 40 }; f->Add<Collider>(); Physics4D ph; run(s, ph, 1); w->Get<Carvable>()->Carve(s, { 0, 0, -5, 0 }, Axis(2)); wait(s, ph, w, 1); run(s, ph, 240); int in = 0; const auto d = debris(s, "Wall"); for (auto* x : d) { const Vec4 p = x->WorldPosition(); in += p.z > -0.75f && p.y > -1; Check(p.y > -2.1f, "debris lies on the floor", p.y, -2); } Check(d.size() >= 3 && in <= 1, "debris leaves the hole, but a piece may lie on its edge", in, 0); }
+    {   Scene s; auto* w = wall(s, 4); Physics4D ph; wait(s, ph, w, 60); Check(w->Get<Carvable>()->Holes() == 0, "a slow ball makes no hole"); }
+    {   Scene s; auto* w = wall(s, 12); Physics4D ph; wait(s, ph, w, 20); Check(w->Get<Carvable>()->Holes() == 1, "a fast one does", w->Get<Carvable>()->Holes(), 1); const auto d = debris(s, "Wall"); Check(d.size() >= 2, "with debris", (double)d.size(), 4); w->Get<Carvable>()->debrisSeconds = 1; run(s, ph, 60 * 11); Check(debris(s, "Wall").empty(), "which goes after a while", (double)debris(s, "Wall").size(), 0); Check(s.Find(w->id) == w, "the wall stays"); }
+    {   fs::create_directories(fs::u8path(root + "/scripts"), ec); WriteTextFile(root + "/scripts/Carve.lua", "function start() self:event('carve'):connect(function(at) game.x = at.x end) end\nfunction update() if not done then done = true self:carve(vec4(1, 0, -5, 0), vec4(0, 0, 1, 0), 2) end end\n");
+        Scene s; auto* w = wall(s, 0); w->Add<LuaScript>()->script = "Carve.lua"; Physics4D ph; wait(s, ph, w, 3); run(s, ph, 2); Check(w->Get<Carvable>()->Holes() == 1, "Lua makes a hole"); Near(s.globals["x"], 1, 1e-3, "and hears where"); w->Get<Carvable>()->Carve(s, { 1, 0, -5, 0 }, Axis(2), 2); w->Get<Carvable>()->Finish(s); for (auto* d : debris(s, "Wall")) s.Destroy(*d); s.FlushDestroyed(); Check(through(s, { 1, 0, 0, 0 }), "one can go through"); Check(!through(s, { -1.5f, 0, 0, 0 }), "only there"); Check(!through(s, { 1, 0, 0, 1.8f }), "and not at another W"); }
+    {   Scene s; auto* w = wall(s, 0); w->Get<MeshRenderer>()->mesh = "Terrain"; Physics4D ph; wait(s, ph, w, 2); w->Get<Carvable>()->Carve(s, {}); Check(w->Get<Carvable>()->Holes() == 0 && !Carvable::Problem(*w).empty(), "what cannot have holes says so"); }
+    {   // everyone has the same holes, also who joins later
+        auto wire = std::make_shared<NetLinks::Wire>(); Machine m[3]; for (auto& x : m) x.file = [&](const std::string& n) { Scene s; s.name = n; wall(s, 0); return s.Save(); }; auto go = [&](int n) { for (int i = 0; i < 60; i++) { wire->now += 1 / 60.0; for (int k = 0; k < n; k++) m[k].Frame(); } };
+        auto join = [&](int k) { std::unique_ptr<NetLink> x, y; NetLinks::Pair(wire, x, y); m[0].scene.net->Add(std::move(x)); m[k].scene.net = NetSession::Join(std::move(y), "B"); }; auto of = [&](int k) { return m[k].scene.Find(std::string("Wall")); }; auto finish = [&](int n) { go(n); for (int k = 0; k < n; k++) if (of(k)) of(k)->Get<Carvable>()->Finish(m[k].scene); };
+        m[0].scene.net = NetSession::Host("A"); m[0].scene.LoadScene("Main"); go(1); join(1); go(2); if (!of(0) || !of(1)) { Check(false, "the guest has the wall"); return; }
+        of(1)->Get<Carvable>()->Carve(m[1].scene, { 1, 0, -5, 0 }, Axis(2), 2); of(0)->Get<Carvable>()->Carve(m[0].scene, { -1, 0, -5, 0 }, Axis(2), 2); finish(2);
+        for (int k = 0; k < 2; k++) { Check(of(k)->Get<Carvable>()->Holes() == 2, "both have both holes", of(k)->Get<Carvable>()->Holes(), 2); Check(debris(m[k].scene, "Wall").size() >= 4, "and debris", (double)debris(m[k].scene, "Wall").size(), 8); }
+        join(2); finish(3); if (!of(2)) { Check(false, "the third has the wall"); return; } Check(of(2)->Get<Carvable>()->Holes() == 2, "who joins later too", of(2)->Get<Carvable>()->Holes(), 2); Check(debris(m[2].scene, "Wall").empty(), "without the debris of long ago"); const double v0 = Volume(bits(*of(0))); for (int k = 1; k < 3; k++) Near(Volume(bits(*of(k))), v0, std::fabs(v0) * 1e-4, "with the same shape");
+    }
+    Assets::SetRoot(before); Prefabs::Forget(); Models::Forget(); fs::remove_all(fs::u8path(root), ec);
+}
+
 // Models that are baked into pieces, and break.
 static void TestBreaking() {
     namespace fs = std::filesystem; const std::string before = Assets::Root(), root = (fs::temp_directory_path() / ("4dspace_break_test_" + std::to_string(GetCurrentProcessId()))).generic_u8string(); std::error_code ec; fs::create_directories(fs::u8path(root + "/models"), ec); Assets::SetRoot(root); Prefabs::Forget(); Models::Forget(); std::string e, notes;
@@ -1507,17 +1600,35 @@ static void TestBreaking() {
     {   Scene s; build(s, 12); Physics4D ph; int heard = 0; s.On(*s.Find(std::string("Wall")), "break", nullptr, [&](const Json&) { heard++; }); run(s, ph, 40); Check(!s.Find(std::string("Wall")) && broken(s) == count, "a fast one does", broken(s), count); Check(heard == 1, "and an event tells", heard, 1); auto* b = s.Find(std::string("Ball")); Check(b && b->Get<Rigidbody>()->velocity.z > 0.5f, "the ball goes on", b ? b->Get<Rigidbody>()->velocity.z : 0, 1);
         auto* g = s.Find(prefab); if (g) { float weight = 0, away = 0; bool red = true; for (auto& c : g->children) { weight += c->Get<Rigidbody>()->mass; away = std::max(away, Length(c->Get<Rigidbody>()->velocity)); red &= c->Get<MeshRenderer>()->color.x == 1 && c->Get<MeshRenderer>()->color.y == 0; Near(c->transform.scale.x, 3, 1e-3, "pieces are as large as the wall was"); } Near(weight, 8, 0.05, "they weigh what the wall did"); Check(red, "and look like it"); Check(away > 0.5f && away < 20, "they fly apart", away, 5); } }
     {   Scene s; auto* w = build(s, 0); Physics4D ph; run(s, ph, 2); w->Get<Destructible>()->Break(s, { 0, 1.5f, 0, 0 }, 0); run(s, ph, 60); float most = 0; if (auto* g = s.Find(prefab)) for (auto& c : g->children) most = std::max(most, Length(c->Get<Rigidbody>()->velocity)); Check(broken(s) == count && most < 0.15f, "without force the pieces stay together: they do not overlap", most, 0); }
+    for (float seconds : { 0.0f, 0.5f }) {   // the colliders of the pieces go after a while
+        Scene s; auto* w = build(s, 0); s.env.gravity = { 0, -9.81f, 0, 0 }; w->Get<Destructible>()->colliderSeconds = seconds; { Scene made; auto* g = made.SpawnPrefab(prefab, {}, Mat4()); g->children[0]->Get<Rigidbody>()->kinematic = true; Check(Prefabs::Write("Standing", Scene::SaveObject(*g), e), "one piece is made to stand"); } w->Get<Destructible>()->pieces = "Standing"; auto* f = s.Create("Floor"); f->transform.position = { 0, -6.5f, 0, 0 }; f->transform.scale = { 60, 1, 60, 60 }; f->Add<Collider>(); Physics4D ph; run(s, ph, 2); w->Get<Destructible>()->Break(s, { 0, 1.5f, 0, 0 }); run(s, ph, 2);
+        auto* g = s.Find(std::string("Standing")); if (!g) g = s.Find(prefab); Check(g && g->children.size() > 3, "it broke"); if (!g) continue; auto* fixed = g->children[0].get(); const Vec4 stood = fixed->WorldPosition(); auto solid = [&] { int n = 0; for (auto& c : g->children) n += c->Get<Collider>()->enabled; return n; }; const int all = (int)g->children.size();
+        run(s, ph, 42); Near(Length(fixed->WorldPosition() - stood), 0, 1e-5, "a kinematic piece stays where it was"); Check(solid() == all, "pieces that still fall collide after their time as well"); run(s, ph, 60 * 7); if (seconds == 0) { Check(solid() == all, "0: they keep their colliders"); continue; }
+        Check(solid() == 1 && fixed->Get<Collider>()->enabled, "then only a kinematic piece has one"); std::vector<Vec4> at; float low = 99; for (auto& c : g->children) { at.push_back(c->WorldPosition()); low = std::min(low, at.back().y); } Check(low > -6.2f, "none went through the floor"); run(s, ph, 60); float moved = 0; for (size_t i = 0; i < at.size(); i++) moved = std::max(moved, Length(g->children[i]->WorldPosition() - at[i])); Near(moved, 0, 1e-5, "and they stay where they are");
+    }
     {   Scene s; auto* w = build(s, 0); auto* d = w->Get<Destructible>(); d->pieceSeconds = 0.5f; Physics4D ph; run(s, ph, 2); d->Damage(s, 60); Check(!d->IsBroken(), "it bears some damage"); Near(d->health, 40, 1e-3, "and has less health"); d->Damage(s, 60); Check(d->IsBroken(), "then breaks"); d->Break(s); run(s, ph, 2); Check(broken(s) == count, "once", broken(s), count); run(s, ph, 45); Check(broken(s) == 0, "pieces vanish after their time", broken(s), 0); }
     {   fs::create_directories(fs::u8path(root + "/scripts"), ec); WriteTextFile(root + "/scripts/Break.lua", "function start() self:event('break'):connect(function() game.event = 1 end) end\nfunction update() if scene.time() > 0.1 then game.left = self:damage(30) end if scene.time() > 0.2 then self:shatter(self.position, 2) end end\nfunction on_break() game.told = 1 end\n");
         Scene s; auto* w = build(s, 0); w->Add<LuaScript>()->script = "Break.lua"; Physics4D ph; run(s, ph, 30); Check(broken(s) == count, "Lua breaks it", broken(s), count); Check(s.globals["told"] == 1 && s.globals["event"] == 1 && s.globals["left"] < 100, "on_break is called"); }
     {   // rubble at rest
-        Scene s; auto* w = build(s, 0); s.env.gravity = { 0, -9.81f, 0, 0 }; auto* f = s.Create("Floor"); f->transform.position = { 0, -0.5f, 0, 0 }; f->transform.scale = { 40, 1, 40, 40 }; f->Add<Collider>(); Physics4D ph; run(s, ph, 2); w->Get<Destructible>()->Break(s); run(s, ph, 60 * 8); auto* g = s.Find(prefab); if (!g) return; auto resting = [&] { int n = 0; for (auto& c : g->children) n += c->Get<Rigidbody>()->IsResting(); return n; }; Check(resting() == count, "rubble comes to rest", resting(), count); Check(ph.contactCount == 0, "and costs nothing then", ph.contactCount, 0);
+        Scene s; auto* w = build(s, 0); w->Get<Destructible>()->colliderSeconds = 0; s.env.gravity = { 0, -9.81f, 0, 0 }; auto* f = s.Create("Floor"); f->transform.position = { 0, -0.5f, 0, 0 }; f->transform.scale = { 40, 1, 40, 40 }; f->Add<Collider>(); Physics4D ph; run(s, ph, 2); w->Get<Destructible>()->Break(s); run(s, ph, 60 * 8); auto* g = s.Find(prefab); if (!g) return; auto resting = [&] { int n = 0; for (auto& c : g->children) n += c->Get<Rigidbody>()->IsResting(); return n; }; Check(resting() == count, "rubble comes to rest", resting(), count); Check(ph.contactCount == 0, "and costs nothing then", ph.contactCount, 0);
         GameObject* top = g->children[0].get(); for (auto& c : g->children) if (c->WorldPosition().y > top->WorldPosition().y) top = c.get(); const Vec4 at = top->WorldPosition(); auto* b = s.Create("Ball"); b->transform.position = at + Vec4(0, 0, -3, 0); b->transform.scale = Vec4(1, 1, 1, 1) * 0.5f; b->Add<Collider>()->shape = Collider::Hypersphere; auto* rb = b->Add<Rigidbody>(); rb->mass = 5; rb->gravityScale = 0; rb->startVelocity = { 0, 0, 10, 0 }; run(s, ph, 40); Check(Length(top->WorldPosition() - at) > 0.1f, "until something hits it", Length(top->WorldPosition() - at), 0.5); s.Destroy(*b); run(s, ph, 60 * 6); Check(resting() == count, "and again", resting(), count);
         float low = 99; for (auto& c : g->children) low = std::min(low, c->WorldPosition().y); s.Destroy(*f); run(s, ph, 60); float now = -99; for (auto& c : g->children) now = std::max(now, c->WorldPosition().y); Check(now < low, "without the floor all of it falls", now, low); }
     {   // a figure breaks in its pose
         prefab.clear(); o.pieces = 24; Check(BakePieces(figure, o, prefab, notes, e), "a figure is baked"); Check(prefab == figure + " Pieces", "under its own name"); Scene s; auto* f = Models::Place(s, figure, nullptr, true); f->transform.position = { 5, 0, 0, 0 }; f->Add<Destructible>()->pieces = prefab; auto* a = f->Get<Animator>(); std::string why; Animator::Options loop; loop.loop = Animator::Loop; a->Play("Humanoid/Idle", loop, why); s.env.gravity = {}; s.Update(0.3f); PoseModels(s);
         Vec4 lo{ 99, 99, 99, 99 }, hi = lo * -1; auto grow = [&](const MeshRenderer& r, Vec4& low, Vec4& high) { const Affine4 w = r.owner->World(); for (auto& v : r.Shape()->verts) { const Vec4 p = w.Point(v.p); for (int i = 0; i < 4; i++) { low[i] = std::min(low[i], p[i]); high[i] = std::max(high[i], p[i]); } } }; grow(*f->Get<MeshRenderer>(), lo, hi); f->Get<Destructible>()->Break(s, { 5, 0, 0, 0 }, 0); s.FlushDestroyed();
         Vec4 l2{ 99, 99, 99, 99 }, h2 = l2 * -1; s.ForEach([&](GameObject& g) { if (auto* r = g.Get<MeshRenderer>()) grow(*r, l2, h2); }); for (int i = 0; i < 3; i++) Near(h2[i] - l2[i], hi[i] - lo[i], 0.1, "a figure breaks in the pose that it has"); prefab = "Wall Pieces"; }
+    {   // the prefab with the pieces in a scene, as an object that can break
+        Scene s; auto* w = s.SpawnPrefab(prefab, { 0, 1.5f, 0, 0 }, Mat4()); w->transform.scale = { 3, 3, 0.4f, 2 }; w->Add<Collider>(); w->Add<Destructible>()->pieces = prefab; const size_t own = w->children.size(); const Vec4 first = w->children[0]->WorldPosition(); const uint64_t id = w->id;
+        Physics4D ph; run(s, ph, 90); w = s.Find(id); Check(w && !w->Get<Destructible>()->IsBroken() && own > 2, "pieces that are put together do not break by themselves"); if (w) Near(Length(w->children[0]->WorldPosition() - first), 0, 1e-5, "and hold together");
+        auto* b = s.Create("Ball"); b->transform.position = { 0, 1.5f, -4, 0 }; b->Add<Collider>()->shape = Collider::Hypersphere; b->Add<Rigidbody>()->startVelocity = { 0, 0, 14, 0 }; run(s, ph, 60); Check(!s.Find(id) && broken(s) == (int)own, "until something hits them", broken(s), (double)own); }
+    {   // ready prefabs, and back to the whole model
+        std::string ready, why, parts = figure + " Pieces"; BreakOptions few; few.pieces = 6; Check(BakePieces(figure, few, parts, notes, e) && MakeBreakable(figure, parts, ready, why) && ready == figure + " Breakable", "a prefab that can break"); Scene s; auto* f = s.SpawnPrefab(ready, {}, Mat4()); Check(f && f->Get<Destructible>() && f->Get<Destructible>()->pieces == parts && f->Get<Collider>() && f->Get<MeshRenderer>() && WholeOf(*f).empty(), "holds the whole model");
+        auto* g = s.SpawnPrefab(parts, { 1, 2, 3, 4 }, Mat4()); g->transform.scale = { 2, 2, 2, 2 }; auto* d = g->Add<Destructible>(); d->pieces = parts; d->health = 55; g->Add<Collider>()->friction = 0.9f; Check(WholeOf(*g) == figure, "pieces know what they were made of"); g = MakeWhole(s, *g);
+        Check(g && g->Get<MeshRenderer>() && g->Get<Destructible>() && g->Get<Destructible>()->health == 55 && g->Get<Destructible>()->pieces == parts && g->Get<Collider>()->friction == 0.9f && WholeOf(*g).empty(), "the whole model takes their place"); if (g) Near(Length(g->transform.position - Vec4(1, 2, 3, 4)) + std::fabs(g->transform.scale.x - 2), 0, 1e-5, "where they were"); }
+    {   // what physics remembers about a pair does not hide a hit, and a pile becomes quiet
+        Scene s; s.env.gravity = {}; auto* a = s.Create("A"); a->Add<MeshRenderer>()->mesh = "24-Cell"; a->Add<Collider>()->shape = Collider::Convex; auto* b = s.Create("B"); b->transform.position = { 3, 0.1f, 0, 0 }; b->Add<MeshRenderer>()->mesh = "24-Cell"; b->Add<Collider>()->shape = Collider::Convex; auto* rb = b->Add<Rigidbody>(); rb->canRest = true;
+        Physics4D ph; run(s, ph, 30); rb->velocity = { -2, 0, 0, 0 }; float nearest = 9; for (int i = 0; i < 180; i++) { run(s, ph, 1); nearest = std::min(nearest, Length(b->WorldPosition() - a->WorldPosition())); } Check(nearest > 0.6f && nearest < 1.6f, "what was apart still collides later", nearest, 1); Check(rb->velocity.x > -0.05f, "and is stopped", rb->velocity.x, 0);
+        rb->canRest = false; b->SetWorldPosition({ 0.5f, 0, 0, 0 }); run(s, ph, 30); Check(Length(b->WorldPosition()) > 0.65f, "set into the other one, it is pushed out", Length(b->WorldPosition()), 0.7); }
     {   // two machines
         auto wire = std::make_shared<NetLinks::Wire>(); Scene plan; build(plan, 0); auto* me = plan.Create("Me"); me->transform.position = { 0, 1, -8, 0 }; me->Add<FirstPersonController>(); Machine ma, mb; ma.file = mb.file = [&](const std::string&) { return plan.Save(); }; ma.Load("x"); mb.Load("x"); Scene &a = ma.scene, &b = mb.scene; a.net = NetSession::Host("A"); std::unique_ptr<NetLink> x, y; NetLinks::Pair(wire, x, y); a.net->Add(std::move(x)); b.net = NetSession::Join(std::move(y), "B");
         auto both = [&](int n) { for (int i = 0; i < n; i++) { wire->now += 1 / 60.0; ma.Frame(); mb.Frame(); } }; both(120); auto* w = b.Find(std::string("Wall")); Check(w && b.net->state == NetSession::Running, "two machines have the wall"); if (w) w->Get<Destructible>()->Break(b); both(60); Check(broken(a) == count && broken(b) == count, "it breaks for everyone", broken(a), count); Check(!a.Find(std::string("Wall")) && !b.Find(std::string("Wall")), "and is gone for both"); }
@@ -1551,6 +1662,16 @@ static void TestStartSpots() {
         for (bool on : { false, true }) { auto* c = q->Get<Collider>(); auto* f = Net::Player(a, 2); auto* e = f ? f->Get<Collider>() : nullptr; Check(c && e && e->enabled == !on, "a figure is solid as its player was"); if (!c || !e) break; auto* m = p->Get<Collider>(); m->enabled = !on; c->enabled = on; for (int i = 0; i < 40; i++) { ma.Frame(); mb.Frame(); } Check(e->enabled == on, on ? "a collider is on again for everybody" : "a collider that is off is off for everybody"); auto* g = Net::Player(b, 1); Check(m->enabled == !on && g && g->Get<Collider>()->enabled == !on, "of that player only"); m->enabled = true; for (int i = 0; i < 40; i++) { ma.Frame(); mb.Frame(); } }
         if (spots == 2) { Near(q->WorldPosition().x, 5, 0.1, "the second player gets the second spot"); Near(p->WorldPosition().x, 0, 0.1, "the first keeps the first"); } else Near(apart, 1.5, 0.2, "with one spot they stand next to each other");
     }
+    {   // at which W the others see a player
+        auto wire = std::make_shared<NetLinks::Wire>(); Scene plan; build(plan, 2); auto* one = plan.Find(std::string("Spot 1"))->Get<StartSpot>(); one->seenBy = StartSpot::BetweenW; one->fromW = 0; one->toW = 2; auto* two = plan.Find(std::string("Spot 2"))->Get<StartSpot>(); two->seenBy = StartSpot::AroundPlayer; two->fromW = 3; two->toW = 1;
+        Machine m[2]; for (auto& x : m) { x.file = [&](const std::string&) { return plan.Save(); }; x.Load("x"); } m[0].scene.net = NetSession::Host("A"); std::unique_ptr<NetLink> x, y; NetLinks::Pair(wire, x, y); m[0].scene.net->Add(std::move(x)); m[1].scene.net = NetSession::Join(std::move(y), "B");
+        auto go = [&](int n) { for (int i = 0; i < n; i++) for (auto& k : m) k.Frame(); }; go(150); Scene &a = m[0].scene, &b = m[1].scene; auto *p = Net::LocalPlayer(a), *q = Net::LocalPlayer(b); if (!p || !q) { Check(false, "both play"); return; }
+        auto at = [&](float w1, float w2) { Vec4 v = p->WorldPosition(); v.w = w1; p->SetWorldPosition(v); v = q->WorldPosition(); v.w = w2; q->SetWorldPosition(v); go(40); };
+        auto seen = [&](Scene& s, int who) { auto* f = Net::Player(s, who); if (!f || !f->IsActiveInHierarchy()) return false; const Vec4 c = f->WorldPosition(); RayHit h; Vec4 from = c + Vec4(0, 0, -2, 0); from.w = s.MainCamera()->WorldPosition().w; Check(f->whole && std::fabs(c.w + f->WholeShift(from.w) - from.w) < 0.01f, "who is seen is seen whole"); Check(Raycast(s, from, Axis(2), 5, h) && h.object && (h.object == f || h.object->IsDescendantOf(f)), "and can be hit"); return true; }; auto named = [](Scene& s, const char* n) { for (auto& l : s.labels) if (l.text == n) return true; return false; };
+        at(1, 1); Check(seen(b, 1) && named(b, "A"), "the first is seen within its values"); Check(!seen(a, 2) && !named(a, "B"), "the second is not seen at its own W"); RayHit h; Check(!Raycast(a, q->WorldPosition() + Vec4(0, 0, -2, 0), Axis(2), 4, h), "and cannot be hit there");
+        at(3, 1); Check(seen(a, 2) && named(a, "B"), "but two further on"); Check(seen(b, 1), "the values stay when the first moves along W"); at(3, 2.5f); Check(!seen(b, 1) && !seen(a, 2), "neither sees the other"); at(5, 2.5f); Check(seen(a, 2), "the range of the second moves with it"); Check(p->IsActiveInHierarchy() && q->IsActiveInHierarchy(), "everybody sees themselves");
+        b.Find(std::string("Spot 1"))->Get<StartSpot>()->seenBy = StartSpot::WhereItIs; at(2.5f, 2.5f); auto* f = Net::Player(b, 1); Check(f && f->active && !f->whole, "a script can change it");
+    }
     {   // every player has the prefab of their own spot, here and as the others see them
         { std::string e; for (int i = 1; i <= 3; i++) { Scene m; auto* p = m.Create("Role " + std::to_string(i)); p->Add<ThirdPersonController>()->wPerMove = {}; const char* mesh[] = { "Tesseract", "Hypersphere", "16-cell" }; { auto* r = p->Add<MeshRenderer>(); r->mesh = mesh[i - 1]; r->color = { 0.2f, 0.9f, 0.4f, 1 }; r->material = "Paint"; } if (i == 2) p->transform.scale = { 1.5f, 1.5f, 1.5f, 1.5f }; auto* c = p->Add<Collider>(); c->shape = Collider::Hypersphere; c->radius = 0.3f + 0.05f * i; Json j = m.SaveObject(*p); Check(Prefabs::Write(p->name, j, e), "a prefab for a role"); } }
         for (const char* second : { "Role 2", "", "Nobody" }) {
@@ -1563,6 +1684,40 @@ static void TestStartSpots() {
         }
     }
     Assets::SetRoot(before); Prefabs::Forget(); fs::remove_all(fs::u8path(root), ec);
+}
+// A component with references, known only during the test.
+struct RefTester : Component {
+    Ref<Collider> shell; Ref<GameObject> door; const char* TypeName() const override { return "RefTester"; } void Reflect(Visitor& v) override { v.ComponentRef("Shell", shell); v.ObjectRef("Door", door); }
+};
+static void TestReferences() {
+    namespace fs = std::filesystem; const std::string before = Assets::Root(), root = (fs::temp_directory_path() / ("4dspace_ref_test_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()))).generic_u8string(); std::error_code ec; fs::create_directories(fs::u8path(root + "/scripts"), ec); Assets::SetRoot(root); Prefabs::Forget();
+    const size_t types = ComponentTypes().size(); ComponentRegistrar("RefTester", "Test", [] { return std::unique_ptr<Component>(new RefTester()); }); std::string e;
+    auto at = [](Scene& s, const char* n) { return s.Find(std::string(n)); }; auto of = [](GameObject* o) { return o->Get<RefTester>(); }; auto again = [](Scene& to, const Scene& from) { Json j; std::string x; Json::Parse(from.Save().Dump(), j, x); to.Load(j); };
+    Scene s; s.MakeCurrent(); auto *a = s.Create("A"), *b = s.Create("B"); auto* one = b->Add<Collider>(); auto* two = b->Add<Collider>(); auto* r = a->Add<RefTester>(); Check(!r->shell && !r->door && r->shell.Get() == nullptr, "a reference starts empty");
+    bool threw = false; try { r->shell->enabled = false; } catch (const std::exception& x) { threw = std::string(x.what()).find("Collider") != std::string::npos; } Check(threw, "using an empty one says what is missing");
+    r->shell = two; r->door = b; Check(r->shell == two && r->door == b && r->door->name == "B", "a script sets it"); r->shell->enabled = false; Check(!two->enabled && one->enabled, "and changes the component"); b->name = "Renamed"; Check(r->shell == two, "another name does not matter");
+    {   Scene t; again(t, s); t.MakeCurrent(); auto* q = of(at(t, "A")); auto* other = at(t, "Renamed"); Check(q->door == other && q->shell && q->shell.Get() == other->components[1].get(), "it is saved, the second of two as well"); q->shell = nullptr; q->door = nullptr; Scene u; again(u, t); u.MakeCurrent(); Check(!of(at(u, "A"))->shell && !of(at(u, "A"))->door, "none is saved too"); }
+    s.MakeCurrent(); Check(r->shell == two, "each scene has its own"); b->Remove(*two); Check(!r->shell, "a removed component is gone"); s.FlushDestroyed(); Check(!r->shell, "and another one does not take its place"); r->shell = one; s.Destroy(*b); Check(!r->shell && !r->door, "with its object, too"); s.FlushDestroyed(); Check(!r->shell && !r->door, "also later");
+    {   Scene t; again(t, s); const uint64_t lost = of(at(t, "A"))->door.object; t.MakeCurrent(); Check(lost && t.Create("New")->id != lost && !of(at(t, "A"))->door, "a new object does not take the number of a deleted one"); }
+    // Copies: references inside the group lead to the parts of the copy, others stay.
+    {   Scene t; t.MakeCurrent(); auto *wall = t.Create("Wall"), *top = t.Create("Top"), *part = t.Create("Part", top); part->Add<Collider>(); auto* x = top->Add<RefTester>(); x->shell = part->Get<Collider>(); x->door = wall; auto* c = t.SpawnPrefab(*top, {}); auto* y = of(c); Check(y->shell == c->children[0]->Get<Collider>() && y->door == wall, "a copy refers to its own parts"); Check(x->shell == part->Get<Collider>(), "the original to its own");
+        auto* q = t.Create("Q"); q->Add<RefTester>()->door = top; const Json jq = Scene::SaveObject(*q), jt = Scene::SaveObject(*top); auto two2 = t.Instantiate({ { &jq, nullptr }, { &jt, nullptr } }); Check(of(two2[0])->door == two2[1], "things that are copied together refer to each other");
+        const std::string clip = ObjectTools::Copy({ top }, "x"); auto here = ObjectTools::Paste(t, clip, "x", nullptr); Check(of(here[0])->door == wall && of(here[0])->shell == here[0]->children[0]->Get<Collider>(), "pasted"); Scene w; w.Create("1"); w.Create("2"); auto there = ObjectTools::Paste(w, clip, "y", nullptr); w.MakeCurrent(); Check(!of(there[0])->door.object && of(there[0])->shell == there[0]->children[0]->Get<Collider>(), "in another scene, those to things that are not there are empty"); }
+    // Prefabs
+    auto text = [](Scene& q) { Json j = q.Save(); Prefabs::Mark(j); return j; }; auto load = [](Scene& q, const Json& j) { std::string x; Json k; Json::Parse(j.Dump(), k, x); Prefabs::Sync(k); q.Load(k); }; auto named = [&](Json& j, const char* n) -> Json* { for (auto& kv : j.obj) if (kv.first == "objects") for (auto& o : kv.second.arr) if (o.Find("name")->str == n) return &o; return nullptr; };
+    {   Scene t; t.MakeCurrent(); t.Create("Wall"); auto *top = t.Create("Top"), *p1 = t.Create("P1", top), *p2 = t.Create("P2", top); p1->Add<Collider>(); p2->Add<Collider>(); top->Add<RefTester>()->shell = p1->Get<Collider>(); p1->Add<RefTester>()->door = top; of(top)->door = at(t, "Wall");
+        Json j = text(t); Check(Prefabs::Write("Top", *named(j, "Top"), e), "a prefab with references"); load(t, j); top = at(t, "Top"); Check(of(top)->shell == top->children[0]->Get<Collider>() && of(top)->door == at(t, "Wall"), "the copy keeps them, the one to the outside as well");
+        j = text(t); auto what = Prefabs::Changes(*named(j, "Top")); Check(what.size() == 1 && what[0].what == "RefTester/Door", "only that one differs", (double)what.size(), 1);
+        auto* n = t.SpawnPrefab("Top", { 5, 0, 0, 0 }); Check(n && of(n)->shell == n->children[0]->Get<Collider>() && !of(n)->door && of(n->children[0].get())->door == n, "a spawned one refers to its own parts"); t.Destroy(*n); t.FlushDestroyed();
+        Json link = *Prefabs::Find("Top"); Prefabs::Link(link, "Top"); auto* second = t.Instantiate(link); second->name = "Second"; j = text(t); Check(Prefabs::Changes(*named(j, "Second")).empty(), "a fresh copy has no changes", (double)Prefabs::Changes(*named(j, "Second")).size(), 0); load(t, j); Check(!Prefabs::Sync(j), "and nothing to bring up to date");
+        top = at(t, "Top"); of(top)->shell = top->children[1]->Get<Collider>(); auto* p3 = t.Create("P3", top); p3->Add<RefTester>()->door = top->children[0].get(); of(top->children[1].get()) ? (void)0 : (void)(top->children[1]->Add<RefTester>()->door = p3);
+        j = text(t); Check(Prefabs::Write("Top", *named(j, "Top"), e), "changed"); load(t, j); second = at(t, "Second"); Check(second->children.size() == 3 && of(second)->shell == second->children[1]->Get<Collider>(), "the other copy follows, with its own part"); Check(second->children.size() == 3 && of(second->children[1].get()) && of(second->children[1].get())->door == second->children[2].get() && of(second->children[2].get())->door == second->children[0].get(), "also to and from a new part");
+        of(second)->shell = second->children[0]->Get<Collider>(); j = text(t); what = Prefabs::Changes(*named(j, "Second")); Check(what.size() == 1 && what[0].what == "RefTester/Shell", "another choice is a change", (double)what.size(), 1); Prefabs::Revert(*named(j, "Second")); load(t, j); second = at(t, "Second"); Check(of(second)->shell == second->children[1]->Get<Collider>(), "that can be taken back");
+        of(second)->shell = second->children[0]->Get<Collider>(); j = text(t); what = Prefabs::Changes(*named(j, "Second")); Check(Prefabs::Apply(*named(j, "Second"), what, e), "or applied"); load(t, j); top = at(t, "Top"); Check(of(top)->shell == top->children[0]->Get<Collider>() && of(top)->door == at(t, "Wall"), "then the others follow"); }
+    // Lua reads and sets them as objects.
+    {   WriteTextFile(root + "/scripts/r.lua", "function start() game.a = self:get('RefTester', 'Door') == nil and 1 or 0; self:set('RefTester', 'Door', scene.find('W')); self:set('RefTester', 'Shell', scene.find('W')); game.b = self:get('RefTester', 'Shell').name == 'W' and 1 or 0; game.c = pcall(function() self:set('RefTester', 'Shell', self) end) and 0 or 1 end");
+        Scene t; auto* w = t.Create("W"); w->Add<Collider>(); auto* o = t.Create("O"); auto* x = o->Add<RefTester>(); o->Add<LuaScript>()->script = "r.lua"; t.Update(1 / 60.0f); Check(t.globals["a"] == 1 && t.globals["b"] == 1 && t.globals["c"] == 1, "Lua"); Check(x->door == w && x->shell == w->Get<Collider>(), "sets them"); }
+    ComponentTypes().resize(types); Assets::SetRoot(before); Prefabs::Forget(); fs::remove_all(fs::u8path(root), ec);
 }
 static void TestPrefabs() {
     namespace fs = std::filesystem; const std::string before = Assets::Root(), root = (fs::temp_directory_path() / ("4dspace_prefab_test_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()))).generic_u8string(); std::error_code ec; fs::create_directories(fs::u8path(root + "/scripts"), ec); Assets::SetRoot(root); Prefabs::Forget(); std::string e;
@@ -1840,9 +1995,10 @@ int RunSelfTest(const std::string& group) {
     if (want("control")) TestControl();
     if (want("joints")) TestJoints();
     if (want("paths")) TestPaths();
-    if (want("prefabs")) TestPrefabs();
+    if (want("prefabs")) { TestPrefabs(); TestReferences(); }
     if (want("spots")) TestStartSpots();
     if (want("break")) TestBreaking();
+    if (want("carve")) TestCarving();
     if (want("rename")) TestRename();
     if (want("files")) { TestAssetFiles(); TestAssetWatch(); }
     if (want("inspector")) TestInspector();
@@ -1851,6 +2007,7 @@ int RunSelfTest(const std::string& group) {
     if (want("states")) TestStates();
     if (want("script")) TestResults();
     if (want("script")) TestReference();
+    if (want("script")) TestHints();
     if (want("whole")) TestWhole();
     for (int i = 0; i < 3; i++) if (want(i == 0 ? "net" : i == 1 ? "net2" : "net3")) { TestNet(i); if (!i) { TestNetCpp(); TestNetStates(); } }
     if (want("doors")) TestDoors();

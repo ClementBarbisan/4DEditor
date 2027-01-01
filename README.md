@@ -145,6 +145,8 @@ Bumping into something never changes the W of the player, only that of the objec
 **Start spots.** Make a prefab of your player (drag it from the Hierarchy into the Project panel) and choose *Create > Player > Start Spot*. Drag the prefab onto the **Player** field of the spot. The player appears there when the scene starts and looks the way of the arrow.
 A player that is still in the scene is switched off then, and so are other cameras. **End** drops the spot so that the player stands on the floor. In a multiplayer game give each player a spot of their own: the first in the Hierarchy is for the first player. Each player gets the prefab of their own spot, so they can be different characters. A spot without a prefab, and players beyond the last spot, take the first one that is chosen.
 
+**Players that are seen at different W.** With *Seen by Others* each Start Spot says at which W the other players see the one who starts there. For example *Between W Values* with 0 to 2 on the first spot and 3 to 5 on the second: the first player is seen only by those whose own W is from 0 to 2, the second only from 3 to 5. *Around the Player* counts the range from where the player is along W, so it moves with them: with 1 to 3 one is seen from there, but not by somebody at the same W. Who does not see a player cannot hit them either. Players beyond the last spot are seen as usual.
+
 ## Input
 
 **Window > Input** holds the controls of the project. They are kept in `assets/input.json` and go into every built game.
@@ -281,11 +283,13 @@ Right-click an object with a 3D model or a tesseract in the Hierarchy and choose
 
 - *Break Speed*: a hit at least this fast breaks it. 0: hits never do.
 - *Health*: what scripts can take away, with `self:damage(30)`. At 0 it breaks. `self:shatter()` breaks it at once.
-- *Force*: how fast the pieces fly away from the place of the hit. *Piece Seconds*: when they vanish; 0: never.
+- *Force*: how fast the pieces fly away from the place of the hit. *Collider Seconds*: when they stop colliding and stay where they are, so that they cost no time; 0: never. Kinematic pieces keep their Collider. *Piece Seconds*: when they vanish; 0: never.
 
 The pieces look like the object does at that moment, fit together without gaps, and a figure breaks about in the pose it has, since each piece follows one bone. The prefab is an ordinary one, so you can open it and change pieces, for example make some kinematic so that they stay standing; baking again replaces it. All objects with the same model share its pieces, while each tesseract gets its own. Every piece has one convex collider, so hollows inside a piece are filled for collisions. Models without thickness, such as a single sheet, break into sheets. In a multiplayer game add a NetworkObject, so that it breaks for everyone; each machine then moves the pieces by itself. Falling pieces cost time, so more than 40 can be too much for a headset or a browser. Pieces that have come to lie still cost next to nothing until something moves near them. Models with many triangles also make large files and take longer to bake: a figure with 1500 needs 2 MB, a building with 9600 needs 17 MB and some seconds.
 
-You can also right-click a model in the Project panel and choose **Break into Pieces...**. It makes all objects with that model in the open scene destructible, or only the prefab if you untick that. An object breaks only if it has a Destructible: one that you add to a scene later needs *Make Destructible...* too, or a Destructible from **Add Component** with the prefab chosen in *Pieces*.
+You can also right-click a model in the Project panel and choose **Break into Pieces...**. It makes all objects with that model in the open scene destructible. If there is none, you also get the prefab *Model Breakable*: put that one into scenes, not *Model Pieces*, which is only what remains afterwards. An object breaks only if it has a Destructible: a plain model that you add to a scene later needs *Make Destructible...* too, or a Destructible from **Add Component** with the prefab chosen in *Pieces*. If you did put the pieces themselves into the scene and gave them a Destructible, they hold together until they break, and **Use the Whole Model** in the Inspector puts the model in their place. Only collisions and scripts break things: a ray does not. For a shot, call `hit.object:damage(25, hit.point)` in Lua, or `if (auto* d = hit.object->Get<Destructible>()) d->Damage(scene, 25, hit.point);` in C++.
+
+**Holes in a model, while the game runs:** add a **Carvable** to an object with a 3D model or a convex shape, and a Collider. Nothing has to be baked. Where something fast hits it, or where a script says `object:carve(place, direction, size)` (C++: `Carve`), a rough hole is cut into the model and into its Collider, in all four dimensions, and what was there flies out as debris. So a hole in a wall is not there at another W. Use a Destructible for things that break as a whole, and a Carvable for walls and buildings that are shot to pieces bit by bit. Parts that lose their support do not fall. With a NetworkObject all players see the same holes.
 
 ## Animations
 
@@ -498,6 +502,8 @@ function on_collision(other)       -- needs a Collider on both objects
     game.score = game.score + 1
 end
 ```
+
+Rest the mouse on the name of a field in the Inspector for a tip. For your own values it is the comment that you wrote next to them: behind the value or right above it, in `properties`, next to the variable of a C++ script, or behind a `property` of a shader. Fields of the engine show what the [reference](docs/Reference.md) says.
 
 Press Play to run it; open scripts are saved first. Saving with Ctrl+S while the game runs restarts that script on its objects right away.
 Tick **Reference** in the Script panel for everything scripts can do, and click an entry to insert it.

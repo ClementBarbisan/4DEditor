@@ -51,17 +51,29 @@ std::set<std::string> Marks(const Json& o, const char* key = "changed") { std::s
 void EachPart(const Json& o, const std::function<void(const Json&)>& f) { f(o); for (auto& c : Kids(o)) if (NameOf(c).empty() || Id(c, "part")) EachPart(c, f); }      // a prefab with other ones inside it counts as one thing
 const Json* PartOf(const Json& top, uint64_t id) { const Json* r = nullptr; EachPart(top, [&](const Json& o) { if (!r && Id(o, "id") == id) r = &o; }); return r; }
 
+// References inside a prefab use its own ids. While the objects of a copy are put together they are written as "p12"; Resolve then finds the object of the copy.
+Json Waiting(const Json& o) { Json r = Json::MakeObject(); if (auto* c = o.Find("components")) r.Set("components", *c); References::Each(r, false, [](Json& ref) { if (References::Id(ref)) ref = Json("p" + ref.str); }); return r; }
+
 // The objects of a copy: everything below its top, except copies of other prefabs that were added.
 template <class J> void EachOf(J& top, const std::function<void(J&, bool)>& f) { std::function<void(J&, bool)> go = [&](J& o, bool first) { if (!first && !NameOf(o).empty()) return; f(o, first); for (auto& c : Kids(o)) go(c, false); }; go(top, true); }
 void Copies(Json& j, const std::function<void(Json&)>& f) { if (auto* o = Get(j, "objects")) { for (auto& x : o->arr) Copies(x, f); return; } if (!NameOf(j).empty()) f(j); for (auto& c : Kids(j)) Copies(c, f); }
 
+std::map<uint64_t, uint64_t> PartsOf(Json& top, const Json& p, bool back) {       // which part each object of the copy is, or the other way round
+    std::map<uint64_t, uint64_t> r; std::set<uint64_t> seen; EachOf<Json>(top, [&](Json& o, bool first) { uint64_t part = Id(o, "part"); if (first && !PartOf(p, part)) part = Id(p, "id"); if (part && seen.insert(part).second) { if (back) r[part] = Id(o, "id"); else r[Id(o, "id")] = part; } }); return r;
+}
+void Resolve(Json& top, const Json& p) {
+    if (!References::Any(top)) return; const auto ids = PartsOf(top, p, true);
+    EachOf<Json>(top, [&](Json& o, bool) { References::Each(o, false, [&](Json& ref) { if (ref.str.compare(0, 1, "p")) return; auto i = ids.find(strtoull(ref.str.c_str() + 1, nullptr, 10)); ref = Json(i == ids.end() ? "" : std::to_string(i->second)); }); });
+}
+
 void MarkCopy(Json& top) {
-    const Json* p = Prefabs::Find(NameOf(top)); if (!p) return; std::set<uint64_t> seen;
+    const Json* p = Prefabs::Find(NameOf(top)); if (!p) return; std::set<uint64_t> seen; const bool refs = References::Any(top); const auto parts = refs ? PartsOf(top, *p, false) : std::map<uint64_t, uint64_t>();
     EachOf<Json>(top, [&](Json& o, bool first) {
         const uint64_t part = Id(o, "part"); const Json* t = part ? PartOf(*p, part) : nullptr; if (t && !seen.insert(part).second) t = nullptr;
         if (!t) { if (part && !first) { Drop(o, "part"); Drop(o, "changed"); } if (!first) return; t = p; }      // copied inside the copy, or no longer in the prefab: an object of its own
         std::vector<std::string> d; for (const char* f : kFields) if (Follows(f, first) && !SameField(f, o.Find(f), t->Find(f))) d.push_back(f);
-        const Named mine = Components(o), theirs = Components(*t); for (auto& [n, c] : mine) { if (auto* x = Of(theirs, n)) DifferentFields(n, *c, *x, d); else d.push_back("+" + n); } for (auto& [n, c] : theirs) if (!Of(mine, n)) d.push_back("-" + n);
+        Json own; if (refs) { own = Json::MakeObject(); if (auto* c = o.Find("components")) own.Set("components", *c); References::Each(own, false, [&](Json& ref) { if (const uint64_t id = References::Id(ref)) { auto i = parts.find(id); ref = Json(i == parts.end() ? "outside " + ref.str : std::to_string(i->second)); } }); }
+        const Named mine = Components(refs ? own : o), theirs = Components(*t); for (auto& [n, c] : mine) { if (auto* x = Of(theirs, n)) DifferentFields(n, *c, *x, d); else d.push_back("+" + n); } for (auto& [n, c] : theirs) if (!Of(mine, n)) d.push_back("-" + n);
         Json list = Json::MakeArray(); for (auto& x : d) list.arr.push_back(x); Drop(o, "changed"); o.Set("changed", std::move(list));
     });
     Json without = Json::MakeArray(); EachPart(*p, [&](const Json& o) { if (&o != p && !seen.count(Id(o, "id"))) without.arr.push_back((double)Id(o, "id")); }); Drop(top, "without"); top.Set("without", std::move(without));
@@ -69,7 +81,7 @@ void MarkCopy(Json& top) {
 
 uint64_t Highest(const Json& j) { uint64_t r = Id(j, "id"); if (auto* o = j.Find("objects")) for (auto& x : o->arr) r = std::max(r, Highest(x)); for (auto& c : Kids(j)) r = std::max(r, Highest(c)); return r; }
 Json Clone(const Json& o, uint64_t& next, const std::set<std::string>& without) {     // of a part, for a copy that does not have it yet
-    Json r = o; Drop(r, "prefab"); Drop(r, "changed"); Drop(r, "without"); Put(r, "part", (double)Id(o, "id")); Put(r, "id", (double)++next); r.Set("changed", Json::MakeArray());
+    Json r = o; Drop(r, "prefab"); Drop(r, "changed"); Drop(r, "without"); Put(r, "part", (double)Id(o, "id")); Put(r, "id", (double)++next); r.Set("changed", Json::MakeArray()); References::Each(r, false, [](Json& ref) { if (References::Id(ref)) ref = Json("p" + ref.str); });
     auto& kids = Kids(r); kids.clear(); for (auto& c : Kids(o)) if (!without.count(std::to_string(Id(c, "id")))) kids.push_back(Clone(c, next, without)); return r;
 }
 void SyncCopy(Json& top, uint64_t& next) {
@@ -77,7 +89,7 @@ void SyncCopy(Json& top, uint64_t& next) {
     EachOf<Json>(top, [&](Json& o, bool first) {
         const uint64_t part = Id(o, "part"); const Json* t = part ? PartOf(*p, part) : nullptr; if (first && !t) { t = p; Put(o, "part", (double)Id(*p, "id")); } if (!t || !here.insert(Id(*t, "id")).second) return; const auto mine = Marks(o);
         for (const char* f : kFields) if (Follows(f, first) && !mine.count(f)) { if (auto* v = t->Find(f)) { if (!SameField(f, o.Find(f), v)) Put(o, f, *v); } else Drop(o, f); }
-        const Named own = Components(o), theirs = Components(*t); Json list = Json::MakeArray();
+        const Json from = Waiting(*t); const Named own = Components(o), theirs = Components(from); Json list = Json::MakeArray();
         for (auto& [n, c] : theirs) {
             if (mine.count("-" + n)) continue; const Json* x = Of(own, n); if (!x) { list.arr.push_back(*c); continue; } Json m = *c;      // the prefab's, with what is different here
             for (auto& [k, v] : x->obj) { if (k == "Properties") { if (auto* to = Get(m, "Properties")) for (auto& q : v.arr) { const std::string name = Text(q, "name"); if (!mine.count(n + "/" + name)) continue; bool found = false; for (auto& y : to->arr) if (Text(y, "name") == name) { y = q; found = true; } if (!found) to->arr.push_back(q); } } else if (mine.count(n + "/" + k)) Put(m, k.c_str(), v); }
@@ -93,6 +105,7 @@ void SyncCopy(Json& top, uint64_t& next) {
         for (auto& c : k) { const uint64_t part = Id(c, "part"); if (part && NameOf(c).empty() && !PartOf(*p, part)) { Drop(c, "part"); Drop(c, "changed"); } prune(c, false); }
     }; prune(top, true);
     EachOf<Json>(top, [&](Json& o, bool) { const Json* t = PartOf(*p, Id(o, "part")); if (t) for (auto& c : Kids(*t)) if (const uint64_t id = Id(c, "id"); !here.count(id) && !without.count(std::to_string(id))) { Kids(o).push_back(Clone(c, next, without)); EachPart(c, [&](const Json& q) { here.insert(Id(q, "id")); }); } });
+    Resolve(top, *p);
 }
 
 std::map<std::string, Json> s_known;
@@ -163,16 +176,18 @@ bool Prefabs::Replace(const std::string& name, Json contents, std::string& error
 bool Prefabs::Write(const std::string& name, Json& copy, std::string& error) {
     if (!Assets::SafeName(name)) { error = "'" + name + "' cannot be the name of a prefab"; return false; } const Json* old = NameOf(copy) == name ? Find(name) : nullptr; Json before; if (old) before = *old; uint64_t next = old ? Highest(before) : 0;
     if (HoldsItself(copy, name)) { error = "The prefab '" + name + "' cannot contain itself"; return false; }
-    Mark(copy); std::set<uint64_t> used; Json file;
+    Mark(copy); std::set<uint64_t> used; Json file; std::map<uint64_t, uint64_t> parts; bool outside = false;      // parts: which number each object has in the file
     std::function<Json(Json&, bool)> make = [&](Json& o, bool top) {       // gives new objects a number in the prefab, and writes it into the copy as well
-        const std::string other = top ? "" : NameOf(o); uint64_t part = other.empty() ? Id(o, "part") : 0; if (!old || (part && (!PartOf(before, part) || used.count(part)))) part = 0; if (!part && top && old) part = Id(before, "id"); if (!part) part = ++next; used.insert(part);
+        const std::string other = top ? "" : NameOf(o); uint64_t part = other.empty() ? Id(o, "part") : 0; if (!old || (part && (!PartOf(before, part) || used.count(part)))) part = 0; if (!part && top && old) part = Id(before, "id"); if (!part) part = ++next; used.insert(part); parts.emplace(Id(o, "id"), part);
         Json r = o; Kids(r).clear(); Drop(r, "part"); Drop(r, "prefab"); Drop(r, "changed"); Drop(r, "without"); Put(r, "id", (double)part);
-        if (!other.empty()) { std::function<Json(Json&, bool)> keep = [&](Json& x, bool first) { Json y = x; Put(y, "id", (double)(first ? part : ++next)); auto& k = Kids(y); k.clear(); for (auto& c : Kids(x)) k.push_back(keep(c, false)); Put(x, "part", Id(y, "id") + 0.0); return y; }; r = keep(o, true); Drop(o, "prefab"); Drop(o, "without"); std::function<void(Json&)> clear = [&](Json& x) { Drop(x, "prefab"); Put(x, "changed", Json::MakeArray()); for (auto& c : Kids(x)) clear(c); }; clear(o); return r; }
+        if (!other.empty()) { std::function<Json(Json&, bool)> keep = [&](Json& x, bool first) { Json y = x; Put(y, "id", (double)(first ? part : ++next)); parts.emplace(Id(x, "id"), Id(y, "id")); auto& k = Kids(y); k.clear(); for (auto& c : Kids(x)) k.push_back(keep(c, false)); Put(x, "part", Id(y, "id") + 0.0); return y; }; r = keep(o, true); Drop(o, "prefab"); Drop(o, "without"); std::function<void(Json&)> clear = [&](Json& x) { Drop(x, "prefab"); Put(x, "changed", Json::MakeArray()); for (auto& c : Kids(x)) clear(c); }; clear(o); return r; }
         if (const Json* t = old ? PartOf(before, part) : nullptr; t && !top) for (const char* k : { "part", "prefab", "changed", "without" }) if (auto* f = t->Find(k)) r.Set(k, *f);       // it is a copy of yet another prefab in there
         if (top && old) for (const char* k : { "name", "position", "rotation" }) if (auto* f = before.Find(k)) Put(r, k, *f);       // where this copy stands is its own affair
         Put(o, "part", (double)part); Put(o, "changed", Json::MakeArray()); for (auto& c : Kids(o)) Kids(r).push_back(make(c, false)); return r;
     };
-    file = make(copy, true); Put(copy, "prefab", name); Put(copy, "without", Json::MakeArray()); Mark(file); if (!Save(name, file, error)) return false; Forget();
+    file = make(copy, true); References::Each(file, true, [&](Json& ref) { const uint64_t id = References::Id(ref); if (!id) return; auto i = parts.find(id); outside |= i == parts.end(); ref = Json(i == parts.end() ? "" : std::to_string(i->second)); });
+    Put(copy, "prefab", name); Put(copy, "without", Json::MakeArray()); Mark(file); if (!Save(name, file, error)) return false; Forget();
+    if (outside) { Mark(copy); LOG_INFO("The prefab '%s' has references to objects that are not part of it. They stay on this copy only.", name.c_str()); }
     return Pass(name, error);
 }
 bool Prefabs::Apply(Json& copy, const std::vector<Change>& only, std::string& error) {

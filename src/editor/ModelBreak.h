@@ -11,3 +11,8 @@ Model BoxModel();                                          // the same shape as 
 bool CanBreak(const std::string& mesh);                    // a model of the project, or a tesseract
 // Writes <assets>/models/<name> Pieces/Piece 1.model4d and so on, and the prefab "<name> Pieces" with a Collider and a Rigidbody for each. Those from last time are replaced.
 bool BakePieces(const std::string& mesh, const BreakOptions& options, std::string& prefab, std::string& notes, std::string& error);
+// Writes the prefab "<name> Breakable": the whole model with a Collider and a Destructible, ready to be put into scenes. One that is there stays as it is.
+bool MakeBreakable(const std::string& model, const std::string& pieces, std::string& prefab, std::string& error);
+// An object that is put together from its own pieces, such as the prefab with the pieces in a scene: the model they were made of, or nothing.
+std::string WholeOf(const GameObject& o);
+GameObject* MakeWhole(Scene& scene, GameObject& o);        // the same object with the whole model in place of the pieces; the old one is destroyed

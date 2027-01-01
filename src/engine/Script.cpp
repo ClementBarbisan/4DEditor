@@ -14,6 +14,7 @@
 #include "Assets.h"
 #include "Components.h"
 #include "Destruction.h"
+#include "Carving.h"
 #include "Convex4D.h"
 #include "CustomShader.h"
 #include "Actions.h"
@@ -37,9 +38,9 @@ namespace fs = std::filesystem;
 REGISTER_COMPONENT(LuaScript, "Scripts");
 
 const char* const Scripts::kTemplate =
-R"(-- Values listed here appear in the Inspector.
+R"(-- Values listed here appear in the Inspector, with their comments as tips.
 properties = {
-    speed = 45,
+    speed = 45,        -- degrees per second
 }
 
 -- Runs once when the game starts.
@@ -170,6 +171,11 @@ struct FieldVisitor : Visitor {
     void ClipRef(const char* n, std::string& v, bool model) override { if (_stricmp(n, want)) return; if (value && !model && *luaL_checkstring(L, value) && !Animations::Find(lua_tostring(L, value))) luaL_error(L, "there is no animation named '%s'", lua_tostring(L, value)); Text(n, v); }
     void StatesRef(const char* n, std::string& v) override { if (_stricmp(n, want)) return; if (value && *luaL_checkstring(L, value) && !StateMachines::Find(lua_tostring(L, value))) luaL_error(L, "there are no animation states named '%s'", lua_tostring(L, value)); Text(n, v); }
     void PrefabRef(const char* n, std::string& v) override { if (_stricmp(n, want)) return; if (value && *luaL_checkstring(L, value) && !IsPrefab(lua_tostring(L, value))) luaL_error(L, "there is no prefab named '%s'", lua_tostring(L, value)); Text(n, v); }
+    void Linked(const char* n, RefBase& r, const char* type, RefBase::Finder find) override {       // as the object, nil for none
+        if (!Is(n)) return; auto there = [&](GameObject* o, int number) { return o && !o->destroyed && (!find || find(*o, number)); };
+        if (!value) { auto* o = SceneOf(L).Find(r.object); if (there(o, r.number)) Push(L, o); else lua_pushnil(L); return; }
+        GameObject* o = lua_isnil(L, value) ? nullptr : TryObject(L, value); if (o && !there(o, 0)) luaL_error(L, "'%s' has no %s component", o->name.c_str(), type); r = {}; if (o) r.object = o->id;
+    }
     void ShaderRef(const char* n, std::string& v, bool full) override {
         if (_stricmp(n, want)) return;
         if (value && *luaL_checkstring(L, value)) { auto* s = Shaders::Find(lua_tostring(L, value)); if (!s || s->fullscreen != full) luaL_error(L, "there is no %s shader named '%s'", full ? "fullscreen" : "material", lua_tostring(L, value)); }
@@ -212,6 +218,7 @@ int ObjSeeWhole(lua_State* L) {     // from and to in the W of the scene; nil tu
 }
 int ObjPush(lua_State* L) { auto& o = Object(L, 1); Need<Rigidbody>(L, o, "Rigidbody").Push(ToVec(L, 2)); return 0; }
 int ObjShatter(lua_State* L) { auto& o = Object(L, 1); auto& d = Need<Destructible>(L, o, "Destructible"); auto& s = *Runtime(L).scene; const float f = (float)luaL_optnumber(L, 3, -1); if (lua_isnoneornil(L, 2)) { if (f < 0) d.Break(s); else d.Break(s, o.WorldPosition(), f); } else d.Break(s, ToVec(L, 2), f); return 0; }
+int ObjCarve(lua_State* L) { auto& c = Need<Carvable>(L, Object(L, 1), "Carvable"); const Vec4 at = ToVec(L, 2), way = lua_isnoneornil(L, 3) ? Vec4() : ToVec(L, 3); c.Carve(*Runtime(L).scene, at, way, (float)luaL_optnumber(L, 4, -1)); return 0; }
 int ObjDamage(lua_State* L) { auto& d = Need<Destructible>(L, Object(L, 1), "Destructible"); auto& s = *Runtime(L).scene; const float n = (float)luaL_checknumber(L, 2); if (lua_isnoneornil(L, 3)) d.Damage(s, n); else d.Damage(s, n, ToVec(L, 3)); lua_pushnumber(L, d.health); return 1; }
 int ObjEmit(lua_State* L) { auto& o = Object(L, 1); Need<ParticleSystem>(L, o, "ParticleSystem").Emit((int)std::clamp(luaL_checknumber(L, 2), 0.0, 100000.0)); return 0; }
 int ObjStartParticles(lua_State* L) { auto& o = Object(L, 1); auto& p = Need<ParticleSystem>(L, o, "ParticleSystem"); p.started = true; p.Restart(Runtime(L).scene->env, true); return 0; }
@@ -380,7 +387,7 @@ int ObjIsGoing(lua_State* L) { auto* n = Object(L, 1).Get<Navigator>(); lua_push
 struct Former { const char *was, *now; }; const Former kFormerMethods[] = { { "play", "play_animation" }, { "seek", "seek_animation" }, { "is_playing", "is_playing_animation" } };
 static const luaL_Reg kMethods[] = { { "move", ObjMove }, { "has_tag", ObjHasTag }, { "rotate", ObjRotate }, { "destroy", ObjDestroy }, { "exists", ObjExists }, { "distance_to", ObjDistance }, { "see_whole", ObjSeeWhole }, { "bone", ObjBone }, { "attach", ObjAttach }, { "go_to", ObjGoTo }, { "stop_going", ObjStopGoing }, { "is_going", ObjIsGoing }, { "detach", ObjDetach }, { "look", ObjLook }, { "reach", ObjReach }, { "push", ObjPush }, { "shatter", ObjShatter }, { "damage", ObjDamage }, { "emit", ObjEmit }, { "start_particles", ObjStartParticles }, { "stop_particles", ObjStopParticles },
         { "play_animation", ObjPlay }, { "stop_animation", ObjStopAnimation }, { "is_playing_animation", ObjIsPlaying }, { "animations", ObjAnimations }, { "seek_animation", ObjSeek }, { "animation_time", ObjAnimationTime }, { "animation_state", ObjState }, { "set_animation_state", ObjSetState }, { "animation_value", ObjAnimationValue }, { "set_animation_value", ObjSetAnimationValue }, { "play_sound", ObjPlaySound }, { "stop_sound", ObjStopSound },
-        { "has", ObjHas }, { "add", ObjAdd }, { "remove", ObjRemove }, { "components", ObjComponents }, { "get", ObjGet }, { "set", ObjSet }, { "find_child", ObjFindChild }, { "children", ObjChildren }, { "send", ObjSend }, { "touching", ObjTouching }, { "is_touching", ObjIsTouching }, { "event", ObjEvent } };
+        { "carve", ObjCarve }, { "has", ObjHas }, { "add", ObjAdd }, { "remove", ObjRemove }, { "components", ObjComponents }, { "get", ObjGet }, { "set", ObjSet }, { "find_child", ObjFindChild }, { "children", ObjChildren }, { "send", ObjSend }, { "touching", ObjTouching }, { "is_touching", ObjIsTouching }, { "event", ObjEvent } };
 int ObjIndex(lua_State* L) {
     const char* k = luaL_checkstring(L, 2); for (auto& f : kFormerMethods) if (!strcmp(k, f.was)) k = f.now;
     for (auto& m : kMethods) if (!strcmp(k, m.name)) { lua_pushcfunction(L, m.func); return 1; }

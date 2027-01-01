@@ -124,7 +124,8 @@ void NetSession::Share(Scene& s, GameObject& o) {
 }
 GameObject* NetSession::Receive(Scene& s, uint64_t id, int owner, const std::string& json) {
     Json j; std::string e; if (shared.count(id) || gone.count(id) || shared.size() >= kMostShared || json.size() > 1 << 20 || !Json::Parse(json, j, e)) return nullptr;
-    auto* o = s.Instantiate(j); auto& x = shared[id]; x.object = o->id; x.owner = owner; x.made = true; byObject[o->id] = id; return o;
+    // Only what is in the scene file has the same number on every machine, so only that can be referred to.
+    auto* o = s.Instantiate({ { &j, nullptr } }, [&](uint64_t other) { return s.FromFile(other); })[0]; auto& x = shared[id]; x.object = o->id; x.owner = owner; x.made = true; byObject[o->id] = id; return o;
 }
 bool NetSession::Take(Scene& s, GameObject& o) {
     if (state != Running) return state == Ended; const uint64_t id = NetIdOf(o); auto i = shared.find(id); if (i == shared.end() || (id & kPlayer)) return false; auto& x = i->second; if (x.owner == me) return true;
@@ -146,8 +147,8 @@ void NetSession::Touches(Scene& s) {                // what my player leans agai
 
 // Everyone starts at the same place in the scene file. With several start spots each player gets one; otherwise the second player moves to the first free place beside the first, and so on.
 void NetSession::Place(Scene& s) {
-    placed = true; auto* p = Net::LocalPlayer(s); self = p ? p->id : 0; cast = StartSpot::Cast(s); if (!p || me <= 1) return; const auto spots = StartSpot::In(s);
-    if (me <= (int)spots.size()) { if (RoleOf(me) != RoleOf(0)) if (auto* own = spots[me - 1]->Make(s, RoleOf(me), p)) { self = own->id; return; } spots[me - 1]->Put(*p); return; }
+    placed = true; auto* p = Net::LocalPlayer(s); self = p ? p->id : 0; cast = StartSpot::Cast(s); spots.clear(); for (auto* x : StartSpot::In(s)) spots.push_back(x->owner->id); if (!p || me <= 1) return; const auto places = StartSpot::In(s);
+    if (me <= (int)places.size()) { if (RoleOf(me) != RoleOf(0)) if (auto* own = places[me - 1]->Make(s, RoleOf(me), p)) { self = own->id; return; } places[me - 1]->Put(*p); return; }
     const Affine4 w = p->World(); const Mat4 r = p->WorldRotation(); int free = std::max(1, (int)spots.size()); QueryFilter f; f.ignore = { p };
     s.ForEach([&](GameObject& o) { if (o.Get<Rigidbody>() || o.Get<NetworkObject>()) f.ignore.push_back(&o); });      // these may already be elsewhere for the others
     RayHit h; const bool ground = Raycast(s, w.t, -Axis(1), 4, h, 0, f); const float height = h.distance;
@@ -297,12 +298,16 @@ void NetSession::Release(Scene& s) {        // alone again: this machine moves e
     for (auto& x : shared) if (auto* o = s.Find(x.second.object)) { if (x.first & kPlayer) s.Destroy(*o); else { if (x.second.led) if (auto* a = Figure(*o)) a->run.led = false; if (auto* b = o->Get<Rigidbody>()) b->remote = false; } } shared.clear(); byObject.clear(); told.clear(); peers.clear(); if (players.size() > 1) players.resize(1);
 }
 void NetSession::Apply(Scene& s) {
+    const GameObject* eye = s.MainCamera(); if (!eye) eye = s.Find(self); const float eyeW = eye ? eye->WorldPosition().w : 0;
     std::vector<uint64_t> lost; for (auto& [id, x] : shared) {
         auto* o = s.Find(x.object); if (!o || o->destroyed) { if (id & kPlayer) lost.push_back(id); continue; } auto* b = o->Get<Rigidbody>(); const bool mine = x.owner == me; if (b) b->remote = !mine; if (mine) { if (x.led) { x.led = false; if (auto* a = Figure(*o)) a->run.led = false; } continue; }
         if (auto t = told.find(id); t != told.end()) for (auto& next = t->second.next; !next.empty() && next.front().first <= now; next.pop_front()) if (auto* a = Figure(*o)) { a->Follow(next.front().second); x.led = true; }
         Pose p; auto c = clocks.find(x.owner); if (b) { b->velocity = {}; b->angular = {}; } if (!At(x, now - (c == clocks.end() ? 0 : c->second.offset) - delay, p)) continue; o->active = p.active; o->SetWorldPosition(p.pos); o->SetWorldRotation(p.rot); o->transform.scale = p.scale;
-        if (!(id & kPlayer)) continue; if (auto* k = o->Get<Collider>()) k->enabled = p.solid; for (auto& k : o->children) if (k->name == "Look") { k->SetWorldPosition(p.lookPos - p.look.Col(1) * 0.02f); k->SetWorldRotation(p.look); }
-        auto* mine2 = s.Find(self); auto* look = mine2 ? mine2->Get<NetworkPlayer>() : nullptr; if (auto* who = Find(x.owner); who && p.active && (!look || look->showName)) s.labels.push_back({ p.lookPos + p.rot.Col(1) * 0.55f, who->name, Net::ColorOf(x.owner) });
+        if (!(id & kPlayer)) continue;
+        // The start spot may say at which W this player is seen.
+        if (auto* at = x.owner > 0 && x.owner <= (int)spots.size() ? s.Find(spots[x.owner - 1]) : nullptr) if (auto* spot = at->Get<StartSpot>()) { p.active &= spot->Shows(eyeW, p.pos.w, o->wholeFrom, o->wholeTo); o->whole = spot->seenBy != StartSpot::WhereItIs; o->active = p.active; }
+        if (auto* k = o->Get<Collider>()) k->enabled = p.solid; for (auto& k : o->children) if (k->name == "Look") { k->SetWorldPosition(p.lookPos - p.look.Col(1) * 0.02f); k->SetWorldRotation(p.look); }
+        auto* mine2 = s.Find(self); auto* look = mine2 ? mine2->Get<NetworkPlayer>() : nullptr; if (auto* who = Find(x.owner); who && p.active && (!look || look->showName)) s.labels.push_back({ p.lookPos + p.rot.Col(1) * 0.55f + Axis(3) * o->WholeShift(eyeW), who->name, Net::ColorOf(x.owner) });
     }
     for (uint64_t id : lost) Forget(s, id, false);
 }

@@ -55,6 +55,7 @@
     <ClCompile Include="src\editor\MaterialPanel.cpp" />
     <ClCompile Include="src\editor\AssetPreview.cpp" />
     <ClCompile Include="src\editor\ModelBreak.cpp" />
+    <ClCompile Include="src\editor\Hints.cpp" />
     <ClCompile Include="src\editor\FrameTimes.cpp" />
     <ResourceCompile Include="src\editor\4DSpace.rc" />
     <ClCompile Include="src\editor\FbxFile.cpp" />
@@ -117,6 +118,8 @@
     <ClCompile Include="src\engine\Skeleton.cpp" />
     <ClCompile Include="src\engine\Animation.cpp" />
     <ClCompile Include="src\engine\Humanoid.cpp" />
+    <ClCompile Include="src\engine\Carving.cpp" />
+    <ClCompile Include="src\engine\Cutting.cpp" />
     <ClCompile Include="src\engine\Destruction.cpp" />
     <ClCompile Include="src\engine\Sound.cpp" />
     <ClCompile Include="src\engine\Results.cpp" />

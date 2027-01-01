@@ -1,6 +1,7 @@
 #include "../engine/CppScripts.h"
 #include "Editor.h"
 #include "ModelBreak.h"
+#include "Hints.h"
 #include "../engine/Destruction.h"
 #include "../engine/Model.h"
 #include "../engine/Convex4D.h"
@@ -30,8 +31,14 @@ struct InspectorVisitor : Visitor {
     std::function<TextureView(const std::string&)> image; std::function<std::string(const std::string&)> importImage;
     std::function<void(const std::string&)> editScript; std::function<void()> newScript; std::function<void(bool, bool)> newShader;
     std::set<std::string> differs;             // fields that the selected objects do not have in common
+    std::function<std::string(const char*)> about;       // what is known about a field
+    // For the name that was just drawn.
+    void Tip(const char* n) {
+        if (!ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip) || ImGui::IsItemActive()) return; const std::string t = about ? about(n) : ""; const bool mixed = differs.count(n) > 0; if (t.empty() && !mixed) return;
+        if (!ImGui::BeginTooltip()) return; ImGui::PushTextWrapPos(ImGui::GetFontSize() * 26); if (!t.empty()) ImGui::TextUnformatted(t.c_str()); if (mixed) { if (!t.empty()) ImGui::Spacing(); ImGui::TextColored(ImVec4(1, 0.8f, 0.4f, 1), "The selected objects differ here. A change sets all of them."); } ImGui::PopTextWrapPos(); ImGui::EndTooltip();
+    }
     void Label(const char* n) {
-        ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::AlignTextToFramePadding(); if (differs.count(n)) { ImGui::TextColored(ImVec4(1, 0.8f, 0.4f, 1), "%s", n); ImGui::SetItemTooltip("The selected objects differ here. A change sets all of them."); } else ImGui::TextUnformatted(n);
+        ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::AlignTextToFramePadding(); if (differs.count(n)) { ImGui::TextColored(ImVec4(1, 0.8f, 0.4f, 1), "%s", n); } else ImGui::TextUnformatted(n); Tip(n);
         ImGui::TableNextColumn(); ImGui::SetNextItemWidth(-FLT_MIN); ImGui::PushID(n);
     }
     void End(bool c) { changed |= c; ImGui::PopID(); }
@@ -40,7 +47,7 @@ struct InspectorVisitor : Visitor {
         ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::PushID(n); const ImVec2 p = ImGui::GetCursorScreenPos(); ImGui::InvisibleButton("name", ImVec2(std::max(ImGui::GetContentRegionAvail().x, 4.0f), ImGui::GetFrameHeight()));
         const ImGuiID id = ImGui::GetItemID(); const bool lit = ImGui::IsItemHovered() || ImGui::IsItemActive(), mixed = differs.count(n) > 0; if (lit) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
         const bool c = ImGui::DragBehavior(id, type, v, speed, min, max, format, flags); if (c) ImGui::MarkItemEdited(id);
-        if (mixed) ImGui::SetItemTooltip("The selected objects differ here. A change sets all of them.");
+        Tip(n);
         const ImVec2 q(ImGui::GetItemRectMax()); ImGui::PushClipRect(p, q, true); ImGui::GetWindowDrawList()->AddText(ImVec2(p.x, p.y + ImGui::GetStyle().FramePadding.y), mixed ? IM_COL32(255, 204, 102, 255) : lit ? IM_COL32_WHITE : ImGui::GetColorU32(ImGuiCol_Text), n, ImGui::FindRenderedTextEnd(n)); ImGui::PopClipRect();
         ImGui::TableNextColumn(); ImGui::SetNextItemWidth(-FLT_MIN); return c;
     }
@@ -80,6 +87,28 @@ struct InspectorVisitor : Visitor {
         ImGui::SetNextItemWidth(std::max(ImGui::GetContentRegionAvail().x - b, 30.0f)); if (lost) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 0.5f, 0.4f, 1)); if (ImGui::InputTextWithHint("##v", "(none)", t, sizeof t)) { v = t; c = true; } if (lost) ImGui::PopStyleColor(); ImGui::SetItemTooltip(lost ? "There is no object with this name now." : "Drag an object from the Hierarchy to here. If several have this name, the closest one in the Hierarchy counts.");
         if (ImGui::BeginDragDropTarget()) { if (auto* p = ImGui::AcceptDragDropPayload("OBJECT")) { v = nameOf ? nameOf(*(const uint64_t*)p->Data) : ""; c = true; } ImGui::EndDragDropTarget(); }
         ImGui::SameLine(0, 0); if (ImGui::BeginCombo("##list", nullptr, ImGuiComboFlags_NoPreview | ImGuiComboFlags_HeightLarge | ImGuiComboFlags_PopupAlignLeft)) { if (ImGui::Selectable("(none)", v.empty())) { v.clear(); c = true; } for (auto& x : list) if (ImGui::Selectable(x.c_str(), x == v)) { v = x; c = true; } ImGui::EndCombo(); } End(c);
+    }
+    const Scene* scene = nullptr; const GameObject* self = nullptr;        // where references look, and the object that is shown
+    void Linked(const char* n, RefBase& r, const char* type, RefBase::Finder find) override {
+        Label(n); if (!scene) { ImGui::TextDisabled("-"); End(false); return; } bool c = false; const GameObject* o = scene->Find(r.object); if (o && o->destroyed) o = nullptr; const Component* part = o && find ? find(*o, r.number) : nullptr; const bool lost = r.object && (!o || (find && !part));
+        auto title = [&](const GameObject& x, const Component* k, int number) { std::string t = x.name; if (k) t += std::string(" (") + k->TypeName() + (number ? " " + std::to_string(number + 1) : "") + ")"; return t; };
+        const std::string now = lost ? std::string("Missing (") + type + ")" : o ? title(*o, part, r.number) : std::string("None (") + type + ")"; auto choose = [&](uint64_t id, int number) { r = {}; r.object = id; r.number = number; c = true; };
+        if (lost) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 0.5f, 0.4f, 1)); const bool open = ImGui::BeginCombo("##v", now.c_str(), ImGuiComboFlags_HeightLarge); if (lost) ImGui::PopStyleColor();
+        if (open) {
+            static char search[64]; if (ImGui::IsWindowAppearing()) { search[0] = 0; ImGui::SetKeyboardFocusHere(); } ImGui::SetNextItemWidth(-FLT_MIN); ImGui::InputTextWithHint("##search", "Search", search, sizeof search);
+            if (ImGui::Selectable("None", !r.object)) choose(0, 0); int shown = 0;
+            auto row = [&](const GameObject& x, const Component* k, int number) {
+                const std::string t = title(x, k, number); if (*search && !ImStristr(t.c_str(), nullptr, search, nullptr)) return; shown++; ImGui::PushID((int)x.id); ImGui::PushID(number);
+                if (ImGui::Selectable(t.c_str(), r.object == x.id && r.number == number)) choose(x.id, number); if (&x == self) { ImGui::SameLine(); ImGui::TextDisabled("this object"); } else if (x.parent) { ImGui::SameLine(); ImGui::TextDisabled("in %s", x.parent->name.c_str()); } ImGui::PopID(); ImGui::PopID(); };
+            auto rows = [&](const GameObject& x) { if (x.destroyed) return; if (!find) { row(x, nullptr, 0); return; } for (int i = 0; auto* k = find(x, i); i++) row(x, k, i); };
+            if (self) rows(*self); scene->ForEach([&](GameObject& x) { if (&x != self) rows(x); }); if (!shown) ImGui::TextDisabled(*search ? "Nothing found" : "No object has a %s", type); ImGui::EndCombo();
+        }
+        else if (find) ImGui::SetItemTooltip(lost ? "The object or its %s is gone." : "Drag an object with a %s from the Hierarchy here, or choose one.", type); else ImGui::SetItemTooltip(lost ? "The object is gone." : "Drag an object from the Hierarchy here, or choose one.");
+        if (ImGui::BeginDragDropTarget()) {
+            if (auto* p = ImGui::AcceptDragDropPayload("OBJECT")) { const uint64_t id = *(const uint64_t*)p->Data; auto* x = scene->Find(id); if (x && (!find || find(*x, 0))) choose(id, 0); else if (x) LOG_WARN("'%s' has no %s, so %s cannot refer to it.", x->name.c_str(), type, n); }
+            ImGui::EndDragDropTarget();
+        }
+        End(c);
     }
     std::function<std::string(uint64_t)> prefabOf;             // the prefab that an object of the scene is a copy of
     void PrefabRef(const char* n, std::string& v) override {
@@ -243,7 +272,7 @@ bool DrawFields(const std::function<void(Visitor&)>& reflect) { InspectorVisitor
 
 bool ScaleField(const std::vector<Vec4*>& all, bool& lock, bool differs) {
     static std::vector<Vec4> from;             // the sizes when the field was taken hold of. Without them the proportions would be lost on the way through 0
-    InspectorVisitor v; if (differs) v.differs.insert("Scale"); std::vector<Vec4> now; for (auto* s : all) now.push_back(*s); v.Label("Scale");
+    InspectorVisitor v; v.about = Hints::ForObject; if (differs) v.differs.insert("Scale"); std::vector<Vec4> now; for (auto* s : all) now.push_back(*s); v.Label("Scale");
     const float b = ImGui::GetFrameHeight(); ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0, ImGui::GetStyle().FramePadding.y)); if (ImGui::Button(lock ? ICON_LOCK "###lock" : ICON_UNLOCK "###lock", ImVec2(b, b))) lock = !lock; ImGui::PopStyleVar(); ImGui::SetItemTooltip(lock ? "Locked: the four axes grow and shrink together.\nClick to change them one by one." : "Click to keep the proportions: a change of one axis then changes all four."); ImGui::SameLine(0, 3);
     Vec4 shown = *all[0]; const bool c = v.Cells(&shown.x, 0, 4, nullptr, 0.02f, "%.2f"); if (v.grabbed || from.size() != all.size()) from = now;
     if (c) for (size_t i = 0; i < all.size(); i++) {
@@ -257,7 +286,7 @@ bool ScaleField(const std::vector<Vec4*>& all, bool& lock, bool differs) {
 bool Editor::EditMaterial(const std::string& name) {
     Surface* s = Materials::Find(name);
     if (!s) { ImGui::TextColored(ImVec4(1, 0.5f, 0.4f, 1), "The material '%s' is missing or damaged.", name.c_str()); return false; }
-    std::string before = Materials::Text(*s); InspectorVisitor v;
+    std::string before = Materials::Text(*s); InspectorVisitor v; v.about = Hints::ForLook;
     v.image = [this](const std::string& n) { return renderer->Texture(n); }; v.importImage = [this](const std::string& p) { return ImportImage(p); };
     v.editScript = [this](const std::string& f) { OpenScriptFile(f); }; v.newShader = [this](bool full, bool graph) { OpenNewShader(full, graph); };
     ImGui::PushID(name.c_str()); if (BeginProps()) { v.Look(*s); ImGui::EndTable(); } ImGui::PopID();
@@ -287,7 +316,7 @@ void Editor::InspectorPanel() {
     if (!o && InPrefab()) { ImGui::SeparatorText("Prefab"); ImGui::TextWrapped("Select an object of '%s' in the Hierarchy or Scene view to edit it.", PrefabName(scenePath).c_str()); ImGui::End(); return; }
     if (!o) {
         ImGui::SeparatorText("Scene");
-        if (BeginProps()) { v.Text("Name", scene.name); scene.env.Reflect(v); ImGui::EndTable(); }
+        v.about = Hints::ForScene; if (BeginProps()) { v.Text("Name", scene.name); scene.env.Reflect(v); ImGui::EndTable(); }
         ImGui::Spacing();
         ImGui::TextWrapped("Select an object in the Hierarchy or Scene view to edit it.");
         if (v.changed) Changed();
@@ -308,14 +337,14 @@ void Editor::InspectorPanel() {
     if (ImGui::CollapsingHeader("Transform 4D", ImGuiTreeNodeFlags_DefaultOpen) && BeginProps()) {
         const Transform4 before = o->transform; auto differ = [&](const char* name, auto same) { for (auto* x : others) if (!same(x->transform)) v.differs.insert(name); };
         differ("Position", [&](const Transform4& t) { const Vec4 d = t.position - before.position; return Dot(d, d) < 1e-8f; }); differ("Scale", [&](const Transform4& t) { const Vec4 d = t.scale - before.scale; return Dot(d, d) < 1e-8f; }); differ("Rotation", [&](const Transform4& t) { for (int i = 0; i < 4; i++) { const Vec4 d = t.rotation.Col(i) - before.rotation.Col(i); if (Dot(d, d) > 1e-6f) return false; } return true; });
-        v.Vector("Position", o->transform.position, 0.05f);
+        v.about = Hints::ForObject; v.Vector("Position", o->transform.position, 0.05f); v.about = nullptr;
         // Angles are derived from the rotation matrix. While a field is being dragged keep the typed
         // values, because several angle sets can describe the same rotation.
         static uint64_t cachedId = 0; static Angles6 cached;
         Mat4 m = FromAngles(cached); float diff = 0;
         for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) diff = std::max(diff, std::fabs(m[i][j] - o->transform.rotation[i][j]));
         if (cachedId != o->id || diff > 1e-3f) { cached = ToAngles(o->transform.rotation); cachedId = o->id; }
-        InspectorVisitor r; r.differs = v.differs; const Angles6 turned = cached; r.Planes("Rotation", cached);
+        InspectorVisitor r; r.about = Hints::ForObject; r.differs = v.differs; const Angles6 turned = cached; r.Planes("Rotation", cached);
         if (r.changed) { for (auto* x : others) { Angles6 a = ToAngles(x->transform.rotation); for (int i = 0; i < 6; i++) if (cached.a[i] != turned.a[i]) a.a[i] = cached.a[i]; x->transform.rotation = FromAngles(a); } o->transform.rotation = FromAngles(cached); v.changed = true; }
         std::vector<Vec4*> sizes{ &o->transform.scale }; for (auto* x : others) sizes.push_back(&x->transform.scale); if (ScaleField(sizes, lockScale, v.differs.count("Scale") > 0)) v.changed = true;
         ImGui::EndTable(); v.differs.clear(); for (auto* x : others) for (int i = 0; i < 4; i++) { if (o->transform.position[i] != before.position[i]) x->transform.position[i] = o->transform.position[i]; }
@@ -355,7 +384,8 @@ void Editor::InspectorPanel() {
         Json was; if (!same.empty()) { was = ObjectTools::FieldsOf(c); if (same.size() <= 50) for (auto* k : same) { const Json theirs = ObjectTools::FieldsOf(*k); for (auto& [key, value] : was.obj) { auto* t = theirs.Find(key.c_str()); if (!t || t->Dump() != value.Dump()) v.differs.insert(key == "enabled" ? "Enabled" : key); } } }
         std::string script = lua ? lua->script : ""; auto* animator = dynamic_cast<Animator*>(&c); if (animator) v.modelClips = animator->ModelClips();
         auto* look = dynamic_cast<Drawable*>(&c); std::string texture = look ? look->texture : "";
-        if (open && BeginProps()) { v.Bool("Enabled", c.enabled); c.Reflect(v); ImGui::EndTable(); }
+        v.scene = &scene; v.self = o;
+        if (open && BeginProps()) { v.about = [&c](const char* n) { return Hints::For(c, n); }; v.Bool("Enabled", c.enabled); c.Reflect(v); v.about = nullptr; ImGui::EndTable(); }
         if (lua && v.changed) { if (lua->script != script) { lua->SyncProperties(); lua->Restart(); } else lua->ApplyProperties(); }
         if (look && v.changed) InspectorVisitor::BrightenForTexture(*look, texture);
         if (look && open) {
@@ -373,8 +403,16 @@ void Editor::InspectorPanel() {
         v.differs.clear(); if (v.changed && !same.empty()) { const Json now = ObjectTools::FieldsOf(c); for (auto* k : same) ObjectTools::Change(*k, was, now); }
         v.changed |= before;
         if (lua && open && !lua->script.empty()) if (auto& i2 = Scripts::Inspect(lua->script); !i2.ok) { ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 0.45f, 0.4f, 1)); ImGui::TextWrapped("%s", i2.error.c_str()); ImGui::PopStyleColor(); }
+        if (auto* d = dynamic_cast<Carvable*>(&c); open && d) {
+            const std::string why = Carvable::Problem(*o); if (!why.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(1, 0.8f, 0.4f, 1), "%s", why.c_str()); ImGui::PopTextWrapPos(); }
+            else if (!o->Get<Collider>()) ImGui::TextColored(ImVec4(1, 0.8f, 0.4f, 1), "Add a Collider, so that it can be hit."); else if (play != Play::Stopped) ImGui::TextDisabled("%d holes", d->Holes());
+        }
         if (auto* d = dynamic_cast<Destructible*>(&c); open && d) {
             auto* r = o->Get<MeshRenderer>(); const bool can = r && CanBreak(r->mesh); if (d->pieces.empty()) ImGui::TextColored(ImVec4(1, 0.8f, 0.4f, 1), can ? "It has no pieces yet." : "It has no pieces. They can be made of 3D models and tesseracts.");
+            if (const std::string model = WholeOf(*o); !model.empty()) {
+                ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(1, 0.8f, 0.4f, 1), "This object is made of the pieces themselves. They hold together until it breaks, but it costs more to draw, and its Collider has to be fitted by hand."); ImGui::PopTextWrapPos();
+                ImGui::BeginDisabled(play != Play::Stopped || InPrefab()); if (ImGui::Button("Use the Whole Model", ImVec2(-FLT_MIN, 0))) makeWhole = o->id; ImGui::EndDisabled(); ImGui::SetItemTooltip("Puts '%s' in its place, with a Collider of its shape. Place, size and the other components stay.", model.c_str());
+            }
             if (!o->Get<Collider>() && d->breakSpeed > 0) ImGui::TextColored(ImVec4(1, 0.8f, 0.4f, 1), "Add a Collider, so that it can be hit.");
             ImGui::BeginDisabled(!can || play != Play::Stopped); if (ImGui::Button(d->pieces.empty() ? "Bake Pieces..." : "Bake Pieces Again...", ImVec2(-FLT_MIN, 0))) OpenBreak(r->mesh, o); ImGui::EndDisabled();
         }
@@ -404,7 +442,8 @@ void Editor::InspectorPanel() {
         auto offer = [&](const std::string& name, const std::string& label, const char* category, const ComponentType* type) {
             const std::string n = plain(name), all = n + " " + plain(category); int rank = 3; if (searching) { if (n.find(whole) == std::string::npos) for (auto& w : words) if (all.find(w) == std::string::npos) return; rank = n == whole ? 0 : n.rfind(whole, 0) == 0 ? 1 : n.find(whole) != std::string::npos ? 2 : 3; }
             items.push_back({ label, category, type, type ? "" : name, rank }); };
-        for (const char* cat : { "Rendering", "Animation", "Sound", "Physics", "UI", "Scripts" }) for (auto& t : ComponentTypes()) if (t.category == cat) offer(t.name, t.name, cat, &t);
+        std::vector<std::string> groups{ "Rendering", "Animation", "Sound", "Physics", "Multiplayer", "UI", "Scripts" }; for (auto& t : ComponentTypes()) if (std::find(groups.begin(), groups.end(), t.category) == groups.end()) groups.push_back(t.category);      // none may be missing
+        for (auto& cat : groups) for (auto& t : ComponentTypes()) if (t.category == cat) offer(t.name, t.name, cat.c_str(), &t);
         for (auto& n : Scripts::List()) offer(n, ICON_CODE "  " + n, "Your Scripts", nullptr); if (searching) std::stable_sort(items.begin(), items.end(), [](auto& a, auto& b) { return a.rank < b.rank; });       // the best one first
         const int count = (int)items.size(), step = searching ? (int)ImGui::IsKeyPressed(ImGuiKey_DownArrow) - (int)ImGui::IsKeyPressed(ImGuiKey_UpArrow) : 0; at = std::clamp(at + step, 0, std::max(count - 1, 0)); int chosen = searching && enter && count ? at : -1;
         ImGui::BeginChild("list", ImVec2(em * 18, em * 22)); std::string group;

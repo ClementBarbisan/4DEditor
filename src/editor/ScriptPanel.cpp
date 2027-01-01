@@ -40,8 +40,8 @@ const char* const kHlslWords[] = { "bool", "break", "color", "const", "continue"
 const char* const kHlslEngine[] = { "SurfaceInfo", "ScreenInfo", "surface", "fullscreen", "time", "Noise", "Fbm", "Hash", "SampleSurface", "ScreenColor", "ScreenDepth", "ScreenStencil", "ScreenWorld", "ScreenRay", "ToLinear", "ToScreen", "SkyColor", "gScreen", "gCamPos" };
 template <size_t N> bool In(const char* const (&list)[N], const std::string& w) { for (auto* k : list) if (w == k) return true; return false; }
 
-struct Ref { const char* group; const char* code; const char* help; };
-const Ref kShaderReference[] = {
+struct Hint { const char* group; const char* code; const char* help; };
+const Hint kShaderReference[] = {
     { "Properties", "property float amount = 0.5 range(0, 1);\n", "A number that appears in the Inspector. The range is optional. Scripts change it with self:set(\"MeshRenderer\", \"amount\", 0.8)." },
     { "Properties", "property color tint = (1, 0.5, 0.2);\n", "A color. Other types: vector, with four numbers, and bool, with true or false." },
     { "Properties", "property texture image;\n", "An image from the project. Up to four per shader." },
@@ -64,7 +64,7 @@ const Ref kShaderReference[] = {
     { "Both", "Noise(p)", "Smooth random value from 0 to 1 at a float4 position. Fbm(p) has finer detail." },
     { "Both", "lerp(a, b, k)", "Mixes two values. All other HLSL functions work as well: sin, frac, saturate, smoothstep, dot, length..." },
 };
-const Ref kReference[] = {
+const Hint kReference[] = {
     { "Events", "function start()\nend\n", "Runs once when the game starts." },
     { "Events", "function update(dt)\nend\n", "Runs every frame. dt is the time since the last frame, in seconds." },
     { "Events", "function on_collision(other)\nend\n", "Something started touching this object. Both need a Collider." },
@@ -490,9 +490,9 @@ void Editor::CodeEditor(OpenScript& s) {
         ImGui::BeginChild("reference", ImVec2(side, size.y), ImGuiChildFlags_Borders);
         ImGui::SetNextItemWidth(-FLT_MIN); ImGui::InputTextWithHint("##find", "Search the reference", referenceFilter, sizeof referenceFilter);
         const char* group = "";
-        const Ref* list = IsShader(s.name) ? kShaderReference : kReference; size_t count = IsShader(s.name) ? std::size(kShaderReference) : std::size(kReference);
+        const Hint* list = IsShader(s.name) ? kShaderReference : kReference; size_t count = IsShader(s.name) ? std::size(kShaderReference) : std::size(kReference);
         for (size_t entry = 0; entry < count; entry++) {
-            const Ref& r = list[entry];
+            const Hint& r = list[entry];
             if (referenceFilter[0] && !ImStristr(r.code, nullptr, referenceFilter, nullptr) && !ImStristr(r.help, nullptr, referenceFilter, nullptr)) continue;
             if (strcmp(group, r.group)) { group = r.group; ImGui::SeparatorText(group); }
             std::string shown(r.code, strcspn(r.code, "\n"));

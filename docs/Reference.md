@@ -7,7 +7,7 @@ This file is written by the editor itself: `4DSpace.exe --write-reference docs/R
 - [Objects and scenes](#objects-and-scenes)
 - [Components](#components)
   - Rendering: [Camera](#camera), [FullscreenEffect](#fullscreeneffect), [Light](#light), [MeshRenderer](#meshrenderer), [ParticleSystem](#particlesystem)
-  - Physics: [Collider](#collider), [Destructible](#destructible), [Joint](#joint), [Rigidbody](#rigidbody)
+  - Physics: [Carvable](#carvable), [Collider](#collider), [Destructible](#destructible), [Joint](#joint), [Rigidbody](#rigidbody)
   - Animation: [Animator](#animator), [BoneAttachment](#boneattachment), [Humanoid](#humanoid)
   - Sound: [AudioSource](#audiosource)
   - UI: [UIBar](#uibar), [UIButton](#uibutton), [UICanvas](#uicanvas), [UIImage](#uiimage), [UIPanel](#uipanel), [UIRadar](#uiradar), [UISlider](#uislider), [UIText](#uitext), [UIToggle](#uitoggle)
@@ -178,6 +178,20 @@ Add them with **Add Component** in the Inspector. The box next to a component's 
 
 Different defaults of its look: **Color** 1, 1, 1, **Blend** Additive.
 
+### Carvable
+
+*Physics.* Lets holes be knocked into the object while the game runs, just where it is hit. Nothing has to be baked: the 3D model itself, or a convex shape such as the Tesseract, is cut in all four dimensions, and its Collider with it. Not for figures that move. What is no longer held by anything stays where it is. It fires the event `carve` with the place. With a NetworkObject all players get the same holes.
+
+| Field | Value | Default | Meaning |
+|---|---|---|---|
+| **Hole Size** | Number, 0.05 to 100 | 1 | How wide a hole is, in units. |
+| **Break Speed** | Number, 0 to 1000 | 8 | A hit at least this fast makes a hole, in units per second. 0: only scripts do. |
+| **Debris** | Whole number, 0 to 12 | 4 | Into how many pieces the part that was there breaks. 0: it is just gone. |
+| **Force** | Number, 0 to 1000 | 3 | How fast the debris flies. 0: it only falls. |
+| **Debris Seconds** | Number, 0 to 3600 | 8 | About how long the debris stays. 0: forever. |
+| **Inside** | Color | 0.45, 0.42, 0.4 | The color of the walls of the holes. |
+| **Most Holes** | Whole number, 1 to 1000 | 64 | After that many holes there are no more. Each one adds to the work of the physics. |
+
 ### Collider
 
 *Physics.* Makes an object solid. Without a Rigidbody it stands still.
@@ -203,6 +217,7 @@ Different defaults of its look: **Color** 1, 1, 1, **Blend** Additive.
 | **Health** | Number, 0 to 1e+06 | 100 | What scripts can take away with `object:damage` before it breaks. Hits do not change it. |
 | **Break Speed** | Number, 0 to 1000 | 5 | A hit at least this fast breaks it, in units per second. 0: hits never do. |
 | **Force** | Number, 0 to 1000 | 4 | How fast the pieces fly away from where it was hit. 0: they only fall. |
+| **Collider Seconds** | Number, 0 to 3600 | 4 | After this time the pieces stay where they are and nothing touches them any more, so that they cost no time. Pieces that still fly or fall keep their Collider until they are slow, and kinematic pieces always keep it. 0: never. |
 | **Piece Seconds** | Number, 0 to 3600 | 0 | About how long the pieces stay. 0: forever. |
 
 ### Joint
@@ -585,6 +600,9 @@ Different defaults of its look: **Color** 1, 1, 1, **Blend** Additive.
 | Field | Value | Default | Meaning |
 |---|---|---|---|
 | **Player** | Prefab | none | The prefab of the player. Its middle comes to the place of the spot, and **End** moves the spot so that the player stands on the floor. |
+| **Seen by Others** | Choice: Where It Is / Between W Values / Around the Player | Where It Is | At which W the other players see the one who starts here. Where It Is: at the W of the player, cut by their slice as everything is. Between W Values: only those whose own W is from `From W` to `To W`, wherever the player is along W. Around the Player: the same range, but it goes along with the W of the player. Within the range they see the whole figure; outside of it they see nothing, not even the name, and cannot touch or hit it. Players always see themselves. |
+| **From W** | Number | -1 | Where that range begins. Used only if the player is not seen where it is. |
+| **To W** | Number | 1 | Where that range ends. |
 
 ### ThirdPersonController
 
@@ -724,8 +742,8 @@ The usual Lua functions and `math`, `string`, `table`, `coroutine` and `utf8` ar
 | `object:see_whole(from, to)` | Shows it at full size between two W values. `object:see_whole(nil)` ends that. |
 | `object:destroy()` | Removes it at the end of the frame. |
 | `object:exists()` | False once it was destroyed. Use it for objects that you keep in a variable. |
-| `object:get(component, field)` | Reads a field: `self:get("Light", "Intensity")`. Names are those of this page; `"Enabled"` works for every component. Also reads properties of scripts and shaders. |
-| `object:set(component, field, value)` | Changes a field. For a choice, give its name as text. |
+| `object:get(component, field)` | Reads a field: `self:get("Light", "Intensity")`. Names are those of this page; `"Enabled"` works for every component. Also reads properties of scripts and shaders. A reference to an object or component gives that object, or nil. |
+| `object:set(component, field, value)` | Changes a field. For a choice, give its name as text. A reference takes an object, or nil. |
 | `object:has_tag(tag)` | Whether it has that tag. Capital and small letters are the same. |
 | `object:has(component)` | Whether it has that component. |
 | `object:add(component)` | Adds a component. Returns its name. |
@@ -833,6 +851,7 @@ Letters go by position on the keyboard: `W` is the key labelled Z on AZERTY.
 | `physics.path(from, to, options)` | Finds a way between two objects or places: a list of places from start to end, and whether it leads all the way. Options: `radius`, `height`, `step`, `cell`, `fly`, `along_w`, `ignore`. |
 | `physics.layers_collide(a, b, on)` | Whether two collision layers collide with each other. With `on`, changes that until the game ends. |
 | `object:shatter(place, force)` | Breaks an object with a Destructible now. The pieces fly away from `place`, or from its middle, with `force` or its own Force. |
+| `object:carve(place, direction, size)` | Makes a hole in an object with a Carvable. With `direction`, such as that of a shot, it is made where the line through `place` first meets what is left of the surface. Without, around `place`. `size`: how wide, or its own Hole Size. |
 | `object:damage(amount, place)` | Takes away health of a Destructible and returns what is left. At 0 it breaks, from `place` if you give one. |
 | `object:go_to(place)` | Sends an object with a Navigator to a place, or after another object. |
 | `object:stop_going()` | It stays where it is until the next `go_to`. |

@@ -37,6 +37,7 @@ struct SaveVisitor : Visitor {
     void MeshRef(const char* n, std::string& v) override { j.Set(n, v); }
     void SceneRef(const char* n, std::string& v) override { j.Set(n, v); }
     void ScriptRef(const char* n, std::string& v) override { j.Set(n, v); }
+    void Linked(const char* n, RefBase& r, const char*, RefBase::Finder) override { Json o = Json::MakeObject(); o.Set("ref", r.object ? std::to_string(r.object) : ""); if (r.object && r.number) o.Set("number", r.number); j.Set(n, std::move(o)); }
     void Properties(std::vector<ScriptProperty>& v) override {
         Json a = Json::MakeArray();
         for (auto& p : v) {
@@ -65,6 +66,7 @@ struct LoadVisitor : Visitor {  // missing fields keep their defaults, so old fi
     void MeshRef(const char* n, std::string& v) override { Text(n, v); }
     void SceneRef(const char* n, std::string& v) override { Text(n, v); }
     void ScriptRef(const char* n, std::string& v) override { Text(n, v); }
+    void Linked(const char* n, RefBase& r, const char*, RefBase::Finder) override { auto* f = j.Find(n); if (!f || !f->Find("ref")) return; r.object = References::Id(*f->Find("ref")); auto* k = f->Find("number"); r.number = k ? std::max((int)k->FloatOr(0), 0) : 0; r.seen = nullptr; }
     void Properties(std::vector<ScriptProperty>& v) override {
         auto* a = j.Find("Properties"); if (!a) return;
         v.clear();
@@ -172,6 +174,15 @@ GameObject* Scene::Find(uint64_t id) const {
     auto it = index.find(id);
     return it == index.end() ? nullptr : it->second;
 }
+GameObject* RefBase::Target() const { auto* s = object ? Scene::Current() : nullptr; auto* o = s ? s->Find(object) : nullptr; return o && !o->destroyed ? o : nullptr; }
+uint64_t References::Id(const Json& j) { const uint64_t id = j.type == Json::String ? strtoull(j.str.c_str(), nullptr, 10) : 0; return id < (1ull << 53) ? id : 0; }
+void References::Each(Json& object, bool below, const std::function<void(Json&)>& f) {
+    for (auto& [key, v] : object.obj) {
+        if (key == "components") { for (auto& c : v.arr) for (auto& field : c.obj) if (field.second.type == Json::Object) for (auto& x : field.second.obj) if (x.first == "ref" && x.second.type == Json::String) f(x.second); }
+        else if (below && (key == "children" || key == "objects")) for (auto& c : v.arr) Each(c, true, f);
+    }
+}
+bool References::Any(const Json& object) { bool any = false; Each(const_cast<Json&>(object), true, [&](Json& id) { any |= !id.str.empty(); }); return any; }
 bool GameObject::HasTag(const std::string& t) const { return !t.empty() && !_stricmp(tag.c_str(), t.c_str()); }
 static Scene* s_current = nullptr;
 Scene* Scene::Current() { return s_current; }
@@ -345,7 +356,21 @@ void Scene::RunTimers(float dt) {
     for (auto& t : due) if (Alive(t.object, t.who)) t.call();
 }
 
+std::vector<GameObject*> Scene::Instantiate(const std::vector<std::pair<const Json*, GameObject*>>& all, const std::function<bool(uint64_t)>& outside) {
+    std::vector<GameObject*> r; bool any = false; for (auto& x : all) any |= References::Any(*x.first);
+    auto put = [&](std::unique_ptr<GameObject> o, GameObject* parent) { o->parent = parent; auto& list = parent ? parent->children : roots; list.push_back(std::move(o)); indexStale = true; r.push_back(list.back().get()); };
+    if (!any) { for (auto& [j, parent] : all) put(ReadObject(*j, false), parent); return r; }
+    // The new ids are given out here already, so that the references can follow.
+    uint64_t next = nextId; std::map<uint64_t, uint64_t> fresh; std::vector<Json> copies; for (auto& x : all) copies.push_back(*x.first);
+    std::function<void(Json&)> number = [&](Json& o) {
+        Json* id = nullptr; for (auto& [k, v] : o.obj) if (k == "id") id = &v; if (id && id->num >= 1) fresh.emplace((uint64_t)id->num, next); if (id) *id = Json((double)next); else o.Set("id", (double)next); next++;
+        for (auto& [k, v] : o.obj) if (k == "children") for (auto& c : v.arr) number(c); };
+    for (auto& c : copies) number(c);
+    for (auto& c : copies) References::Each(c, true, [&](Json& ref) { const uint64_t id = References::Id(ref); auto i = fresh.find(id); if (i != fresh.end()) ref = Json(std::to_string(i->second)); else if (id && outside && !outside(id)) ref = Json(""); });
+    for (size_t i = 0; i < all.size(); i++) put(ReadObject(copies[i], true), all[i].second); return r;
+}
 GameObject* Scene::Instantiate(const Json& j, GameObject* parent) {
+    if (References::Any(j)) return Instantiate({ { &j, parent } })[0];
     auto o = ReadObject(j, false);
     o->parent = parent;
     auto& list = parent ? parent->children : roots;
@@ -375,6 +400,7 @@ void Scene::Load(const Json& j) {
     if (auto* f = j.Find("name")) name = f->StringOr("Untitled");
     if (auto* e = j.Find("environment")) { LoadVisitor v(*e); env.Reflect(v); }
     if (auto* os = j.Find("objects")) for (auto& o : os->arr) roots.push_back(ReadObject(o, true));
+    References::Each(const_cast<Json&>(j), true, [&](Json& ref) { nextId = std::max(nextId, References::Id(ref) + 1); });       // the number of an object that was deleted is not given to another one, which something would then refer to
     indexStale = true; firstMade = nextId; loads++;
 }
 

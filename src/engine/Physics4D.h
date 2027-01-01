@@ -37,9 +37,10 @@ private:
     struct Data; std::unique_ptr<Data> d;
 };
 
+struct ContactMemory;
 class Physics4D {
 public:
-    void Reset() { accumulator = 0; touching.clear(); places.clear(); }
+    void Reset() { accumulator = 0; touching.clear(); places.clear(); memory.reset(); }
     void Update(Scene& scene, float dt);       // advances in fixed steps and reports new collisions
     void Step(Scene& scene, float h);
     int bodyCount = 0, contactCount = 0;
@@ -48,5 +49,5 @@ private:
     // Where objects that physics does not move were last time. The difference is the speed with which a script moves them, so that they push and carry.
     struct Place { Vec4 pos; Mat4 rot; Vec4 vel; Bivec ang; bool seen = true; }; std::unordered_map<uint64_t, Place> places;
     void Follow(Scene& scene, float dt); void Remember(Scene& scene);
-    std::set<std::pair<uint64_t, uint64_t>> touching; Vec4 lastGravity;
+    std::set<std::pair<uint64_t, uint64_t>> touching; Vec4 lastGravity; std::shared_ptr<ContactMemory> memory;
 };

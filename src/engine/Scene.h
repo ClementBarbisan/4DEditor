@@ -7,11 +7,13 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <stdexcept>
+#include <typeinfo>
 #include <unordered_map>
 #include <vector>
 
 class Scene;
-struct GameObject;
+struct GameObject; struct Component;
 
 // How things are named here, so that a name can be guessed:
 //   World...       in the scene: WorldPosition(), WorldRotation(), WorldScale(), and SetWorld... to change it. `transform` is relative to the parent
@@ -47,6 +49,15 @@ struct Prefab {
     GameObject* Spawn(class Scene& scene, const Vec4& position, const Mat4& rotation) const;
 };
 
+// What Ref<T> below keeps: the object by its number, so that it may get another name, and which of its components of that kind.
+struct RefBase {
+    uint64_t object = 0; int number = 0;       // 0: none; number: 0 for the first one
+    mutable const Component* seen = nullptr;   // the one that was found last. Only compared, as it may be gone
+    using Finder = Component* (*)(const GameObject&, int);
+    GameObject* Target() const;                // in the scene that runs; null if there is none, or it was destroyed
+};
+template <class T> struct Ref;
+
 // Every component describes its fields once in Reflect(). Saving, loading, undo and the
 // inspector are all visitors over that description.
 struct Visitor {
@@ -75,6 +86,10 @@ struct Visitor {
     virtual void Keys(const char* name, std::vector<ParticleKey>& v, bool color) { std::string s = ParticleKeys::Text(v, color); Text(name, s); ParticleKeys::Parse(s, v, color); }
     virtual void PrefabRef(const char* name, std::string& v) { Text(name, v); }     // the name of a prefab, for Scene::SpawnPrefab
     void PrefabRef(const char* name, Prefab& v) { PrefabRef(name, v.name); }
+    // An object, or a component of it if `find` is given. type: what it is called.
+    virtual void Linked(const char* /*name*/, RefBase&, const char* /*type*/, RefBase::Finder /*find*/) {}
+    template <class T> void ComponentRef(const char* name, Ref<T>& v) { Linked(name, v, Ref<T>::Type(), Ref<T>::kFind); }
+    template <class T> void ObjectRef(const char* name, Ref<T>& v) { ComponentRef(name, v); }
     virtual bool Interactive() const { return false; }              // the inspector: fields without effect may be left out
 };
 
@@ -250,6 +265,8 @@ public:
     void Load(const Json& j);
     static Json SaveObject(const GameObject& o);
     GameObject* Instantiate(const Json& j, GameObject* parent = nullptr);  // assigns fresh ids
+    // Several that belong together: references between them lead to the new ones. Those to other objects stay if `outside` says so, or without it.
+    std::vector<GameObject*> Instantiate(const std::vector<std::pair<const Json*, GameObject*>>& all, const std::function<bool(uint64_t)>& outside = nullptr);
     void Clear();
 
 private:
@@ -262,6 +279,36 @@ private:
     } native;
     bool Alive(uint64_t object, const Component* who) const; void RunTimers(float dt);
 };
+
+// A reference to a component of any object, or with Ref<GameObject> to an object. As a field, v.ComponentRef("Body", body) or v.ObjectRef("Door", door), it is chosen
+// in the Inspector. Scripts set it like a pointer, body = other.Get<Rigidbody>(), and use it like one. It is null again once the thing is gone, so it never dangles.
+template <class T> struct Ref : RefBase {
+    Ref() = default; Ref(std::nullptr_t) {}
+    Ref(T* t) { if (!t || !t->owner) return; object = t->owner->id; seen = t; for (auto& c : t->owner->components) { if (c.get() == seen) break; if (!c->removed && dynamic_cast<T*>(c.get())) number++; } }
+    T* Get() const {
+        auto* o = Target(); int n = number; if (!o) return nullptr;
+        for (auto& c : o->components) if (!c->removed) if (auto* t = dynamic_cast<T*>(c.get())) if (seen ? c.get() == seen : n-- == 0) { seen = c.get(); return t; }
+        return nullptr;
+    }
+    operator T*() const { return Get(); }
+    T* operator->() const { T* t = Get(); if (!t) throw std::runtime_error(std::string("a reference to ") + Type() + " is empty: none is chosen, or it is gone. Ask with if (...) first"); return t; }
+    static const char* Type() { const char* n = typeid(T).name(); for (const char* c = n; *c; c++) if (*c == ' ' || *c == ':') n = c + 1; return n; }
+    static Component* Find(const GameObject& o, int n) { for (auto& c : o.components) if (!c->removed) if (auto* t = dynamic_cast<T*>(c.get()); t && n-- == 0) return t; return nullptr; }
+    static constexpr Finder kFind = &Ref::Find;
+};
+template <> struct Ref<GameObject> : RefBase {
+    Ref() = default; Ref(std::nullptr_t) {} Ref(GameObject* o) { if (o) object = o->id; } Ref(GameObject& o) { object = o.id; }
+    GameObject* Get() const { return Target(); } operator GameObject*() const { return Target(); }
+    GameObject* operator->() const { auto* o = Target(); if (!o) throw std::runtime_error("a reference to an object is empty: none is chosen, or it is gone. Ask with if (...) first"); return o; }
+    static const char* Type() { return "GameObject"; }
+    static constexpr Finder kFind = nullptr;
+};
+// References in saved objects: { "ref": "12", "number": 1 }, the id as text because numbers are compared with a tolerance.
+namespace References {
+uint64_t Id(const Json& ref);                  // 0 if it is none, or refers to nothing
+void Each(Json& object, bool below, const std::function<void(Json& id)>& f);        // the ids of all references of its components; below: also of the objects below it
+bool Any(const Json& object);                  // of it and what is below
+}
 
 struct AssetReferences { std::vector<std::string> scenes, scripts, materials, textures, shaders, meshes, animations, states, sounds, prefabs; };
 AssetReferences ReferencesOf(const std::function<void(Visitor&)>& reflect);

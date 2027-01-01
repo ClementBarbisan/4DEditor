@@ -295,11 +295,23 @@ const Help kHelp[] = {
     { "Destructible", "Health", "What scripts can take away with `object:damage` before it breaks. Hits do not change it." },
     { "Destructible", "Break Speed", "A hit at least this fast breaks it, in units per second. 0: hits never do." },
     { "Destructible", "Force", "How fast the pieces fly away from where it was hit. 0: they only fall." },
+    { "Destructible", "Collider Seconds", "After this time the pieces stay where they are and nothing touches them any more, so that they cost no time. Pieces that still fly or fall keep their Collider until they are slow, and kinematic pieces always keep it. 0: never." },
     { "Destructible", "Piece Seconds", "About how long the pieces stay. 0: forever." },
+    { "Carvable", "", "Lets holes be knocked into the object while the game runs, just where it is hit. Nothing has to be baked: the 3D model itself, or a convex shape such as the Tesseract, is cut in all four dimensions, and its Collider with it. Not for figures that move. What is no longer held by anything stays where it is. It fires the event `carve` with the place. With a NetworkObject all players get the same holes." },
+    { "Carvable", "Hole Size", "How wide a hole is, in units." },
+    { "Carvable", "Break Speed", "A hit at least this fast makes a hole, in units per second. 0: only scripts do." },
+    { "Carvable", "Debris", "Into how many pieces the part that was there breaks. 0: it is just gone." },
+    { "Carvable", "Force", "How fast the debris flies. 0: it only falls." },
+    { "Carvable", "Debris Seconds", "About how long the debris stays. 0: forever." },
+    { "Carvable", "Inside", "The color of the walls of the holes." },
+    { "Carvable", "Most Holes", "After that many holes there are no more. Each one adds to the work of the physics." },
     { "ScenePortal", "", "Loads another scene when the player touches its Collider, which should be a trigger." },
     { "ScenePortal", "Target Scene", "The scene to load. It has to be part of the build." },
     { "StartSpot", "", "Where the player appears when the scene starts, looking the way of the arrow. Another player of the scene is switched off then, and so are its other cameras. In a multiplayer game the second spot is for the second player, and so on. Each gets the prefab of their own spot. A spot without one, and players beyond the last spot, take the first that is chosen." },
     { "StartSpot", "Player", "The prefab of the player. Its middle comes to the place of the spot, and **End** moves the spot so that the player stands on the floor." },
+    { "StartSpot", "Seen by Others", "At which W the other players see the one who starts here. Where It Is: at the W of the player, cut by their slice as everything is. Between W Values: only those whose own W is from `From W` to `To W`, wherever the player is along W. Around the Player: the same range, but it goes along with the W of the player. Within the range they see the whole figure; outside of it they see nothing, not even the name, and cannot touch or hit it. Players always see themselves." },
+    { "StartSpot", "From W", "Where that range begins. Used only if the player is not seen where it is." },
+    { "StartSpot", "To W", "Where that range ends." },
     { "VRHand", "", "Follows a VR controller or bare hand, and picks up and throws bodies. A first person player in a headset gets two of them by itself." },
     { "VRHand", "Hand", "*Left* or *Right*." },
     { "VRHand", "Can Grab", "Whether it picks things up with the grip button, a fist or a pinch." },
@@ -365,8 +377,8 @@ const Call kCalls[] = {
     { "Moving and changing objects", "object:see_whole(from, to)", "Shows it at full size between two W values. `object:see_whole(nil)` ends that." },
     { "Moving and changing objects", "object:destroy()", "Removes it at the end of the frame." },
     { "Moving and changing objects", "object:exists()", "False once it was destroyed. Use it for objects that you keep in a variable." },
-    { "Moving and changing objects", "object:get(component, field)", "Reads a field: `self:get(\"Light\", \"Intensity\")`. Names are those of this page; `\"Enabled\"` works for every component. Also reads properties of scripts and shaders." },
-    { "Moving and changing objects", "object:set(component, field, value)", "Changes a field. For a choice, give its name as text." },
+    { "Moving and changing objects", "object:get(component, field)", "Reads a field: `self:get(\"Light\", \"Intensity\")`. Names are those of this page; `\"Enabled\"` works for every component. Also reads properties of scripts and shaders. A reference to an object or component gives that object, or nil." },
+    { "Moving and changing objects", "object:set(component, field, value)", "Changes a field. For a choice, give its name as text. A reference takes an object, or nil." },
     { "Moving and changing objects", "object:has_tag(tag)", "Whether it has that tag. Capital and small letters are the same." },
     { "Moving and changing objects", "object:has(component)", "Whether it has that component." },
     { "Moving and changing objects", "object:add(component)", "Adds a component. Returns its name." },
@@ -444,6 +456,7 @@ const Call kCalls[] = {
     { "Physics", "physics.path(from, to, options)", "Finds a way between two objects or places: a list of places from start to end, and whether it leads all the way. Options: `radius`, `height`, `step`, `cell`, `fly`, `along_w`, `ignore`." },
     { "Physics", "physics.layers_collide(a, b, on)", "Whether two collision layers collide with each other. With `on`, changes that until the game ends." },
     { "Physics", "object:shatter(place, force)", "Breaks an object with a Destructible now. The pieces fly away from `place`, or from its middle, with `force` or its own Force." },
+    { "Physics", "object:carve(place, direction, size)", "Makes a hole in an object with a Carvable. With `direction`, such as that of a shot, it is made where the line through `place` first meets what is left of the surface. Without, around `place`. `size`: how wide, or its own Hole Size." },
     { "Physics", "object:damage(amount, place)", "Takes away health of a Destructible and returns what is left. At 0 it breaks, from `place` if you give one." },
     { "Physics", "object:go_to(place)", "Sends an object with a Navigator to a place, or after another object." },
     { "Physics", "object:stop_going()", "It stays where it is until the next `go_to`." },
@@ -626,5 +639,6 @@ Writer Write() {
 }
 }
 
+std::string Reference::Meaning(const std::string& type, const std::string& field) { const char* t = Find(type, field); return t ? t : ""; }
 std::string Reference::Text() { return Write().out; }
 std::vector<std::string> Reference::Missing() { return Write().missing; }

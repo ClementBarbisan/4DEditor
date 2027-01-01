@@ -55,6 +55,7 @@ static bool SameModel(const GameObject* o, const std::string& model) { auto* r =
 std::vector<GameObject*> Editor::ObjectsOf(const std::string& model) { std::vector<GameObject*> r; scene.ForEach([&](GameObject& o) { if (SameModel(&o, model) && !SameModel(o.parent, model)) r.push_back(&o); }); return r; }
 void Editor::OpenBreak(const std::string& mesh, GameObject* o) { if (const std::string model = mesh.substr(0, mesh.find('#')); o && model != "Tesseract") while (SameModel(o->parent, model)) o = o->parent; if (o) Select(o->id); breakAll = true; breakMesh = mesh.substr(0, mesh.find('#')); breakObject = o ? o->id : 0; breakProblem.clear(); openBreak = true; if (auto* b = o ? o->Get<Rigidbody>() : nullptr) breakWeight = b->mass; }
 void Editor::BreakDialog() {
+    if (auto* p = makeWhole ? scene.Find(makeWhole) : nullptr) if (auto* g = MakeWhole(scene, *p)) { Select(g->id); showComponent = g->Get<Destructible>(); Changed(); LOG_INFO("'%s' is the whole model now. It turns into its pieces when it breaks.", g->name.c_str()); } makeWhole = 0;
     const char* title = "Break into Pieces"; if (openBreak) { ImGui::OpenPopup(title); openBreak = false; }
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f)); if (!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
     const float em = ImGui::GetFontSize(); GameObject* o = breakObject ? scene.Find(breakObject) : nullptr; ImGui::TextUnformatted(o ? o->name.c_str() : breakMesh.c_str());
@@ -64,7 +65,7 @@ void Editor::BreakDialog() {
     ImGui::DragInt("Pieces", &breakPieces, 0.2f, 2, 100, "%d", ImGuiSliderFlags_AlwaysClamp); ImGui::SetItemTooltip("About as many. All of them move when it breaks, so more than 40 can be too much for a headset or a browser."); ImGui::DragInt("Pattern", &breakPattern, 0.1f, 1, 9999, "%d", ImGuiSliderFlags_AlwaysClamp); ImGui::SetItemTooltip("Another number, other cracks");
     ImGui::DragFloat("Weight", &breakWeight, 0.1f, 0.05f, 100000, "%.2f", ImGuiSliderFlags_AlwaysClamp); ImGui::SetItemTooltip("Of all pieces together. Large ones get more of it."); ImGui::ColorEdit3("Inside", &breakInside.x, ImGuiColorEditFlags_NoInputs); ImGui::SetItemTooltip("The color of the broken surfaces"); ImGui::PopItemWidth();
     const auto uses = o ? std::vector<GameObject*>{ o } : ObjectsOf(breakMesh); if (!o) {
-        if (uses.empty()) { ImGui::PushTextWrapPos(em * 24); ImGui::TextDisabled("No object in this scene has this model, so only the prefab is made. To let an object break, right-click it in the Hierarchy and choose Make Destructible."); ImGui::PopTextWrapPos(); }
+        if (uses.empty()) { ImGui::PushTextWrapPos(em * 24); ImGui::TextDisabled("No object in this scene has this model. You also get the prefab '%s Breakable': put that one into scenes, not the pieces.", breakMesh.c_str()); ImGui::PopTextWrapPos(); }
         else { ImGui::Checkbox(uses.size() == 1 ? ("Make '" + uses[0]->name + "' in this scene destructible").c_str() : ("Make the " + std::to_string(uses.size()) + " objects with it in this scene destructible").c_str(), &breakAll); ImGui::SetItemTooltip("Gives them a Destructible component, so that hits and scripts can break them. Without it only the prefab is made."); }
     }
     if (!breakProblem.empty()) { ImGui::PushTextWrapPos(em * 24); ImGui::TextColored(ImVec4(1, 0.5f, 0.4f, 1), "%s", breakProblem.c_str()); ImGui::PopTextWrapPos(); } ImGui::Spacing(); bool close = false;
@@ -74,6 +75,7 @@ void Editor::BreakDialog() {
         else {
             LOG_INFO("Made the prefab '%s': %s", prefab.c_str(), notes.c_str()); if (o || breakAll) for (auto* u : uses) { auto* d = u->Get<Destructible>(); if (!d) d = u->Add<Destructible>(); d->pieces = prefab; if (!u->Get<Collider>()) u->Add<Collider>()->shape = Collider::For(u->Get<MeshRenderer>()->mesh); }
             if ((o || breakAll) && !uses.empty()) { Changed(); Select(uses[0]->id); showComponent = uses[0]->Get<Destructible>(); if (uses.size() == 1) LOG_INFO("'%s' has a Destructible component now.", uses[0]->name.c_str()); else LOG_INFO("%d objects have a Destructible component now.", (int)uses.size()); }
+            if (std::string ready, why; !o && uses.empty()) { if (MakeBreakable(breakMesh, prefab, ready, why)) { LOG_INFO("Put the prefab '%s' into a scene. It turns into the pieces when it breaks.", ready.c_str()); prefab = ready; } else LOG_ERROR("%s", why.c_str()); }
             projectDir = assetDir + "/prefabs"; projectFile = assetDir + "/prefabs/" + prefab + ".prefab4d"; close = true;
         }
     }

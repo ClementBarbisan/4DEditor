@@ -12,7 +12,7 @@
 
 REGISTER_COMPONENT(Destructible, "Physics");
 void Destructible::Reflect(Visitor& v) {
-    v.PrefabRef("Pieces", pieces); v.Float("Health", health, 1, 0, 1e6f); v.Float("Break Speed", breakSpeed, 0.1f, 0, 1000); v.Float("Force", force, 0.1f, 0, 1000); v.Float("Piece Seconds", pieceSeconds, 0.1f, 0, 3600);
+    v.PrefabRef("Pieces", pieces); v.Float("Health", health, 1, 0, 1e6f); v.Float("Break Speed", breakSpeed, 0.1f, 0, 1000); v.Float("Force", force, 0.1f, 0, 1000); v.Float("Collider Seconds", colliderSeconds, 0.1f, 0, 3600); v.Float("Piece Seconds", pieceSeconds, 0.1f, 0, 3600);
 }
 static const char* const kMessage = "4d/break";
 void Destructible::Start(Scene& s) {
@@ -28,6 +28,10 @@ void Destructible::OnCollision(Scene& s, GameObject& other) {
     const auto hit = s.impact; Break(s, hit.point);
     if (auto* b = other.Get<Rigidbody>(); b && !b->IsHeld() && broken) b->velocity += hit.direction * (hit.speed * 0.5f);      // it was stopped by something that is gone now
 }
+bool Destructible::Holds(const GameObject& o) {
+    auto* d = o.parent ? o.parent->Get<Destructible>() : nullptr; if (!d || !d->enabled || d->broken || d->pieces.empty()) return false; auto* r = o.Get<MeshRenderer>();
+    return r && r->mesh.size() > d->pieces.size() && r->mesh[d->pieces.size()] == '/' && r->mesh.compare(0, d->pieces.size(), d->pieces) == 0;
+}
 void Destructible::Break(Scene& s) { Break(s, Middle()); }
 void Destructible::Break(Scene& s, const Vec4& at, float strength) {
     if (broken) return; const float f = strength < 0 ? force : strength;
@@ -37,6 +41,12 @@ void Destructible::Break(Scene& s, const Vec4& at, float strength) {
 void Destructible::Damage(Scene& s, float amount) { Damage(s, amount, Middle()); }
 void Destructible::Damage(Scene& s, float amount, const Vec4& at) { if (broken) return; health = std::max(0.0f, health - amount); if (health <= 0) Break(s, at); }
 
+// Turns a piece into scenery: it stays where it is, and everything goes through it. One that still flies or falls gets more time, so that it does not hang in the air.
+static void Settle(Scene& s, uint64_t id) {
+    auto* o = s.Find(id); auto* b = o ? o->Get<Rigidbody>() : nullptr; if (!b || !b->enabled || b->IsHeld()) return;     // a kinematic piece is meant to stand there, as a wall does
+    if (!b->IsResting() && Length(b->velocity) > 0.7f) { s.After(0.25f, nullptr, [&s, id] { Settle(s, id); }); return; }
+    b->velocity = {}; b->angular = {}; b->enabled = false; std::function<void(GameObject&)> off = [&](GameObject& x) { for (auto& c : x.components) if (auto* k = dynamic_cast<Collider*>(c.get())) k->enabled = false; for (auto& c : x.children) off(*c); }; off(*o);
+}
 void Destructible::Shatter(Scene& s, const Vec4& at, float strength) {
     if (broken) return; broken = true; GameObject& o = *owner;
     Scripts::Send(s, o, "on_break", Json::MakeArray()); s.Fire(o, "break");
@@ -63,11 +73,12 @@ void Destructible::Shatter(Scene& s, const Vec4& at, float strength) {
             }
             for (auto& c : x.children) dress(*c); }; dress(g);
         if (auto* c = g.Get<Collider>(); c && shell) { c->friction = shell->friction; c->bounciness = shell->bounciness; c->layer = shell->layer; c->passes = shell->passes; }
-        if (auto* b = g.Get<Rigidbody>()) {
+        if (auto* b = g.Get<Rigidbody>(); b && !b->kinematic) {       // a kinematic one stays standing
             const Mesh4D* shape = r ? GetMesh(r->mesh) : nullptr; const Vec4 middle = shape && shape->hasMass ? g.World().Point(shape->centroid) : g.WorldPosition(), away = middle - at; const float far = Length(away);
             Vec4 v = far > 1e-4f ? away * (strength / far / (1 + 2 * far / size)) : Vec4(); if (body) v += body->velocity; b->startVelocity = b->velocity = v; b->startSpin = {}; b->canRest = true;
             for (int i = 0; i < 3; i++) b->startSpin.a[i == 0 ? XY : i == 1 ? XZ : YZ] = strength * 25 / (1 + 2 * far / size) * std::sin(n * 12.9898f + i * 78.233f);      // the same on every machine
         }
+        if (colliderSeconds > 0) s.After(colliderSeconds, nullptr, [&s, id = g.id] { Settle(s, id); });
         if (pieceSeconds > 0) s.After(pieceSeconds * (0.8f + 0.4f * std::fabs(std::sin(n * 4.1f))), nullptr, [&s, id = g.id] { if (auto* x = s.Find(id)) s.Destroy(*x); });
     }
     s.Destroy(o);

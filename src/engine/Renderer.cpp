@@ -272,7 +272,7 @@ bool Renderer::RefreshTextures() {
 Renderer::GpuMesh& Renderer::Upload(const Mesh4D& m) {
     auto it = meshes.find(&m);
     if (it != meshes.end() && it->second.version == m.version) { it->second.used = 0; return it->second; }
-    if (it != meshes.end() && m.version && it->second.version && it->second.rest == m.rest && it->second.indexCount == m.tets.size() && it->second.edgeVerts == m.edges.size()) {      // the same model in another pose
+    if (it != meshes.end() && m.version && m.rest && it->second.version && it->second.rest == m.rest && it->second.indexCount == m.tets.size() && it->second.edgeVerts == m.edges.size()) {      // the same model in another pose
         auto put = [&](ID3D11Buffer* b, const void* data, size_t bytes) { D3D11_BUFFER_DESC d; if (!b) return bytes == 0; b->GetDesc(&d); D3D11_MAPPED_SUBRESOURCE s; if (d.ByteWidth != bytes || FAILED(ctx->Map(b, 0, D3D11_MAP_WRITE_DISCARD, 0, &s))) return false; memcpy(s.pData, data, bytes); ctx->Unmap(b, 0); return true; };
         if (put(it->second.vb.Get(), m.verts.data(), m.verts.size() * sizeof(Vertex4)) && put(it->second.edges.Get(), m.edges.data(), m.edges.size() * sizeof(Vec4))) { it->second.version = m.version; it->second.used = 0; return it->second; }
     }

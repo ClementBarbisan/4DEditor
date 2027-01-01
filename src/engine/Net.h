@@ -72,6 +72,7 @@ private:
     double now = 0, lastSend = -1, lastTouch = 0; uint64_t counter = 0; int generation = 0, loads = -1; int asked = -1; double waiting = 0; std::string wanted; bool placed = false; std::string myName;
     Shared mySelf; uint64_t self = 0;                                  // this machine's player object
     std::vector<std::string> cast;                                    // see StartSpot::Cast
+    std::vector<uint64_t> spots;                                      // the objects with the start spots, one for each player
     std::string RoleOf(int id) const { return cast.empty() ? "" : cast[id > 0 && id < (int)cast.size() ? id : 0]; }
 
     void Handle(Scene& s, Peer& from, const std::string& m); void Drop(Scene& s, size_t peer, std::string why); void End(const std::string& why);

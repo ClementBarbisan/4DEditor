@@ -296,6 +296,13 @@ void Collectible4D::OnCollision(Scene& s, GameObject& other) {
     LOG_INFO("Collected '%s' (%d so far)", owner->name.c_str(), s.score);
 }
 
+void StartSpot::Reflect(Visitor& v) {
+    static const char* const kSeen[] = { "Where It Is", "Between W Values", "Around the Player" };
+    v.PrefabRef("Player", player); v.Enum("Seen by Others", seenBy, kSeen, 3); v.Float("From W", fromW); v.Float("To W", toW);
+}
+bool StartSpot::Shows(float viewerW, float playerW, float& from, float& to) const {
+    from = to = 0; if (seenBy == WhereItIs) return true; const float at = seenBy == BetweenW ? playerW : 0; from = std::min(fromW, toW) - at; to = std::max(fromW, toW) - at; const float w = viewerW - playerW; return w >= from && w <= to;
+}
 std::vector<StartSpot*> StartSpot::In(const Scene& s) { std::vector<StartSpot*> r; s.ForEach([&](GameObject& o) { if (auto* p = o.Get<StartSpot>(); p && p->enabled && !o.destroyed && o.IsActiveInHierarchy()) r.push_back(p); }); return r; }
 void StartSpot::Put(GameObject& who) const {
     Mat4 r = owner->WorldRotation(); if (auto* t = who.Get<ThirdPersonController>(); t && FacesBack(who) != t->turnAround) r = Orthonormalize(r * RotatePlane(XZ, kPi));      // the front of its model points backwards

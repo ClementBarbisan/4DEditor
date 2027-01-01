@@ -1,6 +1,7 @@
 #include "Physics4D.h"
 #include "Layers.h"
 #include "Convex4D.h"
+#include "Destruction.h"
 #include "Mesh4D.h"
 #include "Log.h"
 #include "Script.h"
@@ -37,11 +38,23 @@ struct Body {
 };
 
 // Two things that let each other through.
-bool Ignore(const Body& a, const Body& b) { return ((a.passes & b.layer) | (b.passes & a.layer)) != 0; }
+bool Ignore(const Body& a, const Body& b) { for (auto [x, y] : { std::pair(&a, &b), std::pair(&b, &a) }) if (x->rb && x->rb->leaving > 0 && y->go && x->rb->leaves == y->go->id) return true; return ((a.passes & b.layer) | (b.passes & a.layer)) != 0; }
 
 struct Contact { Vec4 p; float depth; };
 struct Manifold { Vec4 n; std::vector<Contact> c; };   // n points from a to b
 
+}
+// What is known about pairs of convex shapes from the steps before. Most of them hardly move relative to each other from one step to the next: those that were
+// apart by more than they have moved since are still apart, and rubble that lies nearly still touches where it did.
+struct ContactMemory {
+    struct Key { uint64_t a, b; int partA, partB; bool operator==(const Key& o) const { return a == o.a && b == o.b && partA == o.partA && partB == o.partB; } };
+    struct Hash { size_t operator()(const Key& k) const { return (size_t)((k.a * 0x9E3779B97F4A7C15ull ^ k.b) * 0xC2B2AE3D27D4EB4Full + (uint64_t)k.partA * 0x165667B19E3779F9ull + (uint64_t)k.partB); } };
+    struct Pair { int step = -1; bool touching = false; float gap = 0; const ConvexShape *sa = nullptr, *sb = nullptr; Vec4 scaleA, scaleB, at, axis; Mat4 turn; std::vector<Contact> c; };      // all in the axes of a: where b was, and the axis or normal
+    std::unordered_map<Key, Pair, Hash> pairs; int step = 0;
+    void Next() { if (++step % 120 == 0) for (auto i = pairs.begin(); i != pairs.end();) i = step - i->second.step > 60 ? pairs.erase(i) : std::next(i); }
+};
+
+namespace {
 struct Row { Vec4 d; Bivec ja, jb, ia, ib; float invK = 0, impulse = 0, target = 0; bool stillA = false, stillB = false; };       // still: this body gives way in the other directions only
 struct Constraint { Body* a; Body* b; Row normal, tangent[3]; float friction; };
 
@@ -188,15 +201,28 @@ Body PartOf(const Body& b, const ConvexSet::Part& q) {
     p.pos = b.convex.origin + b.rot * (q.center * s); p.bound = q.reach * std::max({ s.x, s.y, s.z, s.w }) + b.convex.radius; return p;
 }
 
-bool Collide(Body*& a, Body*& b, Manifold& m) {
+// The box around a body, along the axes of another one that has several parts.
+struct Around { Vec4 middle, half; };
+Around BoxOf(const Body& x, const Body& in) {
+    const Mat4 turn = Transpose(in.rot) * x.rot; Vec4 low, high;
+    if (x.shape == Collider::Hyperbox) { high = x.half; low = -high; } else if (x.set && !x.set->parts.empty()) { low = x.set->parts[0].low; high = x.set->parts[0].high; for (auto& q : x.set->parts) for (int i = 0; i < 4; i++) { low[i] = std::min(low[i], q.low[i]); high[i] = std::max(high[i], q.high[i]); } for (int i = 0; i < 4; i++) { low[i] *= x.convex.scale[i]; high[i] *= x.convex.scale[i]; } }
+    else return { Transpose(in.rot) * (x.pos - in.convex.origin), Vec4(1, 1, 1, 1) * x.bound };       // its ball
+    Around r; const Vec4 m = (low + high) * 0.5f, h = (high - low) * 0.5f; r.middle = Transpose(in.rot) * ((x.shape == Collider::Hyperbox ? x.pos : x.convex.origin) - in.convex.origin) + turn * m;
+    for (int i = 0; i < 4; i++) { r.half[i] = x.convex.radius + 1e-3f; for (int k = 0; k < 4; k++) r.half[i] += std::fabs(turn[i][k]) * h[k]; } return r;
+}
+bool Meets(const ConvexSet::Part& q, const Vec4& scale, const Around& o) { for (int i = 0; i < 4; i++) if (q.low[i] * scale[i] > o.middle[i] + o.half[i] || q.high[i] * scale[i] < o.middle[i] - o.half[i]) return false; return true; }
+
+bool Remembered(const Body& a, const Body& b, Manifold& m, ContactMemory& memory, int partA, int partB);
+bool Collide(Body*& a, Body*& b, Manifold& m, ContactMemory* memory = nullptr, int partA = 0, int partB = 0) {
     // Order the pair so that each combination needs one routine.
     auto rank = [](Body* x) { return x->shape == Collider::Terrain ? 0 : x->shape == Collider::Hyperbox ? 1 : x->shape == Collider::Convex ? 2 : 3; };
-    if (rank(a) > rank(b)) std::swap(a, b);
+    if (rank(a) > rank(b)) { std::swap(a, b); std::swap(partA, partB); }
     int ra = rank(a), rb = rank(b);
     if (ra == 0) return rb != 0 && TerrainContact(*a, *b, m);
     Vec4 d = b->pos - a->pos; float r = a->bound + b->bound;
     if (Dot(d, d) > r * r) return false;
     if (ra == 2 || rb == 2) {
+        if (memory) return Remembered(*a, *b, m, *memory, partA, partB);
         std::vector<ConvexContact> c; float depth;
         if (!CollideConvex(a->convex, b->convex, m.n, depth, c)) return false;
         for (auto& k : c) m.c.push_back({ k.p, k.depth });
@@ -207,20 +233,52 @@ bool Collide(Body*& a, Body*& b, Manifold& m) {
     return SphereSphere(*a, *b, m);
 }
 
+// The same as CollideConvex, with what is known from before.
+bool Remembered(const Body& a, const Body& b, Manifold& m, ContactMemory& memory, int partA, int partB) {
+    const auto &ca = a.convex, &cb = b.convex; auto& p = memory.pairs[{ a.go->id, b.go->id, partA, partB }]; const Mat4 in = Transpose(ca.rot), turn = in * cb.rot; const Vec4 at = in * (cb.origin - ca.origin);
+    auto same = [](const Vec4& x, const Vec4& y) { return Length(x - y) <= 1e-5f * Length(y); };      // turning rounds them a little
+    const bool known = p.step >= 0 && p.sa == ca.shape && p.sb == cb.shape && same(p.scaleA, ca.scale) && same(p.scaleB, cb.scale); p.step = memory.step;
+    const float reach = cb.shape->bound * std::max({ std::fabs(cb.scale.x), std::fabs(cb.scale.y), std::fabs(cb.scale.z), std::fabs(cb.scale.w) }) + cb.radius;
+    const bool rubble = (a.rb && a.rb->canRest) || (b.rb && b.rb->canRest);
+    if (known) {
+        float turned = 0; for (int i = 0; i < 4; i++) { const Vec4 d = turn.Col(i) - p.turn.Col(i); turned += Dot(d, d); } const float moved = Length(at - p.at) + reach * std::sqrt(turned);      // no point of b has moved further than that
+        if (!p.touching && moved < p.gap - 1e-3f) return false;
+        if (p.touching && rubble && moved < std::min(0.02f, 0.02f * std::min(a.bound, b.bound))) {
+            const Mat4 back = Transpose(p.turn); float most = -1; m.n = ca.rot * p.axis; m.c.clear();
+            for (auto& c : p.c) { const Vec4 d = at + turn * (back * (c.p - p.at)) - c.p; const float depth = c.depth - Dot(d, p.axis); most = std::max(most, depth); if (depth > -0.01f) m.c.push_back({ ca.origin + ca.rot * (c.p + d * 0.5f), std::max(depth, 0.0f) }); }
+            if (most > 0) return true; m.c.clear();
+        }
+    }
+    if (known && !p.touching) {                // often the same direction still separates them
+        const Vec4 n = ca.rot * p.axis; const float gap = Dot(ConvexSupport(cb, -n) - ConvexSupport(ca, n), n); if (gap > 1e-3f) { p.gap = gap; p.at = at; p.turn = turn; return false; }
+    }
+    p.sa = ca.shape; p.sb = cb.shape; p.scaleA = ca.scale; p.scaleB = cb.scale; p.at = at; p.turn = turn; p.c.clear(); p.gap = 0;
+    std::vector<ConvexContact> c; float depth; p.touching = CollideConvex(ca, cb, m.n, depth, c);
+    if (!p.touching) { p.gap = Dot(ConvexSupport(cb, -m.n) - ConvexSupport(ca, m.n), m.n); p.axis = in * m.n; return false; }
+    for (auto& k : c) m.c.push_back({ k.p, k.depth }); Reduce(m); p.axis = in * m.n; for (auto& k : m.c) p.c.push_back({ in * (k.p - ca.origin), k.depth }); return true;
+}
+
 // All the ways in which two objects touch: one for convex objects, one for each touching pair of parts otherwise.
-bool Collide(Body*& a, Body*& b, std::vector<Manifold>& all) {
+bool Collide(Body*& a, Body*& b, std::vector<Manifold>& all, ContactMemory* memory = nullptr) {
     auto rank = [](Body* x) { return x->shape == Collider::Terrain ? 0 : x->shape == Collider::Hyperbox ? 1 : x->shape == Collider::Convex ? 2 : 3; };
     if (rank(a) > rank(b)) std::swap(a, b);
-    if (!a->set && !b->set) { Manifold m; if (!Collide(a, b, m)) return false; all.push_back(std::move(m)); return true; }
+    if (!a->set && !b->set) { Manifold m; if (!Collide(a, b, m, memory)) return false; all.push_back(std::move(m)); return true; }
     if (Dot(b->pos - a->pos, b->pos - a->pos) > (a->bound + b->bound) * (a->bound + b->bound)) return false;
+    // Most parts are far away. That is found out before anything is prepared, as there can be hundreds.
     auto parts = [](const Body& x, const Body& other) {
-        std::vector<Body> r; if (!x.set) { r.push_back(x); return r; }
-        for (auto& q : x.set->parts) { Body p = PartOf(x, q); Vec4 d = p.pos - other.pos; const float reach = p.bound + other.bound; if (Dot(d, d) <= reach * reach) r.push_back(p); } return r;
+        std::vector<std::pair<Body, int>> r; if (!x.set) { r.push_back({ x, 0 }); return r; } const bool ground = other.shape == Collider::Terrain; const Around box = ground ? Around() : BoxOf(other, x); int i = 0;
+        for (auto& q : x.set->parts) { i++; if (ground || Meets(q, x.convex.scale, box)) r.push_back({ PartOf(x, q), i }); } return r;
     };
-    auto pa = parts(*a, *b), pb = parts(*b, *a);
-    for (auto& x : pa) for (auto& y : pb) {
+    auto pa = parts(*a, *b); if (pa.empty()) return false; auto pb = parts(*b, *a);
+    const bool both = a->set && b->set && pa.size() > 1 && pb.size() > 1;
+    for (auto& [x, i] : pa) for (auto& [y, j] : pb) {
         if (x.shape != Collider::Terrain && Dot(y.pos - x.pos, y.pos - x.pos) > (x.bound + y.bound) * (x.bound + y.bound)) continue;
-        Body *p = &x, *q = &y; Manifold m; if (Collide(p, q, m)) all.push_back(std::move(m));
+        if (both) { Body one = y; one.shape = Collider::Hypersphere; one.set = nullptr; if (!Meets(a->set->parts[i - 1], a->convex.scale, BoxOf(one, *a))) continue; }
+        Body *p = &x, *q = &y; Manifold m; if (Collide(p, q, m, memory, i, j)) all.push_back(std::move(m));
+    }
+    // A piece of rubble in a hole touches many parts at once. The deepest few hold it just as well.
+    const auto rubble = [](const Body* x) { return x->rb && x->rb->canRest; }; if (const size_t most = 5; all.size() > most && (rubble(a) || rubble(b))) {
+        auto deep = [](const Manifold& m) { float d = -1e9f; for (auto& c : m.c) d = std::max(d, c.depth); return d; }; std::partial_sort(all.begin(), all.begin() + most, all.end(), [&](const Manifold& x, const Manifold& y) { return deep(x) > deep(y); }); all.resize(most);
     }
     return !all.empty();
 }
@@ -249,7 +307,7 @@ std::vector<Body> Gather(const Scene& scene, const std::function<bool(GameObject
     scene.ForEach([&](GameObject& o) {
         if (wanted && !wanted(o)) return;
         auto* col = o.Get<Collider>();
-        const bool solid = col && col->enabled; if ((!solid && !hollow) || !o.IsActiveInHierarchy()) return;
+        const bool solid = col && col->enabled; if ((!solid && !hollow) || !o.IsActiveInHierarchy() || Destructible::Holds(o)) return;
         auto* rb = o.Get<Rigidbody>();
         if (rb && !rb->enabled) rb = nullptr;
         if (!solid) {                          // a Collider that is off still tells how the weight is spread, so that nothing jumps when it is switched
@@ -262,14 +320,15 @@ std::vector<Body> Gather(const Scene& scene, const std::function<bool(GameObject
         b.pos = w.t; b.rot = o.WorldRotation();
         Vec4 s; for (int i = 0; i < 4; i++) s[i] = Length(w.m.Col(i));
         b.shape = col->shape;
-        const ConvexShape* cs = nullptr; const ConvexSet* set = nullptr;
-        if (b.shape == Collider::Convex) {
-            auto* mr = o.Get<MeshRenderer>(); cs = mr ? GetConvexShape(mr->mesh) : nullptr;
+        const ConvexShape* cs = nullptr; const ConvexSet* set = nullptr; bool carved = false;
+        if (auto* mr = o.Get<MeshRenderer>(); mr && mr->carvedSet && b.shape != Collider::Terrain) { if (mr->carvedSet->parts.empty()) return; carved = b.shape != Collider::Convex; b.shape = Collider::Convex; set = mr->carvedSet.get(); }      // with holes in it: exactly what is left
+        else if (b.shape == Collider::Convex) {
+            cs = mr ? GetConvexShape(mr->mesh) : nullptr;
             if (!cs) set = mr ? GetConvexSet(mr->mesh) : nullptr; if (!cs && !set) b.shape = Collider::Hypersphere;
         }
         if (b.shape == Collider::Terrain) { b.half = s; b.bound = 1e9f; rb = nullptr; b.rb = nullptr; }
         else if (set) {
-            for (int i = 0; i < 4; i++) s[i] = std::max(0.001f, std::fabs(col->size[i] * s[i]));
+            for (int i = 0; i < 4; i++) s[i] = std::max(0.001f, std::fabs((carved ? 1 : col->size[i]) * s[i]));
             b.set = set; b.convex.origin = w.t; b.convex.rot = b.rot; b.convex.scale = s; b.com = set->centroid * s; b.pos = w.t + b.rot * b.com;
             b.bound = set->bound * std::max({ s.x, s.y, s.z, s.w }) + Length(b.com); auto& q = set->parts[0]; b.inner = 0.5f * q.inner * std::min({ s.x, s.y, s.z, s.w }); b.core = w.t + b.rot * (q.center * s);
         }
@@ -413,6 +472,7 @@ static void Rest(std::vector<Body>& bodies, const std::set<std::pair<uint64_t, u
 }
 
 void Physics4D::Step(Scene& scene, float h) {
+    if (!memory) memory = std::make_shared<ContactMemory>(); memory->Next();
     std::vector<Body> bodies = Gather(scene, nullptr, true);
     bodyCount = (int)bodies.size();
     for (auto& b : bodies) if (b.rb) b.rb->grounded = false;
@@ -443,7 +503,7 @@ void Physics4D::Step(Scene& scene, float h) {
             moved = Shifted(*a, Meet(*a, *b)); Body *p = &moved, *q = b; if (!Collide(p, q, all)) continue;
             if (p != &moved) { std::swap(a, b); at = a; bt = &moved; } else at = &moved;
         }
-        else { if (!Collide(a, b, all)) continue; at = a; bt = b; }
+        else { if (!Collide(a, b, all, memory.get())) continue; at = a; bt = b; }
         hits.push_back({ a, b, {} });
         if (triggerPair) continue;
         Vec4 up = Normalize(-scene.env.gravity), apart;     // apart: how far this pair has been pushed already
@@ -504,6 +564,7 @@ void Physics4D::Step(Scene& scene, float h) {
     }
 
     std::vector<float> way(bodies.size(), 1.0f); for (size_t i = 0; i < bodies.size(); i++) if (bodies[i].Dynamic() && !bodies[i].hollow && !bodies[i].col->isTrigger) way[i] = FreeWay(bodies[i], bodies, h, joined);
+    std::vector<char> touched(bodies.size()); for (auto& c : cons) { touched[c.a - bodies.data()] = 1; touched[c.b - bodies.data()] = 1; }
     for (auto& b : bodies) if (b.rb && !b.rb->IsResting()) {
         Mat4 rot = b.rot; b.vel -= b.moved; b.ang = b.ang + b.turned * -1.0f;
         if (!b.rb->freezeRotation && Dot(b.ang, b.ang) > 1e-10f) {
@@ -515,9 +576,11 @@ void Physics4D::Step(Scene& scene, float h) {
         b.go->SetWorldPosition(b.pos + b.vel * (h * way[&b - bodies.data()]) + b.push - rot * b.com);
         if (b.Dynamic()) { b.rb->velocity = b.vel; b.rb->angular = b.ang; }
         if (b.Dynamic() && b.rb->canRest) {
+            // What creeps along on others is slowed down, so that a pile settles. Nothing in the air is, as it has to fall.
+            if (touched[&b - bodies.data()]) if (const float v = Dot(b.vel, b.vel) + Dot(b.ang, b.ang) * b.bound * b.bound; v < 0.25f) { const float keep = 1 - 6 * h * (1 - v / 0.25f); b.rb->velocity = b.vel * keep; b.rb->angular = b.ang * keep; }
             // Piles creep and twitch a little for a long time. What counts is that it does not get anywhere.
             const Vec4 at = b.go->WorldPosition(); float far = Length(at - b.rb->restsAt); for (int i = 0; i < 4; i++) far = std::max(far, Length(rot.Col(i) - b.rb->restsTurned.Col(i)) * b.bound);
-            if (far > 0.03f) { b.rb->still = 0; b.rb->restsAt = at; b.rb->restsTurned = rot; } else b.rb->still += h; if (b.rb->IsResting()) { b.rb->velocity = {}; b.rb->angular = {}; b.rb->restsAt = at; }
+            if (b.rb->leaving > 0) b.rb->leaving -= h; if (far > 0.03f) { b.rb->still = 0; b.rb->restsAt = at; b.rb->restsTurned = rot; } else b.rb->still += h; if (b.rb->IsResting()) { b.rb->velocity = {}; b.rb->angular = {}; b.rb->restsAt = at; }
         }
     }
 

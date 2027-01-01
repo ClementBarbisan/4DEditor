@@ -59,11 +59,27 @@ struct Hull {
         }
         return r;
     }
+    // Corners and flat cells where they are now, worked out once for a pair.
+    struct Flat { D4 n; double d; }; mutable std::vector<D4> corners; mutable std::vector<Flat> flats;
+    const std::vector<D4>& Corners() const { if (corners.empty()) { corners.reserve(s->verts.size()); for (auto& v : s->verts) corners.push_back(World(toD(v))); } return corners; }
+    std::vector<Flat>& Flats() const {
+        if (flats.empty()) { flats.reserve(s->planes.size()); for (auto& p : s->planes) { D4 n; for (int i = 0; i < 4; i++) n = n + col[i] * (p.n[i] / scale[i]); const double l = 1 / len(n); n = n * l; flats.push_back({ n, p.d * l + dot(n, origin) }); } }
+        return flats;
+    }
     D4 Core(const D4& d) const { return World(LocalSupport(LocalDir(d))); }       // support without the rounding radius
     double Height(const D4& n) const { return dot(Core(n), n); }
 
     // Clips the segment a + t*d, t in [t0, t1], against the shape grown by a small margin.
     bool Clip(const D4& wa, const D4& wd, double& t0, double& t1, double m = 0.002) const {
+        if (s->kind == ConvexShape::Polytope) {
+            auto& f = Flats();
+            for (size_t i = 0; i < f.size(); i++) {
+                const double c = dot(f[i].n, wa) - f[i].d - m, v = dot(f[i].n, wd); bool in = true;
+                if (std::fabs(v) < 1e-12) in = c <= 0; else { const double t = -c / v; if (v > 0) t1 = std::min(t1, t); else t0 = std::max(t0, t); in = t0 <= t1; }
+                if (!in) { if (i) std::swap(f[i], f[i / 2]); return false; }         // it will probably cut off the next one too: ask it earlier
+            }
+            return true;
+        }
         D4 a = Local(wa), d = Local(wa + wd) - a;
         auto half = [&](double c, double v) {                                       // c + v*t <= 0
             if (std::fabs(v) < 1e-12) return c <= 0;
@@ -81,12 +97,7 @@ struct Hull {
             return t0 <= t1;
         };
         switch (s->kind) {
-        case ConvexShape::Polytope:
-            for (auto& p : s->planes) {
-                D4 n = toD(p.n); D4 nw; for (int i = 0; i < 4; i++) nw[i] = n[i] / scale[i];
-                if (!half(dot(n, a) - p.d - m * len(nw), dot(n, d))) return false;
-            }
-            return true;
+        case ConvexShape::Polytope: break;
         case ConvexShape::Ball: return ball({ 0, 1, 2, 3 });
         case ConvexShape::Spherinder: return slab(1) && ball({ 0, 2, 3 });
         case ConvexShape::Cubinder: return slab(1) && slab(3) && ball({ 0, 2 });
@@ -216,6 +227,7 @@ bool ExpandFrom(const Hull& A, const Hull& B, std::vector<Point> pts, double lim
         D4 r; for (int i = 0; i < 4; i++) r = r + (p[i]->a + p[i]->b) * (0.5 * w[i] / sum);
         return r;
     };
+    std::vector<std::array<int, 3>> ridges;
     for (int it = 0; it < 96; it++) {
         int near = 0; for (int i = 1; i < (int)facets.size(); i++) if (facets[i].d < facets[near].d) near = i;
         Facet f = facets[near];
@@ -223,14 +235,15 @@ bool ExpandFrom(const Hull& A, const Hull& B, std::vector<Point> pts, double lim
         Point p = Support(A, B, f.n); double h = dot(p.w, f.n);
         if (h < out.depth) { out.depth = h; out.n = f.n; out.witness = witness(f); found = true; }
         if (h - f.d < 1e-6 + 1e-6 * std::fabs(h)) { done = true; return true; }
-        std::map<std::array<int, 3>, int> ridges; double eps = 1e-9 * (1 + len(p.w)); std::vector<Facet> keep;
+        ridges.clear(); double eps = 1e-9 * (1 + len(p.w)); std::vector<Facet> keep;
         for (auto& g : facets) {
             if (dot(g.n, p.w) - g.d <= eps) { keep.push_back(g); continue; }
-            for (int s = 0; s < 4; s++) { std::array<int, 3> r; int k = 0; for (int i = 0; i < 4; i++) if (i != s) r[k++] = g.v[i]; std::sort(r.begin(), r.end()); ridges[r]++; }
+            for (int s = 0; s < 4; s++) { std::array<int, 3> r; int k = 0; for (int i = 0; i < 4; i++) if (i != s) r[k++] = g.v[i]; if (r[0] > r[1]) std::swap(r[0], r[1]); if (r[1] > r[2]) std::swap(r[1], r[2]); if (r[0] > r[1]) std::swap(r[0], r[1]); ridges.push_back(r); }
         }
         if (keep.size() == facets.size()) return found;
         facets = std::move(keep); pts.push_back(p); int id = (int)pts.size() - 1;
-        for (auto& r : ridges) if (r.second == 1 && !add(r.first[0], r.first[1], r.first[2], id)) return found;
+        std::sort(ridges.begin(), ridges.end());       // those that only one of the removed facets had are the rim of the hole
+        for (size_t i = 0, k; i < ridges.size(); i = k) { for (k = i + 1; k < ridges.size() && ridges[k] == ridges[i]; k++) {} if (k == i + 1 && !add(ridges[i][0], ridges[i][1], ridges[i][2], id)) return found; }
         if (facets.empty()) return found;
     }
     return found;
@@ -278,8 +291,8 @@ void ClipFeature(const Hull& from, const Hull& in, const D4& n, std::vector<D4>&
         AddUnique(out, a + (b - a) * t0); AddUnique(out, a + (b - a) * t1);
     };
     if (from.s->kind == ConvexShape::Polytope) {
-        std::vector<D4> w(from.s->verts.size()); std::vector<char> near(w.size());
-        for (size_t i = 0; i < w.size(); i++) { w[i] = from.World(toD(from.s->verts[i])); near[i] = top - dot(w[i], n) < 0.03; }
+        const auto& w = from.Corners(); std::vector<char> near(w.size());
+        for (size_t i = 0; i < w.size(); i++) { near[i] = top - dot(w[i], n) < 0.03; }
         for (auto& e : from.s->edges) if (near[e.first] || near[e.second]) segment(w[e.first], w[e.second]);
         if (from.s->edges.empty()) segment(w[0], w[0]);
     } else {
@@ -342,17 +355,19 @@ std::unique_ptr<ConvexShape> Make(const std::string& name) {
 static std::map<std::string, std::unique_ptr<ConvexShape>> cache;
 static std::map<std::string, std::unique_ptr<ConvexSet>> sets;
 void ForgetConvex(const std::string& mesh) { cache.erase(mesh); sets.erase(mesh); }
+ConvexSet MakeConvexSet(const Mesh4D& m) {
+    ConvexSet set; set.bound = m.radius; Mass(m, set.centroid, set.moment);
+    for (auto& p : m.pieces) {
+        ConvexSet::Part q; q.shape = FromPiece(p); q.round = p.round; q.low = Vec4(1, 1, 1, 1) * 1e9f; q.high = -q.low; for (auto& v : p.verts) for (int i = 0; i < 4; i++) { q.low[i] = std::min(q.low[i], v[i] - p.round); q.high[i] = std::max(q.high[i], v[i] + p.round); } for (auto& v : p.verts) q.center += v * (1.0f / p.verts.size()); for (auto& v : p.verts) q.reach = std::max(q.reach, Length(v - q.center) + p.round);
+        q.inner = p.round; if (p.round <= 0) { q.inner = q.reach; for (auto& f : p.planes) q.inner = std::min(q.inner, f.second - Dot(f.first, q.center)); }
+        set.bound = std::max(set.bound, q.shape.bound); set.parts.push_back(std::move(q));
+    }
+    return set;
+}
 const ConvexSet* GetConvexSet(const std::string& mesh) {
     auto it = sets.find(mesh); if (it != sets.end()) return it->second.get();
     std::unique_ptr<ConvexSet> set; const Mesh4D* m = GetMesh(mesh);
-    if (m && !m->pieces.empty() && !GetConvexShape(mesh)) {
-        set = std::make_unique<ConvexSet>(); set->bound = m->radius; Mass(*m, set->centroid, set->moment);
-        for (auto& p : m->pieces) {
-            ConvexSet::Part q; q.shape = FromPiece(p); q.round = p.round; for (auto& v : p.verts) q.center += v * (1.0f / p.verts.size()); for (auto& v : p.verts) q.reach = std::max(q.reach, Length(v - q.center) + p.round);
-            q.inner = p.round; if (p.round <= 0) { q.inner = q.reach; for (auto& f : p.planes) q.inner = std::min(q.inner, f.second - Dot(f.first, q.center)); }
-            set->bound = std::max(set->bound, q.shape.bound); set->parts.push_back(std::move(q));
-        }
-    }
+    if (m && !m->pieces.empty() && !GetConvexShape(mesh)) set = std::make_unique<ConvexSet>(MakeConvexSet(*m));
     return sets.emplace(mesh, std::move(set)).first->second.get();
 }
 const ConvexShape* GetConvexShape(const std::string& mesh) {
@@ -410,10 +425,12 @@ bool CollideConvex(const ConvexInstance& ia, const ConvexInstance& ib, Vec4& nor
     } else {
         // Flat cells first: exact, steady normals for anything resting on a face. Then look for something better.
         auto cells = [&](const Hull& S, const Hull& O, double sign) {
-            for (auto& p : S.s->planes) {
-                D4 n, l = toD(p.n); for (int i = 0; i < 4; i++) n = n + S.col[i] * (l[i] / S.scale[i]);
-                n = n * (1 / len(n));
-                double f = S.Height(n) + O.Height(n * -1);
+            const bool corners = O.s->kind == ConvexShape::Polytope; size_t last = 0;
+            for (auto& p : S.Flats()) {
+                const D4 n = p.n; double f = -1e300;
+                if (corners) {                                     // one corner that is deep enough rules the cell out, and often it is the same as before
+                    const auto& c = O.Corners(); f = p.d - dot(c[last], n); for (size_t i = 0; i < c.size() && f < best.depth; i++) if (const double q = p.d - dot(c[i], n); q > f) { f = q; last = i; }
+                } else f = p.d + O.Height(n * -1);
                 if (f < best.depth) { best.depth = f; best.n = n * sign; }
             }
         };

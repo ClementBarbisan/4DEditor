@@ -32,6 +32,7 @@
 #include "ModelImport.h"
 #include "Platform.h"
 #include "imgui_internal.h"
+#include <deque>
 #include <map>
 #include <set>
 #include <filesystem>
@@ -478,7 +479,8 @@ void Editor::DeleteSelection() {
 void Editor::DuplicateSelection() {
     HideAnimation();
     std::vector<uint64_t> fresh;
-    for (auto* o : SelectedRoots()) { auto* n = scene.Instantiate(Scene::SaveObject(*o), o->parent); if (n->prefab.empty()) ForgetPart(*n); fresh.push_back(n->id); }
+    std::deque<Json> saved; std::vector<std::pair<const Json*, GameObject*>> all; for (auto* o : SelectedRoots()) { saved.push_back(Scene::SaveObject(*o)); all.push_back({ &saved.back(), o->parent }); }
+    for (auto* n : scene.Instantiate(all)) { if (n->prefab.empty()) ForgetPart(*n); fresh.push_back(n->id); }
     if (!fresh.empty()) { selection = fresh; Changed(); }
 }
 

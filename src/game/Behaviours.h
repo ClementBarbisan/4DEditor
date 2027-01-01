@@ -4,6 +4,7 @@
 #include "../engine/Actions.h"
 #include "../engine/Components.h"
 #include "../engine/Destruction.h"
+#include "../engine/Carving.h"
 
 struct Rotator4D : Component {
     Angles6 speed;                              // degrees per second in each of the 6 planes
@@ -125,8 +126,11 @@ struct ScenePortal : Component {                // loads another scene when the 
 // the prefab of its spot; a spot without one, and players beyond the last spot, take the first that is chosen.
 struct StartSpot : Component {
     std::string player;                         // the prefab
+    // At which W the other players see the one who starts here. Within the range they see the whole figure, outside of it nothing at all, and cannot touch or hit it.
+    enum { WhereItIs, BetweenW, AroundPlayer }; int seenBy = WhereItIs; float fromW = -1, toW = 1;      // BetweenW: fixed values of W; AroundPlayer: counted from the W of the player
+    bool Shows(float viewerW, float playerW, float& from, float& to) const;      // from, to: the range, counted from the player. With WhereItIs it is always true
     const char* TypeName() const override;
-    void Reflect(Visitor& v) override { v.PrefabRef("Player", player); }
+    void Reflect(Visitor& v) override;
     static std::vector<StartSpot*> In(const Scene& s);      // those that are on, in the order of the Hierarchy
     void Put(GameObject& who) const;            // moves a player here, so that it looks the way of the arrow
     static std::vector<std::string> Cast(const Scene& s);   // the prefabs of the players by their number, from 0 for those beyond the last spot. Empty: none is chosen

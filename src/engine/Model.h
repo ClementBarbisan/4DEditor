@@ -43,6 +43,9 @@ struct Model {
     bool Moves() const { return !skeleton.joints.empty() && weights.size() == points.size(); }
 };
 
+// The convex hull of points in 4D; false if they are flat. Its size, its middle and how it is spread around that, for those who ask.
+bool WrapConvex(const std::vector<Vec4>& points, ConvexPiece& out, float* volume = nullptr, Vec4* centroid = nullptr, Vec4* moment = nullptr);
+
 namespace Models {
 std::vector<std::string> List();
 std::string PathOf(const std::string& name);
