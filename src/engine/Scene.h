@@ -4,6 +4,7 @@
 #include "Math4D.h"
 #include <cstdint>
 #include <functional>
+#include <set>
 #include <map>
 #include <memory>
 #include <string>
@@ -109,6 +110,8 @@ struct Component {
     virtual void OnCollision(Scene&, GameObject& /*other*/) {}      // first contact
     virtual void OnCollisionEnd(Scene& s, GameObject& other) { OnCollisionExit(s, other); }      // contact ended
     virtual void OnCollisionExit(Scene&, GameObject& /*other*/) {}  // the former name of OnCollisionEnd
+    virtual void OnTrigger(Scene& s, GameObject& other) { OnCollision(s, other); }              // the same when one of the two colliders is a trigger. Without these two such touches count as collisions
+    virtual void OnTriggerEnd(Scene& s, GameObject& other) { OnCollisionEnd(s, other); }
     virtual void OnAnimationEnd(Scene&, const std::string& /*clip*/) {}
     virtual void OnInput(Scene&, const InputEvent&) {}              // an action starts, goes on, completes or is cancelled; see Actions.h
     virtual bool RunsPaused() const { return false; }               // while the scene is stopped: Update(scene, 0) and OnInput go on, as for scripts that open and close a menu
@@ -231,6 +234,8 @@ public:
     std::string file;                          // the name that LoadScene knows this scene by, set by whoever loads it
     int loads = 0;                             // how many times Load ran
     bool begun = false;                        // the first Update has come, so the player is there
+    std::function<void(Scene&)> arrived;       // called once, when the player is there and before anything starts
+    bool tellEmpty = false; std::set<std::string> toldEmpty;       // the editor: say which references of components that start are not set, each only once
     // Events and timers for C++. Lua scripts share the events: event("name"):fire(...) there reaches On("name", ...) here, and the other way round.
     // They end by themselves together with the component they belong to.
     using Listener = std::function<void(const Json& /*arguments, a list*/)>;

@@ -26,7 +26,7 @@ struct NetworkPlayer : Component {
 
 class NetSession {
 public:
-    static constexpr int kPort = 7777, kMaxPlayers = 16, kVersion = 2;
+    static constexpr int kPort = 7777, kMaxPlayers = 16, kVersion = 3;
     struct Player { int id = 0; std::string name; float ping = 0; };
     enum State { Joining, Running, Ended };
 
@@ -61,7 +61,7 @@ public:
 private:
     struct Pose { Vec4 pos; Mat4 rot; Vec4 scale{ 1, 1, 1, 1 }; Vec4 lookPos; Mat4 look; bool active = true, solid = true; };      // solid: of players, their Collider is on
     struct Sample { double time; Pose p; };
-    struct Shared { uint64_t object = 0; int owner = 1; std::deque<Sample> samples; Pose sent; bool everSent = false, made = false; double taken = -10; Vec4 lastPos; bool stopped = false, led = false; };
+    struct Shared { uint64_t object = 0; int owner = 1; std::deque<Sample> samples; Pose sent; bool everSent = false, made = false; double taken = -10; Vec4 lastPos; bool stopped = false, led = false; std::vector<uint64_t> held; std::string shown; };      // held: what the bones of another player carry here, shown: the message that it is from
     struct Peer { std::unique_ptr<NetLink> link; int id = 0; int scene = -1; double heard = 0, pinged = 0; };          // scene: the last one that it has loaded
     std::vector<Peer> peers; std::unique_ptr<NetListener> door;
     std::map<uint64_t, Shared> shared; std::set<uint64_t> gone; std::map<uint64_t, uint64_t> byObject;                  // object id in the scene -> net id
@@ -70,6 +70,8 @@ private:
     // The quickest messages of the last few seconds tell how another machine's clock differs from this one.
     struct Clock { double offset = 0, best = 0, next = 0; bool set = false; void Heard(double o, double now) { if (!set) { set = true; offset = best = o; next = now + 1.5; } best = best < o ? best : o; if (o < offset) offset = o; if (now > next) { offset = best; best = o; next = now + 1.5; } } }; std::map<int, Clock> clocks;
     double now = 0, lastSend = -1, lastTouch = 0; uint64_t counter = 0; int generation = 0, loads = -1; int asked = -1; double waiting = 0; std::string wanted; bool placed = false; std::string myName;
+    std::map<int, std::string> holds; std::map<uint64_t, Affine4> homes; std::string holding;      // what the players carry, see Hold. homes: where the things of this machine's player are in the figure at rest
+    void Hold(Scene& s, bool tell); void Show(Scene& s, Shared& x, GameObject& figure, const std::string& text);
     Shared mySelf; uint64_t self = 0;                                  // this machine's player object
     std::vector<std::string> cast;                                    // see StartSpot::Cast
     std::vector<uint64_t> spots;                                      // the objects with the start spots, one for each player

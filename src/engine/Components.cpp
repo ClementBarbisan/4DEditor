@@ -11,6 +11,7 @@ REGISTER_COMPONENT(Light, "Rendering");
 REGISTER_COMPONENT(Collider, "Physics");
 REGISTER_COMPONENT(Rigidbody, "Physics");
 REGISTER_COMPONENT(Joint, "Physics");
+REGISTER_COMPONENT(EndlessSpace, "Physics");
 
 void MeshRenderer::Reflect(Visitor& v) {
     v.MeshRef("Mesh", mesh);
@@ -92,6 +93,29 @@ Camera* FindGameCamera(const Scene& scene) {
     Camera *first = nullptr, *main = nullptr;
     scene.ForEach([&](GameObject& o) { if (main || (first && o.tag.empty()) || !o.IsActiveInHierarchy()) return; if (auto* c = o.Get<Camera>(); c && c->enabled) { if (!first) first = c; if (o.HasTag(kMainCamera)) main = c; } });
     return main ? main : first;
+}
+void EndlessSpace::Reflect(Visitor& v) { v.Vector("Size", size, 0.5f); v.Float("View Distance", viewDistance, 1, 10, 1000); }
+Vec4 EndlessSpace::Cell(const Vec4& p) const { const Vec4 d = p - owner->WorldPosition(); Vec4 c; for (int i = 0; i < 4; i++) if (Repeats(i)) c[i] = std::round(d[i] / size[i]); return c; }
+Vec4 EndlessSpace::Offset(const Vec4& cell) const { Vec4 o; for (int i = 0; i < 4; i++) if (Repeats(i)) o[i] = cell[i] * size[i]; return o; }
+bool EndlessSpace::Larger(const Vec4& e) const { for (int i = 0; i < 4; i++) if (Repeats(i) && e[i] > size[i] * 1.01f) return true; return false; }
+EndlessSpace* EndlessSpace::Of(const Scene& s) { EndlessSpace* r = nullptr; s.ForEach([&](GameObject& o) { if (!r && !o.destroyed) if (auto* e = o.Get<EndlessSpace>(); e && e->enabled && o.IsActiveInHierarchy()) r = e; }); return r; }
+void EndlessSpace::Update(Scene& s, float) {
+    if (Of(s) != this) return;
+    std::vector<GameObject*> bodies; std::vector<Joint*> joints; 
+    s.ForEach([&](GameObject& o) {
+        if (o.destroyed || !o.IsActiveInHierarchy()) return; if (auto* j = o.Get<Joint>(); j && j->enabled && !j->broken) joints.push_back(j);
+        auto* b = o.Get<Rigidbody>(); if (!b || !b->enabled || b->IsHeld()) return; for (auto* p = o.parent; p; p = p->parent) if (p->Get<Rigidbody>()) return; bodies.push_back(&o);
+    });
+    // What hangs together goes together, and what hangs on the scene itself stays.
+    std::map<uint64_t, uint64_t> leads; std::set<uint64_t> fixed; auto lead = [&](uint64_t id) { for (auto f = leads.find(id); f != leads.end() && f->second != id; f = leads.find(id)) id = f->second; return id; };
+    for (auto* j : joints) { const uint64_t a = lead(j->owner->id); auto* o = j->other ? s.Find(j->other) : nullptr; auto* b = o ? o->Get<Rigidbody>() : nullptr; if (!b || b->kinematic) fixed.insert(a); else if (const uint64_t c = lead(o->id); c != a) { leads[c] = a; if (fixed.count(c)) fixed.insert(a); } }
+    std::map<uint64_t, Vec4> moves;
+    auto back = [&](const Vec4& p) {            // a little beyond the edge, so that nothing goes to and fro there
+        const Vec4 d = p - owner->WorldPosition(); Vec4 by; for (int i = 0; i < 4; i++) if (Repeats(i) && std::fabs(d[i]) > size[i] / 2 + 0.25f) by[i] = -std::round(d[i] / size[i]) * size[i]; return by; };
+    for (auto* o : bodies) {
+        const uint64_t id = lead(o->id); if (fixed.count(id)) continue; auto f = moves.find(id); if (f == moves.end()) { auto* first = s.Find(id); f = moves.emplace(id, back((first ? first : o)->WorldPosition())).first; }
+        if (Dot(f->second, f->second) > 0) o->Move(f->second);
+    }
 }
 Camera4 Camera::View() const {
     Camera4 c;

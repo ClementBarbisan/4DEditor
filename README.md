@@ -59,12 +59,20 @@ Ghost outlines show nearby objects outside the slice: blue towards -W (kata), or
 | Ctrl+S, Ctrl+Shift+S, Ctrl+N | Save, save as, new scene |
 | Ctrl+Z, Ctrl+Y | Undo, redo |
 | Ctrl+P | Play and stop. Esc gives the mouse back while playing |
+| Ctrl+Shift+P | Play from here: the player starts where the Scene view is, on the ground below its camera. **Here** in the toolbar does the same |
 | Ctrl+B, Ctrl+Shift+B | Build a game, rebuild the editor |
 | Q, W, E, R, F | Select, move, rotate, scale, focus. Ctrl while dragging turns snapping on or off |
 | Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+D, Del | Copy, cut, paste, duplicate, delete |
 | F2, End, Ctrl+A | Rename, drop to the floor, select all in the Hierarchy |
+| Ctrl+Shift+F | Align with view: puts the selected object, such as a camera, where the Scene view is, looking the same way |
 
 Shortcuts for objects wait while you type, or while the Script panel has the keys.
+
+### Components
+
+- **Copy and paste**: right-click the title of a component in the Inspector. **Paste Values** changes one of the same kind, **Paste as New Component** adds another. **Add Component** offers the copied one, too. With several objects selected, all of them get it.
+- **Fit to Mesh** on a box or ball Collider sets its Center and Size around the object and everything below it. *margin* makes it larger on all sides, which is useful for triggers.
+- A trigger with a solid Collider somewhere below it still stops things there. The Inspector says so, and **Show It** selects that object.
 
 ### Unsaved work
 
@@ -210,6 +218,18 @@ input.w_mode("steps", 0.5)                           -- glide, steps or off
 - **Shaders** are HLSL files or node graphs in `assets/shaders`. A material shader has a function `surface`, a fullscreen shader has `fullscreen`. Their properties appear in the Inspector. Use a fullscreen one with a `FullscreenEffect`.
 - **Stencil**: one material writes a value where it is visible, others show only inside or outside of that area. Fullscreen shaders can read the value too. See the next section.
 - **Particle System** has eight presets to start from, curves for size and color over life, and a preview in the scene. Particles move in all four dimensions.
+
+### Endless spaces
+
+**Create > Endless Space** makes a scene look as if it had no end. Everything within **Size** around the object is seen again beyond every side and corner, and who walks out on one side comes back in on the opposite one. Nothing jumps in the picture. With the object selected, the Scene view shows the edges.
+
+- **Size** 0 leaves a direction as it is: usually that is Y. With a Size in W, the scene repeats along the fourth dimension as well.
+- Players and everything else with a Rigidbody cross the edges with their speed. Joined bodies go together. Kinematic ones stay where your script puts them.
+- Raycasts go on beyond the edges. `object` and `point` are those of the real thing, so holes, sparks and damage work as usual; `distance` is how far away it looks.
+- A floor larger than Size, such as a terrain, is not repeated but stays around the viewer. It has to be flat as far as one can see, or its hills would jump when somebody crosses an edge. A Size that is a whole number keeps grid patterns in line.
+- Keep solid objects away from the edges: things touch only what is on their own side. Overlap queries, paths, sounds and point lights do not reach across either.
+- **View Distance** is how far repetitions are drawn. Each costs as much as the original, so lower it if the game gets slow, and raise **Fog Density** of the scene so that nobody sees where they end.
+- A barrier is only a thin see-through box without a Collider at an edge. One per direction is enough, since it is repeated too.
 
 ### Stencils: windows into other worlds
 
@@ -417,6 +437,7 @@ if self.mine then self:move(vec4(0, 1, 0, 0) * dt) end    -- move shared objects
 ```
 
 - **Animation states** of players and Network Objects are sent along, with their numbers and switches: set `Death` where the player belongs, and everybody sees it, also those who join later. Switching off the Collider of a player counts for everybody, too. Clips that a script starts with `play` are not sent; send a message with `net.send` and play them on every machine.
+- What hangs on the bones of a player, such as a weapon in the hand, is seen by the others as it is now: also what was picked up, changed or put away while playing. They get only its looks; its scripts run on your machine alone. If one of your scripts already puts something on the same bone of the other figures, that stays.
 - All machines need a game built with the same version of the editor.
 - The host's PC must accept connections on port 7777; Windows asks the first time. Over the internet, forward that port in the router or use a VPN.
 - Messages are not encrypted and nobody has to log in, so play with people you know.

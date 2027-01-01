@@ -67,6 +67,30 @@ bool ObjectTools::FloorBelow(const Scene& scene, const GameObject& o, float& gap
 
 static bool Equal(const Json& a, const Json& b) { return a.type == b.type && a.Dump() == b.Dump(); }
 static Json* Get(Json& o, const std::string& key) { for (auto& [k, v] : o.obj) if (k == key) return &v; return nullptr; }
+bool ObjectTools::FitCollider(const GameObject& o, Collider& c, float margin) {
+    if (c.shape != Collider::Hyperbox && c.shape != Collider::Hypersphere) return false; const Affine4 w = o.World(), in = Inverse(w); const Vec4 size = Stretch(w.m); for (int i = 0; i < 4; i++) if (size[i] < 1e-5f) return false;
+    std::vector<Vec4> points; const std::function<void(const GameObject&)> add = [&](const GameObject& g) {
+        if (!g.active || g.destroyed) return; if (auto* r = g.Get<MeshRenderer>(); r && r->enabled) if (auto* m = GetMesh(r->mesh)) { const Affine4 to = in * g.World(); for (auto& v : m->verts) points.push_back(to.Point(v.p)); } for (auto& k : g.children) add(*k); };
+    for (auto& k : o.children) add(*k); if (auto* r = o.Get<MeshRenderer>(); r && r->enabled) if (auto* m = GetMesh(r->mesh)) for (auto& v : m->verts) points.push_back(v.p); if (points.empty()) return false;
+    Vec4 low = points[0], high = low; for (auto& p : points) for (int i = 0; i < 4; i++) { low[i] = std::min(low[i], p[i]); high[i] = std::max(high[i], p[i]); } const Vec4 middle = (low + high) / 2;
+    if (c.shape == Collider::Hyperbox) { for (int i = 0; i < 4; i++) c.size[i] = std::max(high[i] - low[i] + 2 * margin / size[i], 0.001f); }
+    else { float far2 = 0; for (auto& p : points) { Vec4 d = p - middle; for (int i = 0; i < 4; i++) d[i] *= size[i]; far2 = std::max(far2, Dot(d, d)); } c.radius = std::max((std::sqrt(far2) + margin) / std::max({ size.x, size.y, size.z, size.w }), 0.001f); }
+    c.center = middle; return true;
+}
+const GameObject* ObjectTools::SolidBelow(const GameObject& o) {
+    for (auto& k : o.children) { if (!k->active || k->destroyed) continue; if (auto* c = k->Get<Collider>(); c && c->enabled && !c->isTrigger) return k.get(); if (auto* r = SolidBelow(*k)) return r; } return nullptr;
+}
+
+static const char* const kComponent = "4DSpace component";
+static bool ReadComponent(const std::string& text, const std::string& file, Json& j) {
+    std::string e; if (text.compare(0, 1, "{") || text.find(kComponent) == std::string::npos || !Json::Parse(text, j, e)) return false; auto *f = j.Find("format"), *t = j.Find("type"), *c = j.Find("fields"), *s = j.Find("scene"); if (!f || f->StringOr("") != kComponent || !t || t->type != Json::String || !c || c->type != Json::Object) return false;
+    if (!s || s->StringOr("") != file) for (auto& [key, v] : Get(j, "fields")->obj) if (v.type == Json::Object) if (Json* ref = Get(v, "ref"); ref && ref->type == Json::String) ref->str.clear(); return true;       // other objects have those numbers there
+}
+std::string ObjectTools::CopyComponent(Component& c, const std::string& file) { if (auto* lua = dynamic_cast<LuaScript*>(&c)) lua->SyncProperties(); Json j = Json::MakeObject(); j.Set("format", kComponent); j.Set("scene", file); j.Set("type", c.TypeName()); j.Set("fields", FieldsOf(c)); return j.Dump(); }
+std::string ObjectTools::CopiedType(const std::string& text) { Json j; return ReadComponent(text, "", j) ? j.Find("type")->str : ""; }
+bool ObjectTools::PasteValues(Component& c, const std::string& text, const std::string& file) { Json j; if (!ReadComponent(text, file, j) || j.Find("type")->str != c.TypeName()) return false; Change(c, Json::MakeObject(), *j.Find("fields")); return true; }
+Component* ObjectTools::PasteComponent(GameObject& o, const std::string& text, const std::string& file) { Json j; if (!ReadComponent(text, file, j)) return nullptr; auto* c = o.Add(j.Find("type")->str); if (c) PasteValues(*c, text, file); return c; }
+
 Json ObjectTools::FieldsOf(Component& c) { Json j = WriteFields([&](Visitor& v) { c.Reflect(v); }); j.Set("enabled", c.enabled); return j; }
 bool ObjectTools::Patch(const Json& before, const Json& after, Json& other) {
     bool any = false;

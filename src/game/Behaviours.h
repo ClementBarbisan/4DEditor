@@ -133,6 +133,7 @@ struct StartSpot : Component {
     void Reflect(Visitor& v) override;
     static std::vector<StartSpot*> In(const Scene& s);      // those that are on, in the order of the Hierarchy
     void Put(GameObject& who) const;            // moves a player here, so that it looks the way of the arrow
+    static void Put(GameObject& who, const Vec4& position, const Mat4& facing);
     static std::vector<std::string> Cast(const Scene& s);   // the prefabs of the players by their number, from 0 for those beyond the last spot. Empty: none is chosen
     GameObject* Make(Scene& s, const std::string& prefab, GameObject* instead = nullptr) const;        // the player of this machine, in place of `instead`; null if there is no such prefab
     static void Begin(Scene& s);                // makes the player; called once for every scene, before anything starts

@@ -591,20 +591,22 @@ void Physics4D::Step(Scene& scene, float h) {
         auto key = std::minmax(a->go->id, b->go->id);
         now.insert(key);
         if (touching.count(key)) continue;
+        const bool trigger = a->col->isTrigger || b->col->isTrigger; if (trigger) triggers.insert(key); else triggers.erase(key);
         for (auto [self, other] : { std::pair(a, b), std::pair(b, a) })
             for (size_t i = 0; i < self->go->components.size(); i++) {
                 scene.impact = { how.speed, how.point, self == b ? how.direction : -how.direction };
                 auto* c = self->go->components[i].get();
-                if (c->enabled && !self->go->destroyed && !other->go->destroyed) c->OnCollision(scene, *other->go);
+                if (c->enabled && !self->go->destroyed && !other->go->destroyed) { if (trigger) c->OnTrigger(scene, *other->go); else c->OnCollision(scene, *other->go); }
             }
     }
     for (auto& key : touching) if (!now.count(key)) {
-        GameObject *a = scene.Find(key.first), *b = scene.Find(key.second);
-        if (!a || !b) continue;
+        GameObject *a = scene.Find(key.first), *b = scene.Find(key.second); const bool trigger = triggers.count(key) > 0;       // what it was when it began
+        if (!a || !b) { triggers.erase(key); continue; }
         auto moves = [](GameObject* o) { auto* r = o->Get<Rigidbody>(); return r && r->enabled && !r->IsHeld() && !r->IsResting(); }; auto rests = [](GameObject* o) { auto* r = o->Get<Rigidbody>(); return r && r->IsResting(); };
         if ((rests(a) || rests(b)) && !moves(a) && !moves(b) && a->IsActiveInHierarchy() && b->IsActiveInHierarchy()) { now.insert(key); continue; }      // nobody looked, and nothing has changed
+        triggers.erase(key);
         for (auto [self, other] : { std::pair(a, b), std::pair(b, a) })
-            for (size_t i = 0; i < self->components.size(); i++) if (self->components[i]->enabled && !self->destroyed && !other->destroyed) self->components[i]->OnCollisionEnd(scene, *other);
+            for (size_t i = 0; i < self->components.size(); i++) if (self->components[i]->enabled && !self->destroyed && !other->destroyed) { if (trigger) self->components[i]->OnTriggerEnd(scene, *other); else self->components[i]->OnCollisionEnd(scene, *other); }
     }
     touching = std::move(now); scene.impact = {};
     for (uint64_t id : snapped) if (auto* o = scene.Find(id); o && !o->destroyed) Scripts::Send(scene, *o, "on_joint_break", Json::MakeArray());
@@ -733,6 +735,17 @@ bool Near(const Body& a, Body b) {
 std::vector<RayHit> RaycastAll(const Scene& scene, const Vec4& from, const Vec4& dir, float maxDistance, float radius, const QueryFilter& filter) {
     std::vector<RayHit> r; float l = Length(dir); if (!(l > 0)) return r;
     for (auto& b : Gather(scene, Wanted(filter))) { RayHit h; h.object = b.go; if (RayBody(Reaches(b, b) ? Shifted(b, Meet(b, Ball(from, std::max(radius, 1e-4f)))) : b, from, dir / l, maxDistance, radius, h)) r.push_back(h); }
+    if (auto* space = EndlessSpace::Of(scene)) {            // on through the repetitions. The place of a hit is where the real object is hit
+        const Vec4 d = dir / l, to = from + d * std::min(maxDistance, space->viewDistance); Vec4 low, high; for (int i = 0; i < 4; i++) { low[i] = std::min(from[i], to[i]) - space->size[i] * 0.1f - radius; high[i] = std::max(from[i], to[i]) + space->size[i] * 0.1f + radius; } low = space->Cell(low); high = space->Cell(high);
+        std::vector<Body> all; for (float x = low.x; x <= high.x; x++) for (float y = low.y; y <= high.y; y++) for (float z = low.z; z <= high.z; z++) for (float w = low.w; w <= high.w; w++) {
+            if (x == 0 && y == 0 && z == 0 && w == 0) continue; if (all.empty()) { all = Gather(scene, Wanted(filter)); if (all.empty()) return r; } const Vec4 start = from - space->Offset({ x, y, z, w });
+            for (auto& b : all) {
+                if ((b.shape == Collider::Terrain || b.shape == Collider::Hyperbox) && space->Larger(b.half * 2)) continue;
+                const Body m = Reaches(b, b) ? Shifted(b, Meet(b, Ball(start, std::max(radius, 1e-4f)))) : b; const Vec4 away = m.pos - start; const float along = std::clamp(Dot(away, d), 0.0f, maxDistance); if (Length(away - d * along) > m.bound + radius) continue;
+                RayHit h; h.object = b.go; if (RayBody(m, start, d, std::min(maxDistance, space->viewDistance), radius, h)) r.push_back(h);
+            }
+        }
+    }
     std::sort(r.begin(), r.end(), [](auto& a, auto& b) { return a.distance < b.distance; }); return r;
 }
 bool Raycast(const Scene& scene, const Vec4& from, const Vec4& dir, float maxDistance, RayHit& hit, float radius, const QueryFilter& filter) {

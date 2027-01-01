@@ -14,6 +14,7 @@ struct DrawItem {
     const Drawable* material = nullptr; bool castShadow = true;
     float worldRadius = 0;
     const ParticleSystem* particles = nullptr;     // drawn instead of `mesh`, which is then empty
+    bool ghost = true;                             // false: too far away for an outline while off the slice
     bool outline = true; Vec4 tint{ 1, 1, 1, 1 }; float age = 0, random = 0;
     bool board = false; Vec4 right, up;            // a picture of the interface in the scene: one quad, from its middle to its edges. `particles` is then an empty system
 };
@@ -49,6 +50,7 @@ struct SpriteData { Vec4 center, x, y, tint, size; };
 namespace RenderData {
 constexpr int kShadowSize = 2048;
 std::vector<DrawItem> Collect(const Scene& scene, const Camera4* viewer = nullptr);      // with a viewer, objects that are seen whole are moved to its W
+std::vector<DrawItem> Seen(const Scene& scene, const Camera4& cam, const RenderOptions& opt = {}, float aspect = 2.5f);      // the same with the repetitions of an EndlessSpace
 std::vector<const Light*> Lights(const Scene& scene);
 std::vector<const FullscreenEffect*> Effects(const Scene& scene);
 FrameData Frame(const Camera4& cam, int width, int height, const std::vector<const Light*>& lights, const Environment& env, const RenderOptions& opt, bool& useShadow);

@@ -55,6 +55,31 @@ std::vector<DrawItem> RenderData::Collect(const Scene& scene, const Camera4* vie
     return items;
 }
 
+static Vec4 Extent(const DrawItem& it) {        // how long it is along each axis of the scene
+    Vec4 e; for (int i = 0; i < 4; i++) for (int c = 0; c < 4; c++) e[i] += std::fabs(it.world.m.Col(c)[i]) * it.mesh->halfExtent[c] * 2; return e;
+}
+std::vector<DrawItem> RenderData::Seen(const Scene& scene, const Camera4& cam, const RenderOptions& opt, float aspect) {
+    const EndlessSpace* space = EndlessSpace::Of(scene); if (!space) return Collect(scene, &cam);
+    // The viewer is always in the middle of the repetitions, whichever one it is in, so that it never sees them end.
+    const Vec4 here = space->Cell(cam.pos); int reach[3] = {}; for (int i = 0; i < 3; i++) if (space->Repeats(i)) reach[i] = std::min((int)std::ceil(space->viewDistance / space->size[i]), 12);
+    const Camera4& mid = opt.shadowCamera ? *opt.shadowCamera : cam; const Vec4 lit = cam.ToView(mid.pos + mid.basis.Col(2) * 19.2f); const float shadows = 46, wide = cam.tanX > 0 ? cam.tanX + std::fabs(cam.shiftX) : std::tan(cam.fovY / 2) * aspect, slant = std::sqrt(1 + wide * wide); std::vector<DrawItem> all;
+    for (int w = space->Repeats(3) ? -1 : 0; w <= (space->Repeats(3) ? 1 : 0); w++) {
+        const Vec4 byW = space->Offset({ 0, 0, 0, here.w + w }); Camera4 viewer = cam; viewer.pos -= byW; auto items = Collect(scene, &viewer);
+        for (auto& it : items) {
+            const bool real = byW.w == 0, big = it.mesh && it.worldRadius > 2 && space->Larger(Extent(it));
+            if (big) { if (w) continue; it.world.t += space->Offset(here); if (Dot(here, here) > 0) it.outline = false; all.push_back(it); continue; }
+            for (int x = -reach[0]; x <= reach[0]; x++) for (int y = -reach[1]; y <= reach[1]; y++) for (int z = -reach[2]; z <= reach[2]; z++) {
+                const Vec4 cell(here.x + x, here.y + y, here.z + z, 0); const bool own = real && cell.x == 0 && cell.y == 0 && cell.z == 0;
+                DrawItem d = it; d.world.t += space->Offset(cell) + byW; 
+                const Vec4 v = cam.ToView(d.world.t); const float away = Length(Vec4(v.x, v.y, v.z, 0)) - d.worldRadius; d.ghost = away < 25; if (own) { all.push_back(d); continue; } d.id = 0; if (away > space->viewDistance ) continue; const bool cut = std::fabs(v.w) <= d.worldRadius; if (!cut && (!d.ghost || !d.outline)) continue;
+                d.castShadow = d.castShadow && cut && opt.shadows && Length(Vec4(v.x - lit.x, v.y - lit.y, v.z - lit.z, 0)) < shadows + d.worldRadius;       // the corners of the picture of the shadows, see Frame
+                if (!d.castShadow && (v.z < -d.worldRadius || std::fabs(v.x) > v.z * wide + d.worldRadius * slant)) continue;
+                all.push_back(std::move(d));
+            }
+        }
+    }
+    return all;
+}
 std::vector<const Light*> RenderData::Lights(const Scene& scene) {
     std::vector<const Light*> r; scene.ForEach([&](GameObject& o) { if (auto* l = o.Get<Light>(); l && l->enabled && o.IsActiveInHierarchy()) r.push_back(l); }); return r;
 }

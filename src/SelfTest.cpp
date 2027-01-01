@@ -1996,6 +1996,74 @@ static void TestInspector() {
     ImGui::DestroyContext();
 }
 
+struct TouchTester : Component { int hits = 0, left = 0, in = 0, out = 0; const char* TypeName() const override { return "TouchTester"; } void OnCollision(Scene&, GameObject&) override { hits++; } void OnCollisionEnd(Scene&, GameObject&) override { left++; } void OnTrigger(Scene&, GameObject&) override { in++; } void OnTriggerEnd(Scene&, GameObject&) override { out++; } };
+struct PlainTester : Component { int hits = 0, left = 0; const char* TypeName() const override { return "PlainTester"; } void OnCollision(Scene&, GameObject&) override { hits++; } void OnCollisionEnd(Scene&, GameObject&) override { left++; } };
+static void TestTriggers() {
+    auto put = [](GameObject& o, Component* c) { c->owner = &o; o.components.emplace_back(c); return c; };
+    Scene s; s.env.gravity = {}; auto* gate = s.Create("Gate"); auto* area = gate->Add<Collider>(); area->isTrigger = true; auto* ball = s.Create("Ball"); ball->transform.position = { -3, 0, 0, 0 }; ball->Add<Collider>(); auto* body = ball->Add<Rigidbody>(); body->velocity = { 4, 0, 0, 0 }; body->linearDamping = 0;
+    auto* a = (TouchTester*)put(*gate, new TouchTester()); auto* b = (TouchTester*)put(*ball, new TouchTester()); auto* p = (PlainTester*)put(*gate, new PlainTester()); Physics4D ph; for (int i = 0; i < 120; i++) { s.Update(1 / 60.0f); ph.Update(s, 1 / 60.0f); }
+    Check(a->in == 1 && a->out == 1 && b->in == 1 && b->out == 1, "going through a trigger calls OnTrigger and OnTriggerEnd"); Check(!a->hits && !a->left && !b->hits && !b->left, "and not OnCollision"); Check(p->hits == 1 && p->left == 1, "a script without them gets OnCollision as before");
+    area->isTrigger = false; ball->SetWorldPosition({ -3, 0, 0, 0 }); body->velocity = { 4, 0, 0, 0 }; for (int i = 0; i < 90; i++) { s.Update(1 / 60.0f); ph.Update(s, 1 / 60.0f); } Check(a->hits == 1 && a->in == 1 && p->hits == 2, "a solid one calls OnCollision");
+}
+static void TestFitting() {
+    Scene s; auto* gun = s.Create("Gun"); gun->transform.position = { 3, 1, 0, 2 }; gun->transform.scale = { 2, 1, 1, 1 }; gun->transform.rotation = RotatePlane(XZ, 0.7f); auto* part = s.Create("Body", gun); part->transform.position = { 1, 0.5f, 0, 0 }; part->transform.scale = { 1, 2, 3, 0.5f }; part->Add<MeshRenderer>()->mesh = "Tesseract";
+    auto* c = gun->Add<Collider>(); Check(ObjectTools::FitCollider(*gun, *c, 0), "a Collider is fitted to what is below"); Near(Length(c->center - Vec4(1, 0.5f, 0, 0)) + Length(c->size - Vec4(1, 2, 3, 0.5f)), 0, 1e-4, "its middle and size"); ObjectTools::FitCollider(*gun, *c, 0.5f); Near(Length(c->size - Vec4(1.5f, 3, 4, 1.5f)), 0, 1e-4, "a margin is the same on all sides, whatever the scale");
+    c->shape = Collider::Hypersphere; ObjectTools::FitCollider(*gun, *c, 0.1f); bool inside = true; const float r = c->radius * 2; for (auto& v : GetMesh("Tesseract")->verts) inside &= Length(part->World().Point(v.p) - c->Middle()) < r; Check(inside, "a ball encloses all corners"); Near(r, std::sqrt(1 + 1 + 2.25f + 0.0625f) + 0.1f, 1e-3, "and is no larger than needed");
+    c->shape = Collider::Convex; Check(!ObjectTools::FitCollider(*gun, *c, 0), "a convex one has its own shape"); c->shape = Collider::Hyperbox; auto* none = s.Create("None"); const Vec4 was = c->size; Check(!ObjectTools::FitCollider(*none, *c, 0) && Length(c->size - was) == 0, "nothing to fit");
+    Check(!ObjectTools::SolidBelow(*gun), "nothing solid"); auto* k = part->Add<Collider>(); Check(ObjectTools::SolidBelow(*gun) == part, "a solid part is found"); k->isTrigger = true; Check(!ObjectTools::SolidBelow(*gun), "a trigger is not"); k->isTrigger = false; part->active = false; Check(!ObjectTools::SolidBelow(*gun), "nor is one that is off");
+    c->friction = 0.25f; c->layer = "Enemy"; c->enabled = false; const std::string text = ObjectTools::CopyComponent(*c, "one"); Check(ObjectTools::CopiedType(text) == "Collider" && ObjectTools::CopiedType("hello").empty() && ObjectTools::CopiedType("{\"format\":\"4DSpace component\"}").empty() && !ObjectTools::IsCopy(text), "the clipboard knows what it is");
+    auto* made = dynamic_cast<Collider*>(ObjectTools::PasteComponent(*none, text, "one")); Check(made && made->friction == 0.25f && made->layer == "Enemy" && !made->enabled && Length(made->size - c->size) < 1e-6f, "pasted as a new one"); Collider other; other.owner = none; Check(ObjectTools::PasteValues(other, text, "two") && other.friction == 0.25f, "only its values"); Rigidbody body; body.owner = none; Check(!ObjectTools::PasteValues(body, text, "one"), "not into another kind");
+}
+static void TestHolding() {        // what the players carry is seen by the others
+    namespace fs = std::filesystem; const std::string before = Assets::Root(), root = (fs::temp_directory_path() / ("4dspace_hold_" + std::to_string(GetCurrentProcessId()))).u8string(); std::error_code ec; fs::create_directories(fs::u8path(root), ec); Assets::SetRoot(root); std::string man = "Mannequin", e; Check(MakeMannequin(man, e), "a figure");
+    auto give = [](Scene& s, GameObject& figure, const char* name) { auto* o = s.Create(name, &figure); o->transform.position = { 0.4f, 0.1f, 0.1f, 0 }; o->transform.scale = Vec4(1, 1, 1, 1) * 0.5f; o->Add<MeshRenderer>()->mesh = "Tesseract"; auto* p = s.Create("Barrel", o); p->transform.position = { 0, 0, 1, 0 }; p->Add<MeshRenderer>()->color = { 1, 0, 0, 1 }; o->Add<BoneAttachment>(); return o; };
+    auto file = [&](const std::string& n) { Scene s; s.name = n; auto* p = s.Create("Player"); p->Add<MeshRenderer>()->mesh = man; p->Add<Humanoid>(); p->Add<FirstPersonController>()->wPerMove = {}; give(s, *p, "Pistol"); return s.Save(); };
+    auto wire = std::make_shared<NetLinks::Wire>(); wire->delay = 0.05f; std::vector<std::unique_ptr<Machine>> all; auto run = [&](float t) { for (int i = 0; i < (int)(t * 60); i++) { wire->now += 1 / 60.0; for (auto& m : all) m->Frame(); } };
+    auto add = [&] { all.push_back(std::make_unique<Machine>()); auto* m = all.back().get(); m->file = file; if (all.size() == 1) { m->Load("One"); m->scene.net = NetSession::Host("A"); } else { std::unique_ptr<NetLink> a, b; NetLinks::Pair(wire, a, b); all[0]->scene.net->Add(std::move(a)); m->scene.net = NetSession::Join(std::move(b), "Guest"); } run(1.5f); };
+    auto held = [&](int m, const char* who) { std::string r; if (auto* o = all[m]->scene.Find(std::string(who))) for (auto& c : o->children) if (!c->destroyed && c->Get<BoneAttachment>()) r += c->name + " "; return r; };
+    add(); add(); add(); Check(held(0, "Player 2") == "Pistol " && held(1, "Player 1") == "Pistol " && held(2, "Player 2") == "Pistol ", "everybody starts with what the prefab has");
+    Scene& s = all[1]->scene; auto* p = s.Find(std::string("Player")); for (auto& c : p->children) if (c->name == "Pistol") s.Destroy(*c); auto* gun = give(s, *p, "Shotgun"); gun->Add<Collider>()->isTrigger = true; gun->Add<Light>(); run(0.6f);
+    Check(held(0, "Player 2") == "Shotgun " && held(2, "Player 2") == "Shotgun ", ("another weapon is seen by the host and by other guests: " + held(0, "Player 2") + "/ " + held(2, "Player 2")).c_str()); Check(held(0, "Player 3") == "Pistol " && held(0, "Player") == "Pistol " && held(1, "Player 1") == "Pistol ", "the others keep theirs");
+    { auto* o = all[2]->scene.Find(std::string("Shotgun")); Check(o && o->parent && o->children.size() == 1 && o->children[0]->name == "Barrel" && o->children[0]->Get<MeshRenderer>()->color.y == 0, "with its parts and colors"); Check(o && !o->Get<Collider>() && !o->Get<Light>(), "but only its looks");
+      if (o) { auto at = [](GameObject& figure, GameObject& thing) { const Affine4 hand = BonePlaces(figure)[BonesOf(figure)->skeleton.human[Human::RightHand]]; return Inverse(Affine4{ Orthonormalize(hand.m), hand.t }) * thing.World(); }; const Affine4 there = at(*o->parent, *o), here = at(*p, *gun); Near(Length(there.t - here.t), 0, 2e-3, "at the same place in the hand"); Near(Length(there.m.Col(2) - here.m.Col(2)), 0, 5e-3, "turned the same way"); Near(Length(o->WorldScale() - gun->WorldScale()), 0, 1e-3, "as large"); } }
+    add(); Check(held(3, "Player 2") == "Shotgun " && held(3, "Player 1") == "Pistol " && held(3, "Player") == "Pistol ", "also for who joins later"); s.Destroy(*gun); run(0.6f); Check(held(0, "Player 2").empty() && held(3, "Player 2").empty(), "put away, it is gone for everyone");
+    // A script that looks after the hands of the others is left alone.
+    if (auto* o = all[0]->scene.Find(std::string("Player 3"))) { for (auto& c : o->children) if (c->name == "Pistol") all[0]->scene.Destroy(*c); give(all[0]->scene, *o, "Scripted"); } { Scene& t = all[2]->scene; auto* q = t.Find(std::string("Player")); for (auto& c : q->children) if (c->name == "Pistol") t.Destroy(*c); give(t, *q, "Rifle"); } run(0.6f); Check(held(0, "Player 3") == "Scripted ", "what a script put there stays"); Check(held(1, "Player 3") == "Rifle ", "and the others see the new one");
+    all.clear(); Assets::SetRoot(before); fs::remove_all(fs::u8path(root), ec);
+}
+static void TestEmptyReferences() {
+    auto said = [](const char* t) { int n = 0; for (auto& e : LogEntries()) n += e.text.find(t) != std::string::npos ? e.count : 0; return n; }; LogEntries().clear();
+    Scene s; s.tellEmpty = true; auto* a = s.Create("Golem"); auto* r = a->Add<RefTester>(); auto* wall = s.Create("Wall"); r->door = wall; s.Update(0.01f); Check(said("is not set") == 1, "a reference that is not set is told"); Check(said("RefTester on 'Golem'") == 1, "with its component and object");
+    s.Update(0.01f); s.SpawnPrefab(*a, {}); s.Update(0.01f); Check(said("is not set") == 1, "only once"); auto* b = s.Create("Other"); auto* q = b->Add<RefTester>(); q->shell = wall->Add<Collider>(); q->door.object = 99999; s.Update(0.01f); Check(said("refers to something that is not there") == 1, "one that leads nowhere, too");
+    LogEntries().clear(); Scene t; t.Create("Golem")->Add<RefTester>(); t.Update(0.01f); Check(said("is not set") == 0, "finished games say nothing");
+}
+static void TestPlayFromHere() {
+    Scene s; Physics4D ph; auto* f = s.Create("Floor"); f->transform.position = { 0, -0.5f, 0, 0 }; f->transform.scale = { 40, 1, 40, 40 }; f->Add<Collider>(); auto* p = s.Create("Player"); p->Add<FirstPersonController>(); CompletePlayer(s, *p); int calls = 0;
+    s.arrived = [&](Scene& x) { calls++; auto* o = Net::LocalPlayer(x); const Vec4 at(5, 9, -3, 2); StartSpot::Put(*o, at, RotatePlane(XZ, 1)); float gap = 0; if (ObjectTools::FloorBelow(x, *o, gap)) StartSpot::Put(*o, at - Axis(1) * gap, RotatePlane(XZ, 1)); };
+    s.Update(1 / 60.0f); Check(calls == 1 && !s.arrived, "it is called when the player is there"); const Vec4 w = p->WorldPosition(); Near(std::fabs(w.x - 5) + std::fabs(w.z + 3) + std::fabs(w.w - 2), 0, 1e-3, "the player is moved"); for (int i = 0; i < 60; i++) { s.Update(1 / 60.0f); ph.Update(s, 1 / 60.0f); } Check(calls == 1, "once"); Near(p->WorldPosition().y, w.y, 0.05, "onto the ground"); Near(Length(p->Forward() - RotatePlane(XZ, 1).Col(2)), 0, 0.01, "looking the same way");
+}
+static void TestEndless() {
+    printf("Endless space\n"); Scene s; auto* space = s.Create("Space"); space->transform.position = { 5, 0, 0, 0 }; auto* e = space->Add<EndlessSpace>(); e->size = { 40, 0, 30, 0 }; e->viewDistance = 100;
+    auto thing = [&](const char* name, const char* mesh, Vec4 at, Vec4 scale) { auto* o = s.Create(name); o->transform.position = at; o->transform.scale = scale; o->Add<MeshRenderer>()->mesh = mesh; o->Add<Collider>(); return o; };
+    auto* floor = thing("Floor", "Tesseract", { 5, -0.5f, 0, 0 }, { 400, 1, 400, 40 }); auto* wall = thing("Wall", "Tesseract", { -10, 2, 0, 0 }, { 1, 4, 4, 4 });
+    auto* ball = thing("Ball", "Hypersphere", { 24, 0.5f, 3, 0 }, Vec4(1, 1, 1, 1)); ball->Get<Collider>()->shape = Collider::Hypersphere; auto* body = ball->Add<Rigidbody>(); body->gravityScale = 0; body->linearDamping = 0; body->startVelocity = { 6, 0, 0, 0 };
+    Camera4 cam; cam.pos = { 20, 2, 0, 0 }; cam.basis.SetCol(0, -Axis(2)); cam.basis.SetCol(2, Axis(0)); cam.basis.SetCol(1, Axis(1));
+    auto seen = [&](const GameObject* o, const Camera4& from) { std::vector<Vec4> r; for (auto& it : RenderData::Seen(s, from)) if (it.mesh == GetMesh(o->Get<MeshRenderer>()->mesh) && Length(it.scale - o->WorldScale()) < 1e-3f) r.push_back(it.world.t - from.pos); return r; };
+    auto has = [](const std::vector<Vec4>& all, const Vec4& at) { for (auto& p : all) if (Length(p - at) < 1e-3f) return true; return false; };
+    auto walls = seen(wall, cam); Check(has(walls, { 10, 0, 0, 0 }) && has(walls, { 50, 0, 0, 0 }), "the other end is seen beyond the edge, and again behind it"); Check(has(walls, { 10, 0, 30, 0 }) && has(walls, { 10, 0, -30, 0 }), "and in the corners");
+    Check(seen(floor, cam).size() == 1, "a floor larger than the space is drawn once", (float)seen(floor, cam).size(), 1);
+    Camera4 next = cam; next.pos.x += 5.2f; Camera4 back = next; back.pos.x -= 40; auto x = seen(wall, next), y = seen(wall, back); auto ahead = [](const Vec4& p) { return std::fabs(p.z) < p.x; }; int found = 0; bool same = true; for (auto& p : x) if (ahead(p)) { same &= has(y, p); found++; } for (auto& p : y) if (ahead(p)) same &= has(x, p); Check(same && found > 1, "the picture is the same on both sides of the edge");
+    RayHit hit; QueryFilter f; f.ignore = { ball }; Check(Raycast(s, { 20, 2, 0, 0 }, { 1, 0, 0, 0 }, 60, hit, 0, f) && hit.object == wall, "a ray goes on beyond the edge"); Near(hit.distance, 9.5f, 1e-2f, "as far as it looks"); Near(hit.point.x, -10.5f, 1e-2f, "and tells where the real object is hit");
+    Check(!Raycast(s, { 20, 2, 0, 0 }, { 1, 0, 0, 0 }, 9, hit, 0, f), "not further than it may");
+    Physics4D p; float most = -100, least = 100; for (int i = 0; i < 30; i++) { s.Update(1 / 60.0f); p.Update(s, 1 / 60.0f); const float at = ball->WorldPosition().x; most = std::max(most, at); least = std::min(least, at); }
+    Check(most < 25.5f && least < -14, "a body comes back in on the opposite side", least, -15); Near(ball->WorldPosition().x, 24 + 3 - 40, 0.15f, "without losing any way"); Near(body->velocity.x, 6, 0.01f, "or speed"); Near(ball->WorldPosition().z, 3, 1e-3f, "and straight on");
+    // Two that are joined go together, and the player walks across.
+    auto* a = thing("A", "Hypersphere", { 24.5f, 3, 8, 0 }, Vec4(1, 1, 1, 1) * 0.5f); auto* b = thing("B", "Hypersphere", { 23, 3, 8, 0 }, Vec4(1, 1, 1, 1) * 0.5f); for (auto* o : { a, b }) { auto* r = o->Add<Rigidbody>(); r->gravityScale = 0; r->linearDamping = 0; r->startVelocity = { 4, 0, 0, 0 }; }
+    auto* j = a->Add<Joint>(); j->kind = Joint::Rope; j->to = "B"; j->length = 1.5f; bool near2 = true; for (int i = 0; i < 40; i++) { s.Update(1 / 60.0f); p.Update(s, 1 / 60.0f); near2 &= Length(a->WorldPosition() - b->WorldPosition()) < 2; }
+    Check(near2 && a->WorldPosition().x < 0 && b->WorldPosition().x < 0, "what is joined stays together", a->WorldPosition().x, b->WorldPosition().x);
+    Scene t; t.Load(s.Save()); auto* again = EndlessSpace::Of(t); Check(again && again->size.x == 40 && again->viewDistance == 100, "it is saved"); e->enabled = false; Check(seen(wall, cam).size() == 1 && !Raycast(s, { 20, 2, 0, 0 }, { 1, 0, 0, 0 }, 60, hit, 0, f), "switched off, all is as before");
+}
+
 int RunSelfTest(const std::string& group) {
     bool all = group.empty(), known = all;
     auto want = [&](const char* n) { bool w = all || group == n; known |= w; return w; };
@@ -2006,7 +2074,7 @@ int RunSelfTest(const std::string& group) {
     if (group == "convex2") { known = true; TestConvex(99); }   // same checks, other random pairs
     if (group == "convex3") { known = true; TestConvex(12345); }
     if (want("rest")) { TestRest(); TestHollow(); TestCenters(); }
-    if (want("query")) TestQueries();
+    if (want("query")) { TestQueries(); TestTriggers(); }
     if (want("player")) { TestPlayers(); TestBumps(); }
     if (want("input")) { TestInput(); TestInputEvents(); }
     if (want("vr")) TestVR();
@@ -2022,21 +2090,22 @@ int RunSelfTest(const std::string& group) {
     if (want("control")) TestControl();
     if (want("joints")) TestJoints();
     if (want("paths")) TestPaths();
-    if (want("prefabs")) { TestPrefabs(); TestReferences(); }
-    if (want("spots")) TestStartSpots();
+    if (want("prefabs")) { TestPrefabs(); TestReferences(); TestEmptyReferences(); }
+    if (want("endless")) TestEndless();
+    if (want("spots")) { TestStartSpots(); TestPlayFromHere(); }
     if (want("break")) TestBreaking();
     if (want("carve")) TestCarving();
     if (want("rename")) TestRename();
     if (want("files")) { TestAssetFiles(); TestAssetWatch(); }
     if (want("inspector")) TestInspector();
-    if (want("objects")) TestObjectTools();
+    if (want("objects")) { TestObjectTools(); TestFitting(); }
     if (want("layers")) TestLayers();
     if (want("states")) TestStates();
     if (want("script")) TestResults();
     if (want("script")) TestReference();
     if (want("script")) TestHints();
     if (want("whole")) TestWhole();
-    for (int i = 0; i < 3; i++) if (want(i == 0 ? "net" : i == 1 ? "net2" : "net3")) { TestNet(i); if (!i) { TestNetCpp(); TestNetStates(); } }
+    for (int i = 0; i < 3; i++) if (want(i == 0 ? "net" : i == 1 ? "net2" : "net3")) { TestNet(i); if (!i) { TestNetCpp(); TestNetStates(); TestHolding(); } }
     if (want("doors")) TestDoors();
     if (want("human")) TestHumanoids();
     if (group == "sounddevice") { known = true; TestSoundDevice(); }

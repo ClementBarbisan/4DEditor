@@ -312,7 +312,7 @@ void Renderer::SetObject(const DrawItem& it, const Camera4& cam, const float wir
 
 void Renderer::Render(RenderTarget& t, const Camera4& cam, const Scene& scene, const RenderOptions& opt) {
     RenderOptions o = opt; if (opt.applyEffects) o.effects = RenderData::Effects(scene);
-    Render(t, cam, RenderData::Collect(scene, &cam), RenderData::Lights(scene), scene.env, o);
+    Render(t, cam, RenderData::Seen(scene, cam, opt, (float)t.width / std::max(t.height, 1)), RenderData::Lights(scene), scene.env, o);
 }
 void Renderer::Render(RenderTarget& t, const Camera4& cam, const std::vector<DrawItem>& items, const std::vector<const Light*>& lights,
                       const Environment& env, const RenderOptions& opt) {
@@ -404,13 +404,13 @@ void Renderer::Render(RenderTarget& t, const Camera4& cam, const std::vector<Dra
     Bind(wire, edgeLayout.Get(), D3D11_PRIMITIVE_TOPOLOGY_LINELIST);
     if (opt.mode != ViewMode::Slice) {
         for (auto& it : items) {
-            if (!it.mesh || it.mesh->name == "Terrain") continue;
+            if (!it.ghost || !it.mesh || it.mesh->name == "Terrain") continue;
             drawWire(it, 1, it.worldRadius, opt.wireThickness, { -1, 0, 0, opt.mode == ViewMode::Projection ? 0.95f : 0.8f });
         }
     } else if (opt.ghostOpacity > 0.001f) {
         for (auto& it : items) {
             float dw = std::fabs(cam.ToView(it.world.t).w);
-            if (dw - it.worldRadius > opt.ghostRange || !it.mesh || it.mesh->name == "Terrain") continue;
+            if (!it.ghost || dw - it.worldRadius > opt.ghostRange || !it.mesh || it.mesh->name == "Terrain") continue;
             drawWire(it, 0, opt.ghostRange, 1, { -1, 0, 0, opt.ghostOpacity });
         }
     }

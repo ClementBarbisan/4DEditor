@@ -88,6 +88,17 @@ struct Camera : Component {
     void Reflect(Visitor& v) override;
     Camera4 View() const;
 };
+// A space without an end: what is within Size around its object is seen again beyond every side and corner, and a body that leaves on one side comes back in on the
+// opposite one. Nothing jumps in the picture, because what is ahead looks just like what was left.
+struct EndlessSpace : Component {
+    Vec4 size{ 40, 0, 40, 0 };                 // 0: that direction goes on as usual
+    float viewDistance = 100;                  // how far the repetitions are drawn
+    bool Repeats(int axis) const { return size[axis] >= 1; } Vec4 Cell(const Vec4& p) const;      // in which repetition a place is, as whole numbers; 0 is the real one
+    Vec4 Offset(const Vec4& cell) const;       // how far that repetition is away
+    bool Larger(const Vec4& extent) const;     // such a thing, a terrain for example, is not repeated but stays around the viewer
+    static EndlessSpace* Of(const Scene& s);   // the first one that is on, or null
+    const char* TypeName() const override; void Reflect(Visitor& v) override; void Update(Scene& s, float dt) override;
+};
 Camera* FindGameCamera(const Scene& scene);    // the active one whose object has the tag MainCamera, or else the first active one
 
 struct Light : Component {

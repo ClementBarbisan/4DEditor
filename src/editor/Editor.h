@@ -48,7 +48,7 @@ private:
     void CreateMenu(GameObject* parent);
     GameObject* Spawn(const std::string& name, GameObject* parent);
     void NewScene(); bool OpenScene(const std::string& path); bool Save(bool as); void Guard(std::function<void()> action);
-    void StartPlay(); void StopPlay(); void SetPaused(bool p);
+    void StartPlay(bool here = false); void StopPlay(); void SetPaused(bool p);
     std::vector<std::string> SceneFiles() const;         // every scene in the project, sorted
     static std::string SceneName(const std::string& path);
     void SwitchSceneIfRequested(Scene& s, Physics4D& p);
@@ -78,7 +78,7 @@ private:
 
     // ObjectPanel.cpp
     std::string clipboard; bool ownClipboard = false;     // ownClipboard: automated runs leave the one of Windows alone
-    bool CanPaste() const; void CopySelection(); void CutSelection(); void PasteObjects(bool asChild); void RenameObject(); void DropToFloor();
+    bool CanPaste() const; void CopySelection(); void CutSelection(); void PasteObjects(bool asChild); void RenameObject(); void DropToFloor(); void AlignWithView(); void PasteComponent(const std::string& text);
 
     // SceneView.cpp
     void ScenePanel(float dt); void GamePanel(); bool DrawGame(RenderTarget& t, Scene& s, int w, int h); void StatsOverlay(ImVec2 pos, ImVec2 size); void PreviewPanel(float dt);

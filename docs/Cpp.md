@@ -98,6 +98,7 @@ struct Opener : Behaviour {
 SCRIPT(Opener)
 ```
 
+- **Is something missing?** When a scene plays in the editor, the Console names each reference that is still not set after `Start`, such as `Opener on 'Lever': Door is not set`. Each is told once, and it is only a warning.
 - **Setting it in a script** works as with a pointer: `barrier = owner->Get<Collider>()`, `barrier = nullptr`. A script can also set the reference of another one: `hit.object->Get<Opener>()->lamp = light`.
 - **Ask with `if (barrier)`** before you use it. It is empty when nothing is chosen, and again once the object or the component is gone. Using an empty one stops the script with a message.
 - **Names do not matter.** The object can get another name, and several can have the same one.
@@ -147,6 +148,7 @@ Lua has the same things with small letters:
 | `scene.FindWith<Rigidbody>()`, `FindAllWith<Rigidbody>()` | `scene.find_with_component("Rigidbody")`, `find_all_with_component` |
 | `mainCamera` | `main_camera` |
 | `OnCollision`, `OnCollisionEnd` | `on_collision`, `on_collision_end` |
+| `OnTrigger`, `OnTriggerEnd` | `on_trigger`, `on_trigger_end` |
 
 Some names were different before. They still work, and the compiler says what they are called now: `Position()` and `SetPosition` (`WorldPosition()`, `SetWorldPosition`), `Playing()`, `Stopped()`, `Going()`, `Finished()`, `Quitting()`, `Fullscreen()`, `VR::Active()` and `ActiveInHierarchy()` (all with `Is` in front), `OnCollisionExit` (`OnCollisionEnd`), `ReleaseFromBone` (`DetachFromBone`).
 
@@ -251,6 +253,7 @@ SCRIPT(Trap)
 
 New scripts have a `.h` with the `struct` and a `.cpp` with the functions and `SCRIPT`. A short one can be a single `.cpp`, like all examples here; the editor then provides its `.h` for the others.
 
+- Write `OnTrigger` for what should happen only when something goes into a trigger. Always add `override`: the compiler then tells you when a name is wrong.
 - `OnCollision` needs a Collider on both objects and a Rigidbody on at least one. `other` is the object with the Collider: `Get` does not look at its children or its parent.
 - In a single `.cpp` that others include, functions outside of the `struct` have to be `static` or `inline`.
 - If two scripts need each other, both need a `.h` of their own, and each `.cpp` includes both. An [event or a message](#events-messages-and-timers) needs no include at all.
@@ -342,6 +345,7 @@ SCRIPT(Pusher)
 | `body->velocity`, `body->Push(impulse)`, `body->SetSpin(degrees)` | Moves a Rigidbody. `velocity` is relative to the scene; a value set before the first frame counts, too |
 | `collider->enabled = false` | It touches nothing any more, and rays go through. A Rigidbody goes on falling, through the floor as well: `body->kinematic = true` holds it where it is |
 | `void OnCollision(Scene&, GameObject&)`, `void OnCollisionEnd(Scene&, GameObject&)` | A touch begins, or ends. One of the two needs a Rigidbody |
+| `void OnTrigger(Scene&, GameObject&)`, `void OnTriggerEnd(Scene&, GameObject&)` | The same when one of the two Colliders is a trigger. Without them, `OnCollision` and `OnCollisionEnd` are called for triggers as well |
 
 All of the questions take a `QueryFilter` at the end, see below.
 

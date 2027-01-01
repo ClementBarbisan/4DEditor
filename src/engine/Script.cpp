@@ -1036,9 +1036,11 @@ void LuaScript::Update(Scene&, float dt) {
     }
     if (PushFunction(*this, "update")) { lua_pushnumber(L, dt); Run(*this, 1); }
 }
-void LuaScript::CallWithObject(Scene&, const char* f, GameObject& other) { if (PushFunction(*this, f)) { Push(runtime->L, &other); Run(*this, 1); } }
+bool LuaScript::CallWithObject(Scene&, const char* f, GameObject& other) { if (!PushFunction(*this, f)) return false; Push(runtime->L, &other); Run(*this, 1); return true; }
 void LuaScript::OnCollision(Scene& s, GameObject& o) { CallWithObject(s, "on_collision", o); }
 void LuaScript::OnCollisionEnd(Scene& s, GameObject& o) { CallWithObject(s, "on_collision_end", o); }
+void LuaScript::OnTrigger(Scene& s, GameObject& o) { if (!CallWithObject(s, "on_trigger", o)) OnCollision(s, o); }
+void LuaScript::OnTriggerEnd(Scene& s, GameObject& o) { if (!CallWithObject(s, "on_trigger_end", o)) OnCollisionEnd(s, o); }
 void LuaScript::OnInput(Scene&, const InputEvent& e) { if (PushFunction(*this, "on_input")) { PushJson(runtime->L, e.Table()); Run(*this, 1); } }
 int Scripts::Send(Scene& s, GameObject& o, const std::string& f, const Json& args) {
     int n = 0; std::vector<LuaScript*> all; for (auto& c : o.components) if (auto* s = dynamic_cast<LuaScript*>(c.get()); s && s->enabled) all.push_back(s);

@@ -167,7 +167,7 @@ void Renderer::Render(RenderTarget& t, const Camera4& cam, const Scene& scene, c
         t.stencil = Vk::MakeImage(w, h, VK_FORMAT_R8_UNORM, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, kColorAspect); t.stencilOnly = Frame(passes[3], { t.stencil.view, t.flatDepth.view }, w, h); t.mainKeep = Frame(passes[2], { t.color.view, t.depth.view, t.srv, t.flatDepth.view }, w, h);
         t.keepSpare = Frame(passes[2], { t.color.view, t.depth.view, t.spare.view, t.flatDepth.view }, w, h); t.mainSpare = Frame(passes[1], { t.color.view, t.depth.view, t.spare.view }, w, h);
     }
-    auto items = Collect(scene, &cam); auto lights = Lights(scene); stats = {}; bool useShadow; FrameData f = Frame(cam, t.width, t.height, lights, scene.env, opt, useShadow); Constants(0, &f, sizeof f); static const ObjectData noObject{}; static const PropertyData noProperties{}; Constants(1, &noObject, sizeof noObject); Constants(2, &noProperties, sizeof noProperties);
+    auto items = Seen(scene, cam, opt, (float)t.width / std::max(t.height, 1)); auto lights = Lights(scene); stats = {}; bool useShadow; FrameData f = Frame(cam, t.width, t.height, lights, scene.env, opt, useShadow); Constants(0, &f, sizeof f); static const ObjectData noObject{}; static const PropertyData noProperties{}; Constants(1, &noObject, sizeof noObject); Constants(2, &noProperties, sizeof noProperties);
     const float noWire[4] = { 0, 1, 1, 1 }; for (auto& b : bound) b = {}; bound[0] = { shadowMap.view, true }; VkCommandBuffer c = Vk::Commands();
     auto drawSlice = [&](const Slot& s) { if (!s.place.buffer) return; vkCmdBindVertexBuffers(c, 0, 1, &s.place.buffer, &s.place.offset); vkCmdDraw(c, (uint32_t)s.vertices.size(), 1, 0, 0); };
     if (useShadow && !opt.keepShadows) {
@@ -185,7 +185,7 @@ void Renderer::Render(RenderTarget& t, const Camera4& cam, const Scene& scene, c
     }
     if (front) { VkViewport v{ 0, 0, (float)t.width, (float)t.height, 0, 1 }; vkCmdSetViewport(c, 0, 1, &v); } State s = plain; s.blend = 1; s.write = false;
     if (opt.ghostOpacity > 0.001f && Use("line", "line", s)) for (auto& it : items) {
-        if (!it.mesh || !it.outline || it.mesh->edges.empty() || it.mesh->name == "Terrain" || std::fabs(cam.ToView(it.world.t).w) - it.worldRadius > opt.ghostRange) continue; const size_t n = it.mesh->edges.size() / 2;
+        if (!it.mesh || !it.outline || !it.ghost || it.mesh->edges.empty() || it.mesh->name == "Terrain" || std::fabs(cam.ToView(it.world.t).w) - it.worldRadius > opt.ghostRange) continue; const size_t n = it.mesh->edges.size() / 2;
         auto& l = lines[it.mesh]; if (l.first != Vk::Batch()) l = { Vk::Batch(), Vk::Upload(it.mesh->edges.data(), n * 32, 16) }; if (!l.second.buffer) continue; const float p[4] = { 0, std::max(it.worldRadius * 2, 0.01f), opt.ghostRange, 1 }; SetObject(it, cam, nullptr, p, { -1, 0, 0, opt.ghostOpacity }); Flush(false); vkCmdBindVertexBuffers(c, 0, 1, &l.second.buffer, &l.second.offset); vkCmdDraw(c, 4, (uint32_t)n, 0, 0);
     }
     vkCmdEndRenderPass(c); if (keep) ApplyEffects(t, opt, stencils);

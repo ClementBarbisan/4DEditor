@@ -35,7 +35,7 @@ fs::path PathOf(const std::string& name) { return fs::u8path(FileOf(name)); }
 std::vector<std::string> AllFiles() { auto r = Scripts::List(); for (auto& n : Shaders::List()) r.push_back(Shaders::FileName(n)); return r; }   // graphs included
 
 const char* const kKeywords[] = { "and", "break", "do", "else", "elseif", "end", "false", "for", "function", "goto", "if", "in", "local", "nil", "not", "or", "repeat", "return", "then", "true", "until", "while" };
-const char* const kEngine[] = { "self", "scene", "input", "physics", "event", "sound", "ui", "game", "vec4", "hud", "after", "log", "print", "properties", "math", "string", "table", "start", "update", "on_collision", "on_collision_end", "on_animation_end", "on_state", "on_input", "on_arrive", "on_no_path", "on_joint_break" };
+const char* const kEngine[] = { "self", "scene", "input", "physics", "event", "sound", "ui", "game", "vec4", "hud", "after", "log", "print", "properties", "math", "string", "table", "start", "update", "on_collision", "on_collision_end", "on_trigger", "on_trigger_end", "on_animation_end", "on_state", "on_input", "on_arrive", "on_no_path", "on_joint_break" };
 const char* const kHlslWords[] = { "bool", "break", "color", "const", "continue", "do", "else", "false", "float", "float2", "float3", "float3x3", "float4", "float4x4", "for", "if", "in", "inout", "int", "int2", "int3", "int4", "out", "property", "range", "return", "static", "struct", "texture", "Texture2D", "true", "uint", "vector", "void", "while" };
 const char* const kHlslEngine[] = { "SurfaceInfo", "ScreenInfo", "surface", "fullscreen", "time", "Noise", "Fbm", "Hash", "SampleSurface", "ScreenColor", "ScreenDepth", "ScreenStencil", "ScreenWorld", "ScreenRay", "ToLinear", "ToScreen", "SkyColor", "gScreen", "gCamPos" };
 template <size_t N> bool In(const char* const (&list)[N], const std::string& w) { for (auto* k : list) if (w == k) return true; return false; }
@@ -69,6 +69,8 @@ const Hint kReference[] = {
     { "Events", "function update(dt)\nend\n", "Runs every frame. dt is the time since the last frame, in seconds." },
     { "Events", "function on_collision(other)\nend\n", "Something started touching this object. Both need a Collider." },
     { "Events", "function on_collision_end(other)\nend\n", "Something stopped touching this object." },
+    { "Events", "function on_trigger(other)\nend\n", "Something went into a trigger. Without this function on_collision is called." },
+    { "Events", "function on_trigger_end(other)\nend\n", "Something left the trigger." },
     { "Interface", "function on_click()\nend\n", "The UIButton on this object was clicked." },
     { "Interface", "function on_change(value)\nend\n", "The UISlider or UIToggle on this object was changed." },
     { "Interface", "self:set(\"UIText\", \"Text\", \"Hello\")", "Changes a field of a UI component. Texts can also show values by themselves: Lives: {lives}" },

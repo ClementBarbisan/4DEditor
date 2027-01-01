@@ -212,6 +212,7 @@ void Editor::Shortcuts() {
     ImGuiIO& io = ImGui::GetIO();
     // Works even while the game has the mouse and keyboard.
     if (!ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) && ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_P)) { if (play == Play::Stopped) StartPlay(); else StopPlay(); return; }
+    if (play == Play::Stopped && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId) && ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_P)) { StartPlay(true); return; }
     if (scriptFocused || graphFocused || io.WantTextInput || flying || scene.gameInput || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) return;
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S)) Save(false);
     if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_S)) Save(true);
@@ -223,7 +224,7 @@ void Editor::Shortcuts() {
     if (!projectFocused && ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_D)) DuplicateSelection();
     if (!projectFocused && !animationFocused && !statesFocused) {
         if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_C)) CopySelection(); if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_X)) CutSelection(); if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_V)) PasteObjects(false);
-        if (ImGui::IsKeyPressed(ImGuiKey_F2, false)) RenameObject(); if (ImGui::IsKeyPressed(ImGuiKey_End, false)) DropToFloor();
+        if (ImGui::IsKeyPressed(ImGuiKey_F2, false)) RenameObject(); if (ImGui::IsKeyPressed(ImGuiKey_End, false)) DropToFloor(); if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_F)) AlignWithView();
     }
     if (!animationFocused && !statesFocused && !projectFocused && ImGui::IsKeyPressed(ImGuiKey_Delete, false)) DeleteSelection();
     if (io.KeyCtrl || io.KeyAlt) return;
@@ -284,6 +285,7 @@ void Editor::CreateMenu(GameObject* parent) {
     if (ImGui::BeginMenu("Particles")) { for (int i = 0; i < ParticlePresets::count; i++) if (ImGui::MenuItem(ParticlePresets::names[i])) SpawnParticles(i, parent); ImGui::EndMenu(); }
     if (ImGui::MenuItem("Sound")) { auto* o = Spawn("Sound", parent); o->Add<AudioSource>(); done(o); }
     if (ImGui::BeginMenu("UI")) { UIMenu(parent, done); ImGui::EndMenu(); }
+    if (ImGui::MenuItem("Endless Space")) { auto* o = Spawn("Endless Space", parent); o->transform.position = {}; o->Add<EndlessSpace>(); done(o); } ImGui::SetItemTooltip("Repeats the scene on all sides. Who leaves on one side comes back in on the opposite one");
     if (ImGui::MenuItem("Fullscreen Effect")) { auto* o = Spawn("Fullscreen Effect", parent); o->Add<FullscreenEffect>(); done(o); }
     if (ImGui::MenuItem("Camera")) { auto* o = Spawn("Camera", parent); o->SetWorldRotation(SceneCamera().basis); if (!scene.FindWithTag(kMainCamera) && !FindGameCamera(scene)) o->tag = kMainCamera; o->Add<Camera>(); done(o); }
     if (ImGui::BeginMenu("Player")) {
@@ -330,6 +332,7 @@ void Editor::MenuBar() {
         if (ImGui::MenuItem("Duplicate", "Ctrl+D", false, !selection.empty())) DuplicateSelection();
         if (ImGui::MenuItem("Rename", "F2", false, !selection.empty())) RenameObject();
         if (ImGui::MenuItem("Drop to Floor", "End", false, !selection.empty())) DropToFloor();
+        if (ImGui::MenuItem("Align with View", "Ctrl+Shift+F", false, !selection.empty() && !InPrefab())) AlignWithView(); ImGui::SetItemTooltip("Puts the selected object where the camera of the Scene view is, looking the same way");
         if (ImGui::MenuItem("Delete", "Del", false, !selection.empty())) DeleteSelection();
         if (ImGui::MenuItem("Focus Selected", Input::Label(Key::F).c_str(), false, !selection.empty())) Focus();
         ImGui::Separator();
@@ -380,6 +383,7 @@ void Editor::Toolbar() {
         if (toggle(ICON_STEP, false, "Advance one frame")) { SetPaused(true); stepOnce = true; }
         ImGui::EndDisabled();
         ImGui::SameLine(0, 14); ImGui::BeginDisabled(play != Play::Stopped);
+        if (toggle(ICON_PLAY " Here", false, "Play from here: the player starts where the Scene view is, on the ground below its camera (Ctrl+Shift+P)")) StartPlay(true);
         if (toggle("VR", playInVR, "Play in a VR headset, such as a Quest connected with Link or Air Link")) playInVR = !playInVR;
         ImGui::EndDisabled(); PlayerMenu();
         if (play != Play::Stopped) { ImGui::SameLine(0, 14); ImGui::AlignTextToFramePadding(); ImGui::TextColored(ImVec4(1, 0.75f, 0.3f, 1), play == Play::Paused ? "Paused" : "Playing: changes are undone on Stop"); }
@@ -525,7 +529,7 @@ void Editor::HierarchyNode(GameObject& o) {
                 if (ImGui::MenuItem("Detach from Bone")) { DetachFromBone(o); Changed(); }
             }
             if (o.parent && !(InPrefab() && o.parent->id == prefabRoot) && ImGui::MenuItem("Unparent")) { s_dragged = o.id; s_dropTarget = 0; s_dropped = true; }
-            if (ImGui::MenuItem("Drop to Floor", "End")) DropToFloor(); if (ImGui::MenuItem("Save as Prefab", nullptr, false, !(InPrefab() && o.id == prefabRoot))) SaveAsPrefab(o);
+            if (ImGui::MenuItem("Drop to Floor", "End")) DropToFloor(); if (ImGui::MenuItem("Align with View", "Ctrl+Shift+F", false, !InPrefab())) { Select(o.id); AlignWithView(); } if (ImGui::MenuItem("Save as Prefab", nullptr, false, !(InPrefab() && o.id == prefabRoot))) SaveAsPrefab(o);
             if (auto* r = o.Get<MeshRenderer>(); r && CanBreak(r->mesh) && ImGui::MenuItem("Make Destructible...", nullptr, false, play == Play::Stopped)) { Select(o.id); OpenBreak(r->mesh, &o); }
             if (auto* c = CopyOf(o); c && ImGui::MenuItem("Open Prefab", nullptr, false, play == Play::Stopped)) EditPrefab(c->prefab);
             if (const auto copies = SelectedCopies(); !copies.empty()) {
@@ -798,8 +802,8 @@ void Editor::Redo() {
 
 // ---------------------------------------------------------------- play mode
 
-void Editor::StartPlay() {
-    if (InPrefab()) { AskPrefab([this] { StartPlay(); }); return; }       // the game runs in the scene
+void Editor::StartPlay(bool here) {
+    if (InPrefab()) { AskPrefab([this, here] { StartPlay(here && !InPrefab()); }); return; }       // the game runs in the scene
     HideAnimation(); CommitStates(); if (dirty) CommitUndo(); if (cpp.failed) LOG_WARN("The C++ scripts have errors, so this is %s.", CppScripts::Loaded() ? "the last version that worked" : "the game without them");
     SaveAllScripts();                          // Play runs what is on screen
     App::Reset(); editSnapshot = SceneText(); editSelection = selection; physics.Reset(); scene.time = 0; scene.score = 0; scene.globals.clear(); scene.nextScene.clear();
@@ -810,11 +814,16 @@ void Editor::StartPlay() {
         if (std::string e; testOpen && !scene.net->OpenDoor(NetSession::kPort, false, e)) LOG_ERROR("Other devices cannot join: %s", e.c_str());
         for (int i = 1; i < testPlayers; i++) { std::unique_ptr<NetLink> a, b; NetLinks::Pair(wire, a, b); scene.net->Add(std::move(a)); guests.push_back(std::make_unique<Guest>()); guests.back()->scene.net = NetSession::Join(std::move(b), "Player " + std::to_string(i + 1)); }
     }
+    scene.tellEmpty = true; scene.toldEmpty.clear(); scene.arrived = nullptr;
+    if (here) scene.arrived = [at = camPos, facing = camHeading](Scene& s) {
+        auto* p = Net::LocalPlayer(s); if (!p) { LOG_WARN("Play from here: this scene has no player, so it starts as usual"); return; }
+        StartSpot::Put(*p, at, facing); if (float gap = 0; ObjectTools::FloorBelow(s, *p, gap)) StartSpot::Put(*p, at - Axis(1) * gap, facing);
+    };
     play = Play::Playing; focusTab = "Game"; focusDelay = 1; vrProblem.clear();
     if (playInVR && !VRSession::Start(renderer->Device(), renderer->Context(), vrSimulated, vrProblem)) LOG_ERROR("VR could not start: %s", vrProblem.c_str());
 }
 void Editor::StopPlay() {
-    scene.gameInput = false; Input::CaptureMouse(false); VRSession::Stop();
+    scene.gameInput = false; Input::CaptureMouse(false); VRSession::Stop(); scene.tellEmpty = false; scene.arrived = nullptr;
     Audio::StopAll(); Audio::SetAudience(nullptr); guests.clear(); wire.reset(); scene.net.reset(); testFocus = 0; Restore(editSnapshot); selection = editSelection; physics.Reset(); play = Play::Stopped; focusTab = "Scene"; focusDelay = 1; Actions::Restore(); Layers::Restore(); Materials::Restore(); App::Reset(); if (cpp.waiting) SwapCpp();
 }
 void Editor::SetPaused(bool p) { play = p ? Play::Paused : Play::Playing; if (p) { for (int i = 0; i <= (int)guests.size(); i++) PlayerScene(i).gameInput = false; Input::CaptureMouse(false); } }

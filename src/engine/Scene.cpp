@@ -104,6 +104,10 @@ struct RefVisitor : Visitor {
     }
     void SceneRef(const char*, std::string& v) override { if (!v.empty()) refs.scenes.push_back(v); }
 };
+struct EmptyRefs : RefVisitor {     // references to objects and components that lead nowhere
+    std::vector<std::pair<std::string, bool>> found;        // the field, and whether it was never set
+    void Linked(const char* n, RefBase& r, const char*, RefBase::Finder) override { if (!r.Target()) found.push_back({ n, !r.object && r.prefab.empty() }); }
+};
 }
 
 // ---------------------------------------------------------------- registry
@@ -261,10 +265,13 @@ void Scene::Update(float real) {
     time += dt; clock += real;
     hud.clear(); labels.clear(); gizmos.erase(std::remove_if(gizmos.begin(), gizmos.end(), [&](GizmoLine& g) { g.left -= dt; return g.left <= 0 && (dt > 0 || g.left == 0); }), gizmos.end());
     if (!begun) { begun = true; StartSpot::Begin(*this); }
-    const auto session = net; if (session) session->Begin(*this, real);
+    const auto session = net; if (session) session->Begin(*this, real); if (arrived) { const auto f = std::move(arrived); arrived = nullptr; f(*this); }
     std::vector<Component*> live;
     ForEach([&](GameObject& o) { if (o.IsActiveInHierarchy()) for (auto& c : o.components) if (c->enabled) live.push_back(c.get()); });
-    for (auto* c : live) if (!c->started) { c->started = true; c->Start(*this); }
+    std::vector<Component*> fresh; for (auto* c : live) if (!c->started) { c->started = true; c->Start(*this); if (tellEmpty) fresh.push_back(c); }
+    for (auto* c : fresh) if (!c->owner->destroyed && !c->removed) {          // now, as Start often finds them
+        EmptyRefs v; c->Reflect(v); for (auto& [field, never] : v.found) if (toldEmpty.insert(std::string(c->TypeName()) + "/" + field + "/" + c->owner->name).second) LOG_WARN("%s on '%s': %s %s", c->TypeName(), c->owner->name.c_str(), field.c_str(), never ? "is not set" : "refers to something that is not there");
+    }
     UI::Update(*this, real);
     if (!inputs) inputs = std::make_shared<InputTracker>();
     for (auto& e : std::shared_ptr<InputTracker>(inputs)->Step(real, IsPlaying())) {

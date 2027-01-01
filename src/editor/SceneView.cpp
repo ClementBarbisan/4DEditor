@@ -463,6 +463,11 @@ void Editor::DrawLinks(const Camera4& cam, ImVec2 pos, ImVec2 size) {
     Projector pr(cam, pos, size); ImDrawList* dl = ImGui::GetWindowDrawList(); auto line = [&](const Vec4& a, const Vec4& b, ImU32 c) { ImVec2 p, q; if (pr.View(cam.ToView(a), p) && pr.View(cam.ToView(b), q)) { dl->AddLine(p, q, IM_COL32(0, 0, 0, 150), 4); dl->AddLine(p, q, c, 2); } }; auto dot = [&](const Vec4& a, ImU32 c) { ImVec2 p; if (pr.View(cam.ToView(a), p)) { dl->AddCircleFilled(p, 6, IM_COL32(0, 0, 0, 150)); dl->AddCircleFilled(p, 4, c); } };
     const ImU32 joint = IM_COL32(120, 230, 150, 255), way = IM_COL32(255, 200, 90, 255);
     for (uint64_t id : selection) if (auto* o = scene.Find(id)) for (auto& c : o->components) {
+        if (auto* e = dynamic_cast<EndlessSpace*>(c.get())) {       // its edges
+            const Vec4 m = o->WorldPosition(), h = e->size * 0.5f; auto at = [&](int k) { return m + Vec4(k & 1 ? h.x : -h.x, k & 2 ? h.y : -h.y, k & 4 ? h.z : -h.z, cam.pos.w - m.w); };
+            for (int k = 0; k < 8; k++) for (int b : { 1, 2, 4 }) if (!(k & b) && e->size[b == 4 ? 2 : b - 1] > 0) { const Vec4 p = at(k), q = at(k | b); for (int i = 0; i < 12; i++) line(Lerp(p, q, i / 12.0f), Lerp(p, q, (i + 1) / 12.0f), way); }
+            continue;
+        }
         if (auto* j = dynamic_cast<Joint*>(c.get())) { Vec4 a, b; if (!j->Ends(scene, a, b)) continue; const GameObject* g = scene.FindNear(*o, j->to); line(o->WorldPosition(), b, joint); if (j->kind == Joint::Rope || j->kind == Joint::Spring) line(b, a, joint); else if (g) line(a, g->WorldPosition(), joint); dot(a, joint); dot(b, joint); }
         else if (auto* n = dynamic_cast<Navigator*>(c.get())) { auto& p = n->Way().points; for (size_t i = 1; i < p.size(); i++) line(p[i - 1], p[i], way); for (auto& x : p) dot(x, way); }
     }

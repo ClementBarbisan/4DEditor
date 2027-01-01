@@ -228,6 +228,7 @@ void VRHand::Update(Scene& s, float dt) {
         }
     }
     own.holding = held != 0; if (!held) return;
+    if (const Vec4 there = p.pos + p.rot * offset; Length(there - o->WorldPosition()) > 3) o->SetWorldPosition(there);      // the player was put somewhere else
     Vec4 v = (p.pos + p.rot * offset - o->WorldPosition()) / dt; float speed = Length(v); if (speed > 40) v = v * (40 / speed);
     b->velocity = recent[next++ % 4] = v; b->angular = {}; o->SetWorldRotation(p.rot * turn);
     if (!grip) { c->isTrigger = wasTrigger; b->gravityScale = wasGravity; held = 0; own.holding = false; b->velocity = (recent[0] + recent[1] + recent[2] + recent[3]) * 0.25f; }   // the hand's speed over the last moments
@@ -275,7 +276,7 @@ void BallLauncher::Update(Scene& s, float) {
     Vec4 dir = r.Col(2), from = w.t; const bool third = owner->parent && owner->parent->Get<ThirdPersonController>();
     if (auto p = third ? VR::HeadInScene(s) : VR::HandInScene(s, 1, true); VR::IsActive() && p.tracked) { w.t = from = p.pos; dir = p.rot.Col(2); }
     if (GameObject* p = owner->parent; p && p->Get<ThirdPersonController>()) {      // from the character, towards what the crosshair shows
-        QueryFilter f; f.ignore = { p }; RayHit h; Vec4 aim = Raycast(s, w.t, dir, 200, h, 0, f) ? h.point : w.t + dir * 60;
+        QueryFilter f; f.ignore = { p }; RayHit h; Vec4 aim = Raycast(s, w.t, dir, 200, h, 0, f) ? w.t + dir * h.distance : w.t + dir * 60;
         from = p->WorldPosition() + p->Up() * 0.4f; if (Dot(aim - from, dir) > 1) dir = Normalize(aim - from);
     }
     o->transform.position = from + dir * (VR::IsActive() && !third ? radius + 0.12f : 1.0f); if (VR::IsActive()) VR::Vibrate(1, 0.5f, 0.06f);
@@ -304,9 +305,10 @@ bool StartSpot::Shows(float viewerW, float playerW, float& from, float& to) cons
     from = to = 0; if (seenBy == WhereItIs) return true; const float at = seenBy == BetweenW ? playerW : 0; from = std::min(fromW, toW) - at; to = std::max(fromW, toW) - at; const float w = viewerW - playerW; return w >= from && w <= to;
 }
 std::vector<StartSpot*> StartSpot::In(const Scene& s) { std::vector<StartSpot*> r; s.ForEach([&](GameObject& o) { if (auto* p = o.Get<StartSpot>(); p && p->enabled && !o.destroyed && o.IsActiveInHierarchy()) r.push_back(p); }); return r; }
-void StartSpot::Put(GameObject& who) const {
-    Mat4 r = owner->WorldRotation(); if (auto* t = who.Get<ThirdPersonController>(); t && FacesBack(who) != t->turnAround) r = Orthonormalize(r * RotatePlane(XZ, kPi));      // the front of its model points backwards
-    if (auto* c = who.Get<PlayerController>()) c->MoveTo(owner->WorldPosition(), r); else { who.SetWorldPosition(owner->WorldPosition()); who.SetWorldRotation(r); }
+void StartSpot::Put(GameObject& who) const { Put(who, owner->WorldPosition(), owner->WorldRotation()); }
+void StartSpot::Put(GameObject& who, const Vec4& at, const Mat4& facing) {
+    Mat4 r = facing; if (auto* t = who.Get<ThirdPersonController>(); t && FacesBack(who) != t->turnAround) r = Orthonormalize(r * RotatePlane(XZ, kPi));      // the front of its model points backwards
+    if (auto* c = who.Get<PlayerController>()) c->MoveTo(at, r); else { who.SetWorldPosition(at); who.SetWorldRotation(r); }
 }
 std::vector<std::string> StartSpot::Cast(const Scene& s) {
     std::vector<std::string> r{ "" }; for (auto* p : In(s)) { r.push_back(p->player); if (r[0].empty()) r[0] = p->player; }

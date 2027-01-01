@@ -372,7 +372,7 @@ void Editor::InspectorPanel() {
         else if (above) ImGui::TextDisabled("Seen whole with %s, W %.2f to %.2f", above->name.c_str(), above->WorldPosition().w + above->wholeFrom, above->WorldPosition().w + above->wholeTo);
         if (o->whole != whole || o->wholeFrom != wholeFrom || o->wholeTo != wholeTo) for (auto* x : others) { x->whole = o->whole; x->wholeFrom = o->wholeFrom; x->wholeTo = o->wholeTo; }
     }
-    int remove = -1;
+    int remove = -1; std::string paste;
     for (int i = 0; i < (int)o->components.size(); i++) {
         Component& c = *o->components[i];
         ImGui::PushID(i);
@@ -383,8 +383,13 @@ void Editor::InspectorPanel() {
         bool open = ImGui::CollapsingHeader(title.c_str(), &keep, ImGuiTreeNodeFlags_DefaultOpen); if (show) ImGui::SetScrollHereY(0);
         if (!keep) remove = i;
         const bool ours = CppScripts::Loaded() && std::find(CppScripts::Types().begin(), CppScripts::Types().end(), c.TypeName()) != CppScripts::Types().end(), lost = dynamic_cast<MissingComponent*>(&c) != nullptr;
-        if (!dynamic_cast<LuaScript*>(&c) && ImGui::BeginPopupContextItem("code")) {
-            const bool source = ours || lost || Code::HasSource(home); if (ImGui::MenuItem("Edit C++ Code", nullptr, false, source)) EditCode(c.TypeName(), false); if (ImGui::MenuItem("Show C++ Declaration", nullptr, false, source)) EditCode(c.TypeName(), true); if (!source) ImGui::TextDisabled("This editor runs without its source code"); ImGui::EndPopup();
+        if (ImGui::BeginPopupContextItem("code")) {
+            const std::string text = ImGui::GetClipboardText() ? ImGui::GetClipboardText() : "", type = ObjectTools::CopiedType(text);
+            if (ImGui::MenuItem("Copy Component", nullptr, false, !lost)) ImGui::SetClipboardText(ObjectTools::CopyComponent(c, scenePath).c_str());
+            if (ImGui::MenuItem("Paste Values", nullptr, false, type == c.TypeName())) { ObjectTools::PasteValues(c, text, scenePath); for (auto* k : same) ObjectTools::PasteValues(*k, text, scenePath); v.changed = true; } ImGui::SetItemTooltip("Gives this component the values of the copied one. Both have to be of the same kind.");
+            if (ImGui::MenuItem(type.empty() ? "Paste as New Component" : ("Paste " + type + " as New").c_str(), nullptr, false, !type.empty())) paste = text;
+            if (!dynamic_cast<LuaScript*>(&c)) { ImGui::Separator();
+            const bool source = ours || lost || Code::HasSource(home); if (ImGui::MenuItem("Edit C++ Code", nullptr, false, source)) EditCode(c.TypeName(), false); if (ImGui::MenuItem("Show C++ Declaration", nullptr, false, source)) EditCode(c.TypeName(), true); if (!source) ImGui::TextDisabled("This editor runs without its source code"); } ImGui::EndPopup();
         }
         if (lost && open) { ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 0.8f, 0.4f, 1)); ImGui::TextWrapped("%s", cpp.builder.Running() ? "Is being compiled..." : Code::FindScript(assetDir + "/scripts", c.TypeName()).line ? "This C++ script does not compile right now. The Console says why. Its values are kept." : "There is no component with this name any more. Its values are kept."); ImGui::PopStyleColor(); }
         auto* lua = dynamic_cast<LuaScript*>(&c); bool before = v.changed; v.changed = false;
@@ -428,6 +433,15 @@ void Editor::InspectorPanel() {
             const GameObject* g = scene.FindNear(*o, j->to); auto moves = [](const GameObject& x) { auto* rb = x.Get<Rigidbody>(); return rb && rb->enabled && !rb->kinematic; };
             if (!moves(*o) && !(g && moves(*g))) ImGui::TextColored(ImVec4(1, 0.8f, 0.4f, 1), "Nothing moves here: add a Rigidbody."); else if (g && moves(*g) && o->IsDescendantOf(g)) ImGui::TextColored(ImVec4(1, 0.8f, 0.4f, 1), "Do not put it below the object it is held to: it would be moved twice.");
         }
+        if (auto* col = dynamic_cast<Collider*>(&c); open && col && (col->shape == Collider::Hyperbox || col->shape == Collider::Hypersphere)) {
+            static float margin = 0; const float em = ImGui::GetFontSize(); ImGui::SetNextItemWidth(em * 8); ImGui::DragFloat("##margin", &margin, 0.01f, 0, 100, "margin %.2f", ImGuiSliderFlags_AlwaysClamp); ImGui::SetItemTooltip("How much larger than the mesh it gets on every side");
+            ImGui::SameLine(); if (ImGui::Button("Fit to Mesh", ImVec2(-FLT_MIN, 0))) { bool any = ObjectTools::FitCollider(*o, *col, margin); for (size_t k = 0; k < same.size(); k++) if (auto* other = dynamic_cast<Collider*>(same[k])) any |= ObjectTools::FitCollider(*other->owner, *other, margin); if (any) v.changed = true; else LOG_WARN("'%s' and the objects below it have no mesh that the Collider could fit", o->name.c_str()); }
+            ImGui::SetItemTooltip("Sets Center and %s, so that it encloses this object and everything below it", col->shape == Collider::Hyperbox ? "Size" : "Radius");
+        }
+        if (auto* col = dynamic_cast<Collider*>(&c); open && col && col->enabled && col->isTrigger) if (auto* solid = ObjectTools::SolidBelow(*o)) {
+            ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(1, 0.8f, 0.4f, 1), "'%s' below this object has a solid Collider. Things can go through this one, but still bump into that one.", solid->name.c_str()); ImGui::PopTextWrapPos();
+            if (ImGui::SmallButton("Show It")) pending = [this, id = solid->id] { Select(id); };
+        }
         if (auto* col = dynamic_cast<Collider*>(&c); open && col && col->shape == Collider::Convex) {
             auto* mr = o->Get<MeshRenderer>();
             if (!mr) ImGui::TextColored(ImVec4(1, 0.8f, 0.4f, 1), "Add a MeshRenderer: its mesh defines the shape.");
@@ -436,6 +450,7 @@ void Editor::InspectorPanel() {
         }
         ImGui::PopID();
     }
+    if (!paste.empty()) { PasteComponent(paste); v.changed = true; }
     if (remove >= 0) { for (auto* x : others) if (auto* k = ObjectTools::Like(*x, *o, *o->components[remove])) x->components.erase(std::find_if(x->components.begin(), x->components.end(), [&](auto& c) { return c.get() == k; })); o->components.erase(o->components.begin() + remove); v.changed = true; }
 
     ImGui::Spacing();
@@ -464,6 +479,8 @@ void Editor::InspectorPanel() {
             ImGui::CloseCurrentPopup(); if (!items[chosen].type) { const std::string& n = items[chosen].script; AttachScript(*o, n); for (auto* x : others) AttachScript(*x, n); }
             else { const ComponentType& t = *items[chosen].type; if (dynamic_cast<PlayerController*>(t.create().get())) AddPlayerController(*o, t.name); else { o->Add(t.name); for (auto* x : others) { bool has = false; for (auto& c : x->components) has |= t.name == c->TypeName(); if (!has) x->Add(t.name); } } v.changed = true; }
         }
+        const std::string text = ImGui::GetClipboardText() ? ImGui::GetClipboardText() : "", copied = ObjectTools::CopiedType(text);
+        if (!copied.empty() && ImGui::MenuItem(("Paste " + copied).c_str())) { PasteComponent(text); v.changed = true; } if (!copied.empty()) ImGui::SetItemTooltip("The component that was copied last, with its values");
         if (ImGui::MenuItem(ICON_ADD "  New Lua Script...")) OpenNewScript(true);
         if (ImGui::MenuItem(ICON_ADD "  New C++ Script...")) OpenNewCpp(true);
         ImGui::EndPopup();

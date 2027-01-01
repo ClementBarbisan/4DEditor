@@ -7,7 +7,7 @@ This file is written by the editor itself: `4DSpace.exe --write-reference docs/R
 - [Objects and scenes](#objects-and-scenes)
 - [Components](#components)
   - Rendering: [Camera](#camera), [FullscreenEffect](#fullscreeneffect), [Light](#light), [MeshRenderer](#meshrenderer), [ParticleSystem](#particlesystem)
-  - Physics: [Carvable](#carvable), [Collider](#collider), [Destructible](#destructible), [Joint](#joint), [Rigidbody](#rigidbody)
+  - Physics: [Carvable](#carvable), [Collider](#collider), [Destructible](#destructible), [EndlessSpace](#endlessspace), [Joint](#joint), [Rigidbody](#rigidbody)
   - Animation: [Animator](#animator), [BoneAttachment](#boneattachment), [Humanoid](#humanoid)
   - Sound: [AudioSource](#audiosource)
   - UI: [UIBar](#uibar), [UIButton](#uibutton), [UICanvas](#uicanvas), [UIImage](#uiimage), [UIPanel](#uipanel), [UIRadar](#uiradar), [UISlider](#uislider), [UIText](#uitext), [UIToggle](#uitoggle)
@@ -220,6 +220,15 @@ Different defaults of its look: **Color** 1, 1, 1, **Blend** Additive.
 | **Force** | Number, 0 to 1000 | 4 | How fast the pieces fly away from where it was hit. 0: they only fall. |
 | **Collider Seconds** | Number, 0 to 3600 | 4 | After this time the pieces stay where they are and nothing touches them any more, so that they cost no time. Pieces that still fly or fall keep their Collider until they are slow, and kinematic pieces always keep it. 0: never. |
 | **Piece Seconds** | Number, 0 to 3600 | 0 | About how long the pieces stay. 0: forever. |
+
+### EndlessSpace
+
+*Physics.* Makes the scene look as if it had no end: everything within Size around this object is seen again beyond every side and corner. A body, such as a player or a ball, that leaves on one side comes back in on the opposite one, with the same speed. Rays go on beyond the edges as well, and tell where the real object is hit. Keep solid objects away from the edges: things touch only what is on their own side.
+
+| Field | Value | Default | Meaning |
+|---|---|---|---|
+| **Size** | vec4 | 40, 0, 40, 0 | How long the space is in each direction, with this object in its middle. 0: no repetition in that direction. A thing longer than that, such as a large flat floor, is not repeated but stays around the viewer. |
+| **View Distance** | Number, 10 to 1000 | 100 | How far repetitions are drawn. More costs more time. The scene's Fog Density hides where they end. |
 
 ### Joint
 
@@ -687,6 +696,8 @@ The usual Lua functions and `math`, `string`, `table`, `coroutine` and `utf8` ar
 | `function update(dt)` | Runs in every frame. `dt` is the time since the last one, in seconds. |
 | `function on_collision(other)` | `other` started touching this object. Both need a Collider. |
 | `function on_collision_end(other)` | `other` stopped touching it. |
+| `function on_trigger(other)` | The same as `on_collision` when one of the two Colliders is a trigger. Without this function `on_collision` is called for triggers as well. |
+| `function on_trigger_end(other)` | `other` left the trigger. Without this function `on_collision_end` is called. |
 | `function on_input(e)` | Called for every action and phase. `e` is described under [Input](#input). |
 | `function on_animation_end(clip)` | An animation that plays once is over. `clip` is its name. |
 | `function on_state(state, before)` | The animation states went on to `state`. Also called on the parent that moves the object. |

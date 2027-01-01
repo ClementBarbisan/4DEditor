@@ -18,7 +18,7 @@ void NetworkPlayer::Reflect(Visitor& v) { v.MeshRef("Shape For Others", mesh); v
 
 namespace {
 constexpr double kRate = 1 / 20.0; constexpr uint64_t kPlayer = 1ull << 48; constexpr size_t kMostShared = 4096;
-enum Kind : uint8_t { Hello = 1, Welcome, Refused, Joined, Left, SceneIs, Ready, States, Spawn, Gone, Owner, Event, Value, Ping, Pong, AskScene, Moves };
+enum Kind : uint8_t { Hello = 1, Welcome, Refused, Joined, Left, SceneIs, Ready, States, Spawn, Gone, Owner, Event, Value, Ping, Pong, AskScene, Moves, Holds };
 
 // Messages are bytes, little endian. A reader never goes past the end and never returns numbers that are not finite.
 struct Writer {
@@ -176,13 +176,54 @@ GameObject* NetSession::Avatar(Scene& s, int id) {
     if (look == &plain) { plain.colored = false; for (auto& c : o->children) plain.colored |= c->name == "Character"; }
     if (!visible) { o->children.clear(); AddCharacter(s, *o, color); } else if (look->colored) { bool first = true; s.ForEach([&](GameObject& c) { if (first && (&c == o || c.IsDescendantOf(o))) if (auto* m = c.Get<MeshRenderer>()) { m->color = color; m->material.clear(); first = false; } }); }
     if (auto* c = p ? p->Get<Collider>() : nullptr; c && look->solid) { auto* n = o->Add<Collider>(); *n = *c; n->owner = o; n->started = false; auto* b = o->Add<Rigidbody>(); b->kinematic = b->remote = true; }
-    if (p) o->transform.scale = p->transform.scale; auto& x = shared[kPlayer | (uint64_t)id]; x.object = o->id; x.owner = id; byObject[o->id] = kPlayer | (uint64_t)id; return o;
+    if (p) o->transform.scale = p->transform.scale; auto& x = shared[kPlayer | (uint64_t)id]; x.object = o->id; x.owner = id; byObject[o->id] = kPlayer | (uint64_t)id;
+    const std::function<void(GameObject&)> carried = [&](GameObject& g) { for (auto& c : g.children) if (c->Get<BoneAttachment>()) x.held.push_back(c->id); else carried(*c); }; carried(*o); return o;
+}
+
+// ---------------------------------------------------------------- what the players carry
+
+// Only what one sees of an object and of what is below it: nothing of it runs at the others, whoever sent it.
+static void OnlyLooks(Json& o, int depth = 0) {
+    for (size_t i = 0; i < o.obj.size();) {
+        auto& [key, v] = o.obj[i]; bool keep = key == "id" || key == "name" || key == "position" || key == "rotation" || key == "scale";
+        if (key == "components") { keep = true; v.arr.erase(std::remove_if(v.arr.begin(), v.arr.end(), [](const Json& c) { auto *t = c.Find("type"), *on = c.Find("enabled"); return !t || t->str != "MeshRenderer" || (on && !on->BoolOr(true)); }), v.arr.end()); }
+        if (key == "children" && depth < 8) { keep = true; v.arr.erase(std::remove_if(v.arr.begin(), v.arr.end(), [](const Json& c) { auto* on = c.Find("active"); return c.type != Json::Object || (on && !on->BoolOr(true)); }), v.arr.end()); for (auto& c : v.arr) OnlyLooks(c, depth + 1); }
+        if (keep) i++; else o.obj.erase(o.obj.begin() + i);
+    }
+}
+// What hangs on the bones of this machine's player. The others make the same figure from a prefab, which knows nothing of what was picked up or put away since.
+void NetSession::Hold(Scene& s, bool tell) {
+    auto* p = s.Find(self); if (!p || p->destroyed) return; std::vector<GameObject*> all;
+    const std::function<void(GameObject&)> look = [&](GameObject& g) { for (auto& c : g.children) { if (c->destroyed || !c->active) continue; auto* b = c->Get<BoneAttachment>(); if (!b || !b->enabled) look(*c); else if (b->ready && !NetIdOf(*c)) all.push_back(c.get()); } }; look(*p);      // what has a NetworkObject is shown by that
+    std::map<uint64_t, Affine4> now2; for (auto* o : all) { auto i = homes.find(o->id); now2[o->id] = i != homes.end() ? i->second : o->Get<BoneAttachment>()->home; } homes = std::move(now2); if (!tell) return;        // as it was at first: scripts may turn it with every frame
+    std::string sign = "#"; for (auto* o : all) { auto* b = o->Get<BoneAttachment>(); sign += std::to_string(o->id) + "/" + std::to_string(b->bone) + "/" + b->other + ";"; } if (sign == holding) return; holding = sign;
+    Json list = Json::MakeArray(); size_t size = 0; for (auto* o : all) {
+        auto* b = o->Get<BoneAttachment>(); Json one = Json::MakeObject(), home = Json::MakeArray(), body = Scene::SaveObject(*o); OnlyLooks(body); const Affine4& h = homes[o->id]; for (int c = 0; c < 5; c++) for (int i = 0; i < 4; i++) home.arr.push_back((double)(c < 4 ? h.m.Col(c)[i] : h.t[i]));
+        one.Set("bone", (double)b->bone); one.Set("other", b->other); one.Set("home", std::move(home)); one.Set("object", std::move(body)); const size_t n = one.Dump().size(); if (list.arr.size() >= 16 || size + n > 100000) { LOG_WARN("The other players cannot see '%s' on a bone of your player: it has too many parts", o->name.c_str()); continue; } size += n; list.arr.push_back(std::move(one));
+    }
+    holds[me] = list.Dump(); Writer w(Holds); w.U8(me); w.I32(generation); w.Str(holds[me]); All(w.b, 0, true);
+}
+void NetSession::Show(Scene& s, Shared& x, GameObject& figure, const std::string& text) {
+    const bool first = x.shown.empty(); x.shown = text; Json list; std::string e; if (!Json::Parse(text, list, e) || list.type != Json::Array) return;
+    GameObject* body = nullptr; const std::function<void(GameObject&)> find = [&](GameObject& g) { if (!body && !g.destroyed && BonesOf(g)) body = &g; for (auto& c : g.children) if (!body) find(*c); }; find(figure); if (!body) return;
+    auto name = [](const Json& j) { auto* n = j.Find("name"); return n ? n->StringOr("") : std::string(); }; auto bone = [](const Json& j) { auto* b = j.Find("bone"); return std::clamp((int)(b ? b->FloatOr(0) : 0), 0, Human::Count - 1); };
+    if (first) {            // the prefab has the same things: they stay as they are
+        size_t same = 0, n = 0; for (auto& j : list.arr) { auto* o = n < x.held.size() ? s.Find(x.held[n]) : nullptr; auto *b = o && !o->destroyed ? o->Get<BoneAttachment>() : nullptr; auto *data = j.Find("object"), *other = j.Find("other"); n++; same += b && data && name(*data) == o->name && bone(j) == b->bone && (other ? other->StringOr("") : "") == b->other; }
+        if (same == list.arr.size() && same == x.held.size()) return;
+    }
+    for (uint64_t id : x.held) if (auto* o = s.Find(id)) s.Destroy(*o); x.held.clear(); std::vector<GameObject*> theirs; for (auto& c : body->children) if (!c->destroyed && c->Get<BoneAttachment>()) theirs.push_back(c.get());
+    for (auto& j : list.arr) {
+        if (x.held.size() >= 16) break; auto *data = j.Find("object"), *home = j.Find("home"), *other = j.Find("other"); if (!data || data->type != Json::Object || !home || home->arr.size() != 20) continue; const int at = bone(j);
+        bool taken = false; for (auto* o : theirs) taken |= o->Get<BoneAttachment>()->bone == at; if (taken) continue;        // a script of the project takes care of that hand
+        Affine4 h; bool good = true; for (int i = 0; i < 20; i++) { const double v = home->arr[i].num; good &= std::fabs(v) < 1e5; if (i < 16) h.m[i % 4][i / 4] = (float)v; else h.t[i - 16] = (float)v; } if (!good) continue;
+        Json looks = *data; OnlyLooks(looks); auto* o = s.Instantiate(looks, body); if (!o) continue; auto* b = o->Add<BoneAttachment>(); b->bone = at; b->other = other ? other->StringOr("") : ""; b->home = h; b->started = b->ready = true; x.held.push_back(o->id);
+    }
 }
 
 // ---------------------------------------------------------------- scenes
 
 void NetSession::Loaded(Scene& s) {                 // the scene on this machine was replaced
-    loads = s.loads; shared.clear(); byObject.clear(); gone.clear(); clocks.clear(); told.clear(); self = 0; placed = false; lastTouch = now; mySelf = {};
+    loads = s.loads; shared.clear(); byObject.clear(); gone.clear(); clocks.clear(); told.clear(); holds.clear(); homes.clear(); holding.clear(); self = 0; placed = false; lastTouch = now; mySelf = {};
     if (IsHost()) { generation++; Writer w(SceneIs); w.I32(generation); w.Str(s.file); for (auto& p : peers) if (p.id) Out(p, w.b); }
     else if (asked >= 0 && s.file == wanted) { generation = asked; asked = -1; Writer w(Ready); w.I32(generation); All(w.b); }
 }
@@ -196,6 +237,7 @@ void NetSession::Snapshot(Scene& s, Peer& p) {
         Writer w(States); w.U8(who); w.I32(generation); w.D(who == 1 ? now : clocks.count(who) ? now - clocks[who].offset : now); w.I32(1); w.U64(id); w.U8((q.active ? 1 : 0) | 2 | (player ? 4 : 0) | (q.solid ? 0 : 8)); w.V(q.pos); w.R(q.rot); w.V(q.scale); if (player) { w.V(q.lookPos); w.R(q.look); } Out(p, w.b);
         if (auto t = told.find(id); t != told.end() && !t->second.last.empty()) { Writer m(Moves); m.U8(who); m.I32(generation); m.U64(id); m.Str(t->second.last); Out(p, m.b); }
     }
+    for (auto& [who, text] : holds) if (who != p.id) { Writer m(Holds); m.U8(who); m.I32(generation); m.Str(text); Out(p, m.b); }
 }
 bool NetSession::Redirect(Scene&, const std::string& scene) {      // only the host changes the scene, for everyone
     if (IsHost() || state != Running) return false; Writer w(AskScene); w.Str(scene); All(w.b); return true;
@@ -213,7 +255,7 @@ void NetSession::Set(Scene& s, const std::string& name, const Json& value) {
 }
 void NetSession::Drop(Scene& s, size_t n, std::string why) {        // (a copy: the text may belong to the link that goes away)
     const int id = peers[n].id; peers[n].link->Close(); peers.erase(peers.begin() + n); if (!id) return; auto who = Find(id); LOG_INFO("%s left%s%s", who ? who->name.c_str() : "A player", why.empty() ? "" : ": ", why.c_str());
-    players.erase(std::remove_if(players.begin(), players.end(), [&](auto& p) { return p.id == id; }), players.end()); clocks.erase(id); Forget(s, kPlayer | (uint64_t)id, true);
+    players.erase(std::remove_if(players.begin(), players.end(), [&](auto& p) { return p.id == id; }), players.end()); clocks.erase(id); holds.erase(id); Forget(s, kPlayer | (uint64_t)id, true);
     for (auto& [k, x] : shared) if (x.owner == id) { x.owner = 1; x.taken = now; x.samples.clear(); x.everSent = false; if (auto* o = s.Find(x.object)) if (auto* b = o->Get<Rigidbody>()) b->remote = false; Writer w(Owner); w.I32(generation); w.U64(k); w.I32(1); All(w.b, 0, true); }
     Writer w(Left); w.U8(id); All(w.b); Fire(s, "player_left", id);
 }
@@ -235,7 +277,7 @@ void NetSession::Handle(Scene& s, Peer& from, const std::string& m) {
     }
     case Refused: if (!relay) End(r.Str(256)); break;
     case Joined: { if (relay) return bad(); const int id = r.U8(); const std::string name = CleanName(r.Str(256)); if (!r.ok || Find(id)) return; players.push_back({ id, name, 0 }); std::sort(players.begin(), players.end(), [](auto& a, auto& b) { return a.id < b.id; }); Fire(s, "player_joined", id); break; }
-    case Left: { if (relay) return bad(); const int id = r.U8(); players.erase(std::remove_if(players.begin(), players.end(), [&](auto& p) { return p.id == id; }), players.end()); clocks.erase(id); Forget(s, kPlayer | (uint64_t)id, true); Fire(s, "player_left", id); break; }
+    case Left: { if (relay) return bad(); const int id = r.U8(); players.erase(std::remove_if(players.begin(), players.end(), [&](auto& p) { return p.id == id; }), players.end()); clocks.erase(id); holds.erase(id); Forget(s, kPlayer | (uint64_t)id, true); Fire(s, "player_left", id); break; }
     case SceneIs: { if (relay) return bad(); const int g = r.I32(); const std::string n = r.Str(256); if (!r.ok || !Assets::SafeName(n)) return bad(); asked = g; wanted = n; waiting = now; s.nextScene = n; generation = -1; break; }
     case AskScene: { const std::string n = r.Str(256); if (relay && r.ok && Assets::SafeName(n)) s.LoadScene(n); break; }
     case Ready: { const int g = r.I32(); if (relay && g == generation) { from.scene = g; Snapshot(s, from); } break; }
@@ -274,6 +316,10 @@ void NetSession::Handle(Scene& s, Peer& from, const std::string& m) {
         int who = r.U8(); if (relay) who = from.id; const int g = r.I32(); const uint64_t id = r.U64(); const std::string t = r.Str(1 << 14); if (!r.ok || ((id & kPlayer) && id != (kPlayer | (uint64_t)who))) return bad(); if (g != generation || who == me || !Find(who)) return;
         if (!(id & kPlayer)) if (auto i = shared.find(id); i == shared.end() || i->second.owner != who) return; auto& x = told[id]; x.last = t; x.next.push_back({ now + delay, t }); if (x.next.size() > 16) x.next.pop_front(); if (relay) { std::string copy = m; copy[1] = (char)who; All(copy, from.id, true); } break;
     }
+    case Holds: {
+        int who = r.U8(); if (relay) who = from.id; const int g = r.I32(); const std::string t = r.Str(1 << 17); if (!r.ok) return bad(); if (g != generation || who == me || !Find(who)) return;
+        holds[who] = t; if (relay) { std::string copy = m; copy[1] = (char)who; All(copy, from.id, true); } break;
+    }
     default: bad();
     }
 }
@@ -303,7 +349,7 @@ void NetSession::Apply(Scene& s) {
         auto* o = s.Find(x.object); if (!o || o->destroyed) { if (id & kPlayer) lost.push_back(id); continue; } auto* b = o->Get<Rigidbody>(); const bool mine = x.owner == me; if (b) b->remote = !mine; if (mine) { if (x.led) { x.led = false; if (auto* a = Figure(*o)) a->run.led = false; } continue; }
         if (auto t = told.find(id); t != told.end()) for (auto& next = t->second.next; !next.empty() && next.front().first <= now; next.pop_front()) if (auto* a = Figure(*o)) { a->Follow(next.front().second); x.led = true; }
         Pose p; auto c = clocks.find(x.owner); if (b) { b->velocity = {}; b->angular = {}; } if (!At(x, now - (c == clocks.end() ? 0 : c->second.offset) - delay, p)) continue; o->active = p.active; o->SetWorldPosition(p.pos); o->SetWorldRotation(p.rot); o->transform.scale = p.scale;
-        if (!(id & kPlayer)) continue;
+        if (!(id & kPlayer)) continue; if (auto h = holds.find(x.owner); h != holds.end() && h->second != x.shown) Show(s, x, *o, h->second);
         // The start spot may say at which W this player is seen.
         if (auto* at = x.owner > 0 && x.owner <= (int)spots.size() ? s.Find(spots[x.owner - 1]) : nullptr) if (auto* spot = at->Get<StartSpot>()) { p.active &= spot->Shows(eyeW, p.pos.w, o->wholeFrom, o->wholeTo); o->whole = spot->seenBy != StartSpot::WhereItIs; o->active = p.active; }
         if (auto* k = o->Get<Collider>()) k->enabled = p.solid; for (auto& k : o->children) if (k->name == "Look") { k->SetWorldPosition(p.lookPos - p.look.Col(1) * 0.02f); k->SetWorldRotation(p.look); }
@@ -312,7 +358,7 @@ void NetSession::Apply(Scene& s) {
     for (uint64_t id : lost) Forget(s, id, false);
 }
 void NetSession::End(Scene& s, float) {
-    if (state != Running || !placed) return; Register(s); Touches(s); Apply(s); if (players.size() < 2 || now - lastSend < kRate * 0.99) return; lastSend = now;
+    if (state != Running || !placed) return; Register(s); Touches(s); Apply(s); Hold(s, false); if (players.size() < 2 || now - lastSend < kRate * 0.99) return; lastSend = now; Hold(s, true);
     Writer w(States); w.U8(me); w.I32(generation); w.D(now); const size_t at = w.b.size(); w.I32(0); int n = 0;
     auto put = [&](uint64_t id, const Pose& p, Shared& x, bool player) {
         if (x.everSent && p.active == x.sent.active && p.solid == x.sent.solid && Length(p.pos - x.sent.pos) < 0.001f && Same(p.rot, x.sent.rot) && Length(p.scale - x.sent.scale) < 0.0005f && (!player || (Length(p.lookPos - x.sent.lookPos) < 0.001f && Same(p.look, x.sent.look)))) return;

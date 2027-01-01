@@ -16,6 +16,7 @@ struct LuaScript : Component {
     void Update(Scene&, float dt) override;
     void OnCollision(Scene&, GameObject& other) override;
     void OnCollisionEnd(Scene&, GameObject& other) override;
+    void OnTrigger(Scene&, GameObject& other) override; void OnTriggerEnd(Scene&, GameObject& other) override;
     void OnAnimationEnd(Scene&, const std::string& clip) override;
     void OnInput(Scene&, const InputEvent& e) override;
     bool RunsPaused() const override { return true; }
@@ -31,7 +32,7 @@ struct LuaScript : Component {
     bool Call(int args);                       // runs the function on the Lua stack; an error is logged and stops this script
 private:
     void Release();
-    void CallWithObject(Scene&, const char* function, GameObject& other);
+    bool CallWithObject(Scene&, const char* function, GameObject& other);
 };
 
 struct ScriptInfo { bool ok = false; std::string error; int line = 0; std::vector<ScriptProperty> properties; };
