@@ -41,7 +41,7 @@ struct Coin : Behaviour {
 SCRIPT(Coin)
 ```
 
-`SCRIPT(Coin)` makes it a component with that name. `owner` is the object it is on.
+`SCRIPT(Coin)` makes it a component with that name. `owner` is the object it is on. Every component has it, and so has a transform: `collider->owner`, `hit.object->transform.owner`.
 
 ## Fields
 
@@ -57,8 +57,8 @@ Everything in `Reflect` appears in the Inspector, is saved with the scene and ca
 | `v.Color("Color", c)` | A color, a `Vec4` |
 | `v.Enum("Mode", i, names, 3)` | A choice; `names` is an array of texts, `i` an `int` |
 | `v.PrefabRef("Bullet", p)` | A prefab, a `Prefab`: drag one onto the field. Then `p.Spawn(scene, place)`, or `p.Spawn(scene, place, rotation)` |
-| `v.ComponentRef("Body", r)` | A component of any object, a `Ref<Rigidbody>`: drag the object onto the field, or choose it. See [References](#references) |
-| `v.ObjectRef("Door", r)` | An object, a `Ref<GameObject>` |
+| `v.ComponentRef("Body", r)` | A component of any object, a `Ref<Rigidbody>`: drag the object or a prefab onto the field, or choose it. See [References](#references) |
+| `v.ObjectRef("Door", r)` | An object or a prefab, a `Ref<GameObject>` |
 | `v.TextureRef("Image", s)` | An image. Also `SceneRef`, `SoundRef`, `MaterialRef`, `MeshRef` and `ScriptRef` |
 
 When a field gets another name, the values that scenes have under the old one are lost.
@@ -102,10 +102,11 @@ SCRIPT(Opener)
 - **Ask with `if (barrier)`** before you use it. It is empty when nothing is chosen, and again once the object or the component is gone. Using an empty one stops the script with a message.
 - **Names do not matter.** The object can get another name, and several can have the same one.
 - **Copies and prefabs:** a reference to something inside the copied group or prefab leads to the same part of the copy. A prefab cannot refer to objects of a scene, so such a reference only stays on the copy where you chose it.
+- **Prefabs:** you can also drag a prefab from the Project panel onto the field. The reference then leads to the original. It is not in the scene and nothing runs on it, but you can read it, and `scene.SpawnPrefab(door, position)` makes copies, as it does of an object. For a `Ref<Rigidbody>` and the like the topmost object of the prefab needs that component; copy it with `scene.SpawnPrefab(*body->owner, position)`.
 - `barrier.Get()` is the pointer itself: `if (auto* c = barrier.Get())`.
 - For a script of your own, such as `Ref<Player>`, write `struct Player;` in the header and `#include "Player.h"` in the .cpp file.
 
-In Lua, `object:get("Opener", "Lamp")` gives the object that has the component, or nil, and `object:set("Opener", "Lamp", other)` sets it.
+In Lua, `object:get("Opener", "Lamp")` gives the object that has the component, the name of a prefab, or nil, and `object:set("Opener", "Lamp", other)` sets it.
 
 ## The object and its place
 
@@ -196,7 +197,7 @@ struct Turret : Behaviour {
 SCRIPT(Turret)
 ```
 
-`object->Remove(*light)` takes a component away at the end of the frame, and `scene.Reparent(object, &other)` puts an object below another one. An object can have several components of a kind: go through `object->components`.
+`object->Remove(*light)` takes a component away at the end of the frame. `object->SetParent(&other)` puts an object below another one, and it stays where it is in the world, with its size. With `object->SetParent(&other, false)` its `transform` stays the same and counts from the new parent, so that it jumps there. `object->SetParent(nullptr)` takes it out again. What is held like that, such as a weapon, should have a kinematic Rigidbody or none, or physics moves it away. An object can have several components of a kind: go through `object->components`.
 
 Keep the `id` of an object from one frame to the next, not a pointer: objects can disappear. A field of the type `Prefab` refers to a prefab: you choose it in the Inspector, and it follows when the prefab is renamed in the Project panel. `bullet.Spawn(scene, place)` makes a copy, `if (bullet)` tells whether one is chosen, and `Spawn` gives null if none is. `scene.SpawnPrefab("Enemy", place)` does the same with a name. Instead of the name you can give an object, `scene.SpawnPrefab(*object, place)`: then the copy is like that object is now. A rotation can follow as the third value, such as `owner->WorldRotation()`.
 

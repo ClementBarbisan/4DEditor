@@ -52,9 +52,11 @@ struct Prefab {
 // What Ref<T> below keeps: the object by its number, so that it may get another name, and which of its components of that kind.
 struct RefBase {
     uint64_t object = 0; int number = 0;       // 0: none; number: 0 for the first one
+    std::string prefab;                        // or a prefab, by its name. Then it refers to the original: it is not in the scene and nothing runs on it, but it can be read, and SpawnPrefab makes copies of it
     mutable const Component* seen = nullptr;   // the one that was found last. Only compared, as it may be gone
     using Finder = Component* (*)(const GameObject&, int);
     GameObject* Target() const;                // in the scene that runs; null if there is none, or it was destroyed
+    void To(const GameObject& o);              // refers to this one from now on
 };
 template <class T> struct Ref;
 
@@ -125,10 +127,14 @@ struct ComponentRegistrar { ComponentRegistrar(const char* name, const char* cat
     const char* T::TypeName() const { return #T; } \
     static ComponentRegistrar s_register_##T(#T, CATEGORY, [] { return std::unique_ptr<Component>(new T()); })
 
+struct GameObject;
 struct Transform4 {
     Vec4 position;
     Mat4 rotation;             // orthonormal
     Vec4 scale{ 1, 1, 1, 1 };
+    GameObject* owner = nullptr;                // the object that it belongs to; null for one that stands for itself, such as a copy in a variable
+    Transform4() = default; Transform4(const Transform4& t) : position(t.position), rotation(t.rotation), scale(t.scale) {}
+    Transform4& operator=(const Transform4& t) { position = t.position; rotation = t.rotation; scale = t.scale; return *this; }     // the owner stays
     Affine4 Local() const { return { rotation * Diagonal(scale), position }; }
     // Where its axes point, relative to the parent as everything here. GameObject has the same for the world.
     Vec4 Right() const { return rotation.Col(0); } Vec4 Up() const { return rotation.Col(1); } Vec4 Forward() const { return rotation.Col(2); } Vec4 Ana() const { return rotation.Col(3); }
@@ -137,6 +143,7 @@ struct Transform4 {
 };
 
 struct GameObject {
+    GameObject() { transform.owner = this; } GameObject(const GameObject&) = delete; GameObject& operator=(const GameObject&) = delete;
     uint64_t id = 0;
     std::string name = "GameObject";
     std::string tag;                           // what kind of thing it is, "Enemy". Several objects can have the same; case does not matter. See Scene::FindWithTag, and MainCamera below
@@ -162,6 +169,9 @@ struct GameObject {
     // Where its right side, its top, its front and its fourth direction point in the scene.
     Vec4 Right() const { return WorldRotation().Col(0); } Vec4 Up() const { return WorldRotation().Col(1); } Vec4 Forward() const { return WorldRotation().Col(2); } Vec4 Ana() const { return WorldRotation().Col(3); }
     void SetUp(const Vec4& d) { SetWorldRotation(RotateTowards(Up(), d) * WorldRotation()); } void SetForward(const Vec4& d) { if (Length(d) > 1e-6f) SetWorldRotation(d.AsForward()); }     // see Transform4
+    // Puts it below another object, or with nullptr at the top of the scene. keepPlace: it stays where it is in the world, with its rotation and size. Without, its
+    // transform stays as it is and counts from the new parent, so that it jumps there: with transform.position = {} it is exactly at the parent. False if it cannot be.
+    bool SetParent(GameObject* newParent, bool keepPlace = true);
     void Move(const Vec4& by) { SetWorldPosition(WorldPosition() + by); }
     void Rotate(int plane, float degrees) { transform.rotation = Orthonormalize(transform.rotation * RotatePlane(plane, degrees * kDeg)); }       // around itself, in one of its own planes: XY, XW, ...
     bool IsActiveInHierarchy() const; FORMERLY("IsActiveInHierarchy") bool ActiveInHierarchy() const { return IsActiveInHierarchy(); }
@@ -250,8 +260,13 @@ public:
     GameObject* SpawnPrefab(const std::string& prefab, const Vec4& position, const Mat4& rotation);
     GameObject* SpawnPrefab(const GameObject& original, const Vec4& position);        // a copy of an object as it is now, with everything below it. It is on, also when the original is off
     GameObject* SpawnPrefab(const GameObject& original, const Vec4& position, const Mat4& rotation);
-    void Destroy(GameObject& o) { o.destroyed = true; }
+    // For a Ref<GameObject>, which may refer to an object or to a prefab. Null, with a warning, if it is empty.
+    GameObject* SpawnPrefab(const GameObject* original, const Vec4& position); GameObject* SpawnPrefab(const GameObject* original, const Vec4& position, const Mat4& rotation);
+    GameObject* Original(const std::string& prefab) const;            // what references to a prefab lead to; null if there is no such prefab
+    const std::string* IsOriginal(const GameObject& o) const;         // its name, if o belongs to one
+    void Destroy(GameObject& o);
     void FlushDestroyed();
+    bool SetParent(GameObject& o, GameObject* newParent, bool keepPlace = true);      // see GameObject::SetParent
     bool Reparent(GameObject& o, GameObject* newParent);              // keeps the world position and rotation
 
     // Switches to another scene, by file name without extension, once the current frame is finished.
@@ -271,6 +286,7 @@ public:
 
 private:
     uint64_t nextId = 1, firstMade = 1;
+    mutable std::map<std::string, std::unique_ptr<Scene>> originals;       // prefabs that references lead to
     mutable std::unordered_map<uint64_t, GameObject*> index; mutable bool indexStale = true;   // for Find(id)
     std::unique_ptr<GameObject> ReadObject(const Json& j, bool keepIds);
     struct Native {      // what C++ components asked for
@@ -284,7 +300,7 @@ private:
 // in the Inspector. Scripts set it like a pointer, body = other.Get<Rigidbody>(), and use it like one. It is null again once the thing is gone, so it never dangles.
 template <class T> struct Ref : RefBase {
     Ref() = default; Ref(std::nullptr_t) {}
-    Ref(T* t) { if (!t || !t->owner) return; object = t->owner->id; seen = t; for (auto& c : t->owner->components) { if (c.get() == seen) break; if (!c->removed && dynamic_cast<T*>(c.get())) number++; } }
+    Ref(T* t) { if (!t || !t->owner) return; To(*t->owner); seen = t; for (auto& c : t->owner->components) { if (c.get() == seen) break; if (!c->removed && dynamic_cast<T*>(c.get())) number++; } }
     T* Get() const {
         auto* o = Target(); int n = number; if (!o) return nullptr;
         for (auto& c : o->components) if (!c->removed) if (auto* t = dynamic_cast<T*>(c.get())) if (seen ? c.get() == seen : n-- == 0) { seen = c.get(); return t; }
@@ -297,7 +313,7 @@ template <class T> struct Ref : RefBase {
     static constexpr Finder kFind = &Ref::Find;
 };
 template <> struct Ref<GameObject> : RefBase {
-    Ref() = default; Ref(std::nullptr_t) {} Ref(GameObject* o) { if (o) object = o->id; } Ref(GameObject& o) { object = o.id; }
+    Ref() = default; Ref(std::nullptr_t) {} Ref(GameObject* o) { if (o) To(*o); } Ref(GameObject& o) { To(o); }
     GameObject* Get() const { return Target(); } operator GameObject*() const { return Target(); }
     GameObject* operator->() const { auto* o = Target(); if (!o) throw std::runtime_error("a reference to an object is empty: none is chosen, or it is gone. Ask with if (...) first"); return o; }
     static const char* Type() { return "GameObject"; }

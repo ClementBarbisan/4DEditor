@@ -1,5 +1,6 @@
 // 4D rigid body simulation: hyperspheres, oriented hyperboxes, convex shapes and the terrain heightfield.
 #pragma once
+#include <functional>
 #include "Components.h"
 #include <set>
 #include <unordered_map>

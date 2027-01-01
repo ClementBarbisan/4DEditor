@@ -85,9 +85,9 @@ void AddHands(Scene& s, GameObject& camera) {
 // Lifts the player onto a ledge that stops it. In the slice that is a step of a stair, along W the edge of a floor that starts somewhere else.
 void PlayerController::StepUp(const Scene& s, Rigidbody& rb, const Vec4& went, float dt) {
     climb -= dt; hangs = !rb.grounded && std::fabs(rb.velocity.y) < 0.5f ? hangs + dt : 0; auto* c = owner->Get<Collider>(); if (stepHeight <= 0 || dt <= 0 || !c || !c->enabled || c->isTrigger || (!rb.grounded && climb <= 0 && hangs < 0.1f)       /* a round or tapering body can rest on the edge */) return;
-    const Vec4 pos = owner->WorldPosition(); const Affine4 world = owner->World(); const Mesh4D* mesh = nullptr; if (c->shape == Collider::Convex) if (auto* r = owner->Get<MeshRenderer>()) mesh = r->Shape();
+    const Vec4 pos = c->Middle(); const Affine4 world = owner->World(); const Mesh4D* mesh = nullptr; if (c->shape == Collider::Convex) if (auto* r = owner->Get<MeshRenderer>()) mesh = r->Shape();
     auto extent = [&](const Vec4& n) {           // how far the collider goes in this direction
-        float e = 0; if (mesh) { for (auto& v : mesh->verts) e = std::max(e, Dot(world.Point(v.p) - pos, n)); return e; } if (c->shape == Collider::Hyperbox) { for (int i = 0; i < 4; i++) e += std::fabs(Dot(world.m.Col(i), n)) * c->size[i] * 0.5f; return e; }
+        float e = 0; if (mesh) { for (auto& v : mesh->verts) e = std::max(e, Dot(world.m * v.p, n)); return e; } if (c->shape == Collider::Hyperbox) { for (int i = 0; i < 4; i++) e += std::fabs(Dot(world.m.Col(i), n)) * c->size[i] * 0.5f; return e; }
         for (int i = 0; i < 4; i++) e = std::max(e, Length(world.m.Col(i))); return e * c->radius; };
     for (const Vec4& want : { wanted, Vec4(0, 0, 0, wanted.w) }) {
         const float fast = Length(want); if (fast < 0.3f || Dot(went, want) > 0.5f * fast * fast * dt) continue; const Vec4 ahead = want * (1 / fast); const float foot = pos.y - extent(-Axis(1)), reach = extent(ahead) + 0.12f;

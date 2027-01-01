@@ -44,7 +44,7 @@ std::vector<UIRadar::Mark> UIRadar::Marks(const Scene& s) const {
     Vec4 ahead4 = view.basis.Col(2); ahead4 -= up * Dot(ahead4, up); ahead4 -= ana * Dot(ahead4, ana); if (Dot(ahead4, ahead4) < 1e-4f) ahead4 = view.basis.Col(1) - up * Dot(view.basis.Col(1), up); if (Dot(ahead4, ahead4) < 1e-6f) return r; ahead4 = Normalize(ahead4); const Vec4 right = view.basis.Col(0);
     s.ForEach([&](GameObject& o) {
         auto* c = o.Get<Collider>(); if (!c || !c->enabled || c->shape == Collider::Terrain || !o.IsActiveInHierarchy() || (!layers.empty() && !Collider::Listed(layers, c->layer))) return;
-        const Affine4 at = o.World(); const Vec4 d = at.t - view.pos; Vec4 half = c->size / 2; auto* m = o.Get<MeshRenderer>(); if (c->shape == Collider::Convex && m) if (auto* mesh = GetMesh(m->mesh)) half = mesh->halfExtent * c->size;
+        const Affine4 at = o.World(); const Vec4 d = c->Middle() - view.pos; Vec4 half = c->size / 2; auto* m = o.Get<MeshRenderer>(); if (c->shape == Collider::Convex && m) if (auto* mesh = GetMesh(m->mesh)) half = mesh->halfExtent * c->size;
         auto reach = [&](const Vec4& n) { float e = 0, big = 0; for (int i = 0; i < 4; i++) { e += std::fabs(half[i] * Dot(at.m.Col(i), n)); big = std::max(big, Length(at.m.Col(i))); } return c->shape == Collider::Hypersphere ? c->radius * big : e; };
         const float w = Dot(d, ana), f = Dot(d, ahead4), rw = reach(ana), rf = reach(ahead4); Mark k{ w - rw, w + rw, f - rf, f + rf, 1, m ? m->Look().color : Vec4(0.8f, 0.8f, 0.85f, 1), &o, &o == me || o.IsDescendantOf(me) };
         if (o.whole || o.WholeSource()) { const auto* x = o.WholeSource(); k.w0 += x->wholeFrom; k.w1 += x->wholeTo; }       // where it is seen, it is

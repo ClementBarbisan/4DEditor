@@ -37,7 +37,7 @@ struct SaveVisitor : Visitor {
     void MeshRef(const char* n, std::string& v) override { j.Set(n, v); }
     void SceneRef(const char* n, std::string& v) override { j.Set(n, v); }
     void ScriptRef(const char* n, std::string& v) override { j.Set(n, v); }
-    void Linked(const char* n, RefBase& r, const char*, RefBase::Finder) override { Json o = Json::MakeObject(); o.Set("ref", r.object ? std::to_string(r.object) : ""); if (r.object && r.number) o.Set("number", r.number); j.Set(n, std::move(o)); }
+    void Linked(const char* n, RefBase& r, const char*, RefBase::Finder) override { Json o = Json::MakeObject(); o.Set("ref", r.object ? std::to_string(r.object) : ""); if ((r.object || !r.prefab.empty()) && r.number) o.Set("number", r.number); if (!r.prefab.empty()) o.Set("prefab", r.prefab); j.Set(n, std::move(o)); }
     void Properties(std::vector<ScriptProperty>& v) override {
         Json a = Json::MakeArray();
         for (auto& p : v) {
@@ -66,7 +66,7 @@ struct LoadVisitor : Visitor {  // missing fields keep their defaults, so old fi
     void MeshRef(const char* n, std::string& v) override { Text(n, v); }
     void SceneRef(const char* n, std::string& v) override { Text(n, v); }
     void ScriptRef(const char* n, std::string& v) override { Text(n, v); }
-    void Linked(const char* n, RefBase& r, const char*, RefBase::Finder) override { auto* f = j.Find(n); if (!f || !f->Find("ref")) return; r.object = References::Id(*f->Find("ref")); auto* k = f->Find("number"); r.number = k ? std::max((int)k->FloatOr(0), 0) : 0; r.seen = nullptr; }
+    void Linked(const char* n, RefBase& r, const char*, RefBase::Finder) override { auto* f = j.Find(n); if (!f || !f->Find("ref")) return; r.object = References::Id(*f->Find("ref")); auto* p = f->Find("prefab"); r.prefab = p && !r.object ? p->StringOr("") : ""; auto* k = f->Find("number"); r.number = k ? std::max((int)k->FloatOr(0), 0) : 0; r.seen = nullptr; }
     void Properties(std::vector<ScriptProperty>& v) override {
         auto* a = j.Find("Properties"); if (!a) return;
         v.clear();
@@ -93,6 +93,7 @@ struct RefVisitor : Visitor {
     void Text(const char*, std::string&) override {}
     void SoundRef(const char*, std::string& v) override { if (!v.empty()) refs.sounds.push_back(v); }
     void PrefabRef(const char*, std::string& v) override { if (!v.empty()) refs.prefabs.push_back(v); }
+    void Linked(const char*, RefBase& r, const char*, RefBase::Finder) override { if (!r.prefab.empty()) refs.prefabs.push_back(r.prefab); }
     void StatesRef(const char*, std::string& v) override { if (!v.empty()) refs.states.push_back(v); }
     void ClipRef(const char*, std::string& v, bool model) override { if (v.empty()) return; if (!model) refs.animations.push_back(v); else if (const size_t at = v.rfind('/'); at != std::string::npos && v.compare(0, 9, "Humanoid/")) refs.meshes.push_back(v.substr(0, at)); }      // "Robot/Dance" belongs to the model Robot
     void MeshRef(const char*, std::string& v) override { if (!v.empty()) refs.meshes.push_back(v); }
@@ -174,7 +175,17 @@ GameObject* Scene::Find(uint64_t id) const {
     auto it = index.find(id);
     return it == index.end() ? nullptr : it->second;
 }
-GameObject* RefBase::Target() const { auto* s = object ? Scene::Current() : nullptr; auto* o = s ? s->Find(object) : nullptr; return o && !o->destroyed ? o : nullptr; }
+void RefBase::To(const GameObject& o) { const auto* s = Scene::Current(); const std::string* p = s ? s->IsOriginal(o) : nullptr; object = p ? 0 : o.id; prefab = p ? *p : ""; number = 0; seen = nullptr; }
+GameObject* Scene::Original(const std::string& name) const {
+    auto i = originals.find(name); if (i == originals.end()) {
+        std::string text, error; Json j; i = originals.emplace(name, nullptr).first;
+        if (!Assets::SafeName(name) || !ReadTextFile(Assets::Root() + "/prefabs/" + name + ".prefab4d", text) || !Json::Parse(text, j, error)) LOG_ERROR("There is no prefab named '%s'", name.c_str()); else { i->second = std::make_unique<Scene>(); i->second->Instantiate(j); }
+    }
+    return i->second && !i->second->roots.empty() ? i->second->roots[0].get() : nullptr;
+}
+const std::string* Scene::IsOriginal(const GameObject& o) const { if (originals.empty()) return nullptr; const GameObject* top = &o; while (top->parent) top = top->parent; for (auto& [name, s] : originals) if (s && !s->roots.empty() && s->roots[0].get() == top) return &name; return nullptr; }
+void Scene::Destroy(GameObject& o) { if (auto* p = IsOriginal(o)) { LOG_WARN("The prefab '%s' itself cannot be destroyed, only the copies that SpawnPrefab makes of it", p->c_str()); return; } o.destroyed = true; }
+GameObject* RefBase::Target() const { if (!prefab.empty()) { auto* now = Scene::Current(); return now ? now->Original(prefab) : nullptr; } auto* s = object ? Scene::Current() : nullptr; auto* o = s ? s->Find(object) : nullptr; return o && !o->destroyed ? o : nullptr; }
 uint64_t References::Id(const Json& j) { const uint64_t id = j.type == Json::String ? strtoull(j.str.c_str(), nullptr, 10) : 0; return id < (1ull << 53) ? id : 0; }
 void References::Each(Json& object, bool below, const std::function<void(Json&)>& f) {
     for (auto& [key, v] : object.obj) {
@@ -219,6 +230,13 @@ GameObject* Scene::FindNear(const GameObject& from, const std::string& name) con
     if (name.empty()) return nullptr;
     if (auto* r = below(from)) return r; for (auto* p = from.parent; p; p = p->parent) { if (p->name == name && !p->destroyed) return p; if (auto* r = below(*p)) return r; }
     GameObject* r = nullptr; ForEach([&](GameObject& o) { if (!r && &o != &from && !o.destroyed && o.name == name) r = &o; }); return r;
+}
+bool GameObject::SetParent(GameObject* p, bool keepPlace) { auto* s = Scene::Current(); if (!s || s->Find(id) != this) { LOG_WARN("SetParent: '%s' is not in the scene that runs", name.c_str()); return false; } return s->SetParent(*this, p, keepPlace); }
+bool Scene::SetParent(GameObject& o, GameObject* p, bool keepPlace) {
+    if (p == o.parent) return true; auto no = [&](const char* why) { LOG_WARN("SetParent: '%s' %s", o.name.c_str(), why); return false; };
+    if (p && (p == &o || p->IsDescendantOf(&o))) return no("cannot be below itself"); if (IsOriginal(o) || (p && Find(p->id) != p)) return no("and its parent have to be in the scene, not in a prefab");
+    if (p && net && net->state == NetSession::Running && net->NetIdOf(o)) return no("is shared with other players, so it cannot have a parent");
+    const Transform4 own = o.transform; const Vec4 size = o.WorldScale(); if (!Reparent(o, p)) return false; if (keepPlace) o.SetWorldScale(size); else o.transform = own; return true;
 }
 bool Scene::Reparent(GameObject& o, GameObject* np) {
     if (np == &o || np == o.parent || (np && np->IsDescendantOf(&o))) return false;
@@ -328,6 +346,8 @@ GameObject* Scene::SpawnPrefab(const std::string& prefab, const Vec4& position) 
 GameObject* Scene::SpawnPrefab(const std::string& prefab, const Vec4& position, const Mat4& rotation) { auto* o = SpawnPrefab(prefab, position); if (o) o->SetWorldRotation(rotation); return o; }
 GameObject* Prefab::Spawn(Scene& s, const Vec4& position) const { return name.empty() ? nullptr : s.SpawnPrefab(name, position); }
 GameObject* Prefab::Spawn(Scene& s, const Vec4& position, const Mat4& rotation) const { return name.empty() ? nullptr : s.SpawnPrefab(name, position, rotation); }
+GameObject* Scene::SpawnPrefab(const GameObject* original, const Vec4& position) { if (original) return SpawnPrefab(*original, position); LOG_WARN("SpawnPrefab: nothing is chosen, so there is nothing to copy"); return nullptr; }
+GameObject* Scene::SpawnPrefab(const GameObject* original, const Vec4& position, const Mat4& rotation) { if (original) return SpawnPrefab(*original, position, rotation); LOG_WARN("SpawnPrefab: nothing is chosen, so there is nothing to copy"); return nullptr; }
 GameObject* Scene::SpawnPrefab(const GameObject& original, const Vec4& position) { return SpawnPrefab(original, position, original.WorldRotation()); }
 GameObject* Scene::SpawnPrefab(const GameObject& original, const Vec4& position, const Mat4& rotation) {
     const Vec4 size = original.WorldScale(); Json j = SaveObject(original); auto* o = Instantiate(j); o->active = true; o->transform.position = position; o->transform.rotation = Orthonormalize(rotation); o->transform.scale = size; return o;
@@ -393,7 +413,7 @@ Json Scene::Save() const {
     return j;
 }
 
-void Scene::Clear() { gizmos.clear(); Audio::Hold(this, false); Audio::StopScene(this, true, 0.05f); paused = false; speed = 1; clock = 0; native.events.clear(); native.timers.clear(); begun = false; roots.clear(); index.clear(); indexStale = true; scripts.reset(); inputs.reset(); env = {}; name = "Untitled"; nextId = firstMade = 1; time = 0; score = 0; globals.clear(); nextScene.clear(); hud.clear(); const float width = ui.width, pixels = ui.pixels; ui = {}; ui.width = width; ui.pixels = pixels; }
+void Scene::Clear() { gizmos.clear(); Audio::Hold(this, false); Audio::StopScene(this, true, 0.05f); paused = false; speed = 1; clock = 0; native.events.clear(); native.timers.clear(); begun = false; roots.clear(); originals.clear(); index.clear(); indexStale = true; scripts.reset(); inputs.reset(); env = {}; name = "Untitled"; nextId = firstMade = 1; time = 0; score = 0; globals.clear(); nextScene.clear(); hud.clear(); const float width = ui.width, pixels = ui.pixels; ui = {}; ui.width = width; ui.pixels = pixels; }
 
 void Scene::Load(const Json& j) {
     Clear();

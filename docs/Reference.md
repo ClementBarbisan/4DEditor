@@ -199,6 +199,7 @@ Different defaults of its look: **Color** 1, 1, 1, **Blend** Additive.
 | Field | Value | Default | Meaning |
 |---|---|---|---|
 | **Shape** | Choice: Hyperbox / Hypersphere / Terrain / Convex (from mesh) | Hyperbox | *Hyperbox*, *Hypersphere*, *Terrain* (the ground mesh, which never moves) or *Convex*: the shape of the object's mesh. Models may consist of several convex pieces. |
+| **Center** | vec4 | 0, 0, 0, 0 | Where its middle is, seen from the object and along its axes, multiplied by its scale. An object with a Rigidbody also has its weight there. Not for *Terrain*. The outline in the Scene view shows where it is. |
 | **Size** | vec4 | 1, 1, 1, 1 | Multiplied by the scale of the object. For all shapes except *Hypersphere*. |
 | **Radius** | Number, 0.001 to 1000 | 0.5 | For *Hypersphere*. Multiplied by the largest scale. |
 | **Friction** | Number, 0 to 2 | 0.5 | 0: slides like ice. Both objects count; if one has 0, there is none. |
@@ -735,6 +736,7 @@ The usual Lua functions and `math`, `string`, `table`, `coroutine` and `utf8` ar
 
 | Code | What it does |
 |---|---|
+| `object:set_parent(other, keep_place)` | Puts the object below `other`, or with nil at the top of the scene. It stays where it is in the world, with its rotation and size. With `keep_place` false its local position, rotation and scale stay the same instead and count from the new parent, so that it jumps there. Gives the object back. |
 | `object:move(offset)` | Moves it by a vec4. Multiply by `dt` for a steady speed. |
 | `object:rotate(plane, degrees)` | Turns it in the plane `"XY"`, `"XZ"`, `"YZ"`, `"XW"`, `"YW"` or `"ZW"`. |
 | `object:push(impulse)` | Gives it a kick, a vec4. Heavier objects react less. Needs a Rigidbody. |

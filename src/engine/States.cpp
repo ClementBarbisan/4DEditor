@@ -78,7 +78,7 @@ GameObject* Animator::Mover() const { for (GameObject* o = owner; o; o = o->pare
 static bool Stands(const Scene& s, GameObject& o) {
     auto* rb = o.Get<Rigidbody>(); if (rb && rb->enabled && !rb->kinematic && !rb->remote) return rb->grounded; auto* c = o.Get<Collider>(); if (!c || !c->enabled) return true;
     const Vec4 g = s.env.gravity; if (Dot(g, g) < 1e-6f) return false; const Vec4 down = Normalize(g); const Affine4 w = o.World(); float half = c->shape == Collider::Hypersphere ? c->radius * Length(w.m.Col(0)) : 0; if (c->shape != Collider::Hypersphere) for (int i = 0; i < 4; i++) half += std::fabs(Dot(w.m.Col(i), down)) * c->size[i] * 0.5f;
-    QueryFilter f; f.ignore = { &o }; f.as = c; RayHit hit; return Raycast(s, w.t, down, half + 0.15f, hit, 0, f);
+    QueryFilter f; f.ignore = { &o }; f.as = c; RayHit hit; return Raycast(s, c->Middle(), down, half + 0.15f, hit, 0, f);
 }
 float Animator::Value(const std::string& n) const { auto i = run.values.find(n); if (i != run.values.end()) return i->second; if (auto* m = StateMachines::Find(states)) for (auto& v : m->values) if (v.name == n) return v.start; return 0; }
 bool Animator::SetValue(const std::string& n, float x, std::string& error) {

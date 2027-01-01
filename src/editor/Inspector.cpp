@@ -88,24 +88,32 @@ struct InspectorVisitor : Visitor {
         if (ImGui::BeginDragDropTarget()) { if (auto* p = ImGui::AcceptDragDropPayload("OBJECT")) { v = nameOf ? nameOf(*(const uint64_t*)p->Data) : ""; c = true; } ImGui::EndDragDropTarget(); }
         ImGui::SameLine(0, 0); if (ImGui::BeginCombo("##list", nullptr, ImGuiComboFlags_NoPreview | ImGuiComboFlags_HeightLarge | ImGuiComboFlags_PopupAlignLeft)) { if (ImGui::Selectable("(none)", v.empty())) { v.clear(); c = true; } for (auto& x : list) if (ImGui::Selectable(x.c_str(), x == v)) { v = x; c = true; } ImGui::EndCombo(); } End(c);
     }
+    static std::string PrefabName(const ImGuiPayload* p) { return std::filesystem::u8path((const char*)p->Data).lexically_relative(std::filesystem::u8path(Assets::Root() + "/prefabs")).replace_extension().generic_u8string(); }
     const Scene* scene = nullptr; const GameObject* self = nullptr;        // where references look, and the object that is shown
     void Linked(const char* n, RefBase& r, const char* type, RefBase::Finder find) override {
-        Label(n); if (!scene) { ImGui::TextDisabled("-"); End(false); return; } bool c = false; const GameObject* o = scene->Find(r.object); if (o && o->destroyed) o = nullptr; const Component* part = o && find ? find(*o, r.number) : nullptr; const bool lost = r.object && (!o || (find && !part));
+        Label(n); if (!scene) { ImGui::TextDisabled("-"); End(false); return; } bool c = false; const GameObject* o = scene->Find(r.object); if (o && o->destroyed) o = nullptr; const Component* part = o && find ? find(*o, r.number) : nullptr; static std::vector<std::string> prefabs;
+        const auto known = r.prefab.empty() ? std::vector<std::string>() : Prefabs::List(); const bool lost = r.prefab.empty() ? r.object && (!o || (find && !part)) : std::find(known.begin(), known.end(), r.prefab) == known.end();
+        auto fits = [&](const std::string& p) { const Json* j = Prefabs::Find(p); if (!j || !find) return j != nullptr; Scene alone; auto* x = alone.Instantiate(*j); return x && find(*x, 0); }; auto take = [&](const std::string& p) { r = {}; r.prefab = p; };
         auto title = [&](const GameObject& x, const Component* k, int number) { std::string t = x.name; if (k) t += std::string(" (") + k->TypeName() + (number ? " " + std::to_string(number + 1) : "") + ")"; return t; };
-        const std::string now = lost ? std::string("Missing (") + type + ")" : o ? title(*o, part, r.number) : std::string("None (") + type + ")"; auto choose = [&](uint64_t id, int number) { r = {}; r.object = id; r.number = number; c = true; };
+        const std::string now = lost ? std::string("Missing (") + type + ")" : !r.prefab.empty() ? r.prefab + (find ? std::string(" (") + type + ", prefab)" : " (prefab)") : o ? title(*o, part, r.number) : std::string("None (") + type + ")"; auto choose = [&](uint64_t id, int number) { r = {}; r.object = id; r.number = number; c = true; };
         if (lost) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 0.5f, 0.4f, 1)); const bool open = ImGui::BeginCombo("##v", now.c_str(), ImGuiComboFlags_HeightLarge); if (lost) ImGui::PopStyleColor();
         if (open) {
-            static char search[64]; if (ImGui::IsWindowAppearing()) { search[0] = 0; ImGui::SetKeyboardFocusHere(); } ImGui::SetNextItemWidth(-FLT_MIN); ImGui::InputTextWithHint("##search", "Search", search, sizeof search);
-            if (ImGui::Selectable("None", !r.object)) choose(0, 0); int shown = 0;
+            static char search[64]; if (ImGui::IsWindowAppearing()) { prefabs.clear(); for (auto& p : Prefabs::List()) if (fits(p)) prefabs.push_back(p); search[0] = 0; ImGui::SetKeyboardFocusHere(); } ImGui::SetNextItemWidth(-FLT_MIN); ImGui::InputTextWithHint("##search", "Search", search, sizeof search);
+            if (ImGui::Selectable("None", !r.object && r.prefab.empty())) choose(0, 0); int shown = 0;
             auto row = [&](const GameObject& x, const Component* k, int number) {
                 const std::string t = title(x, k, number); if (*search && !ImStristr(t.c_str(), nullptr, search, nullptr)) return; shown++; ImGui::PushID((int)x.id); ImGui::PushID(number);
                 if (ImGui::Selectable(t.c_str(), r.object == x.id && r.number == number)) choose(x.id, number); if (&x == self) { ImGui::SameLine(); ImGui::TextDisabled("this object"); } else if (x.parent) { ImGui::SameLine(); ImGui::TextDisabled("in %s", x.parent->name.c_str()); } ImGui::PopID(); ImGui::PopID(); };
             auto rows = [&](const GameObject& x) { if (x.destroyed) return; if (!find) { row(x, nullptr, 0); return; } for (int i = 0; auto* k = find(x, i); i++) row(x, k, i); };
-            if (self) rows(*self); scene->ForEach([&](GameObject& x) { if (&x != self) rows(x); }); if (!shown) ImGui::TextDisabled(*search ? "Nothing found" : "No object has a %s", type); ImGui::EndCombo();
+            if (self) rows(*self); scene->ForEach([&](GameObject& x) { if (&x != self) rows(x); });
+            bool first = true; for (auto& p : prefabs) { if (*search && !ImStristr(p.c_str(), nullptr, search, nullptr)) continue; if (first) ImGui::SeparatorText("Prefabs"); first = false; shown++; ImGui::PushID("prefab"); if (ImGui::Selectable(p.c_str(), p == r.prefab)) { take(p); c = true; } ImGui::PopID(); }
+            if (!shown) ImGui::TextDisabled(*search ? "Nothing found" : "No object has a %s", type); ImGui::EndCombo();
         }
-        else if (find) ImGui::SetItemTooltip(lost ? "The object or its %s is gone." : "Drag an object with a %s from the Hierarchy here, or choose one.", type); else ImGui::SetItemTooltip(lost ? "The object is gone." : "Drag an object from the Hierarchy here, or choose one.");
+        else if (find) ImGui::SetItemTooltip(lost ? "The object, the prefab or its %s is gone." : "Drag an object with a %s from the Hierarchy here, or a prefab from the Project panel, or choose one.", type); else ImGui::SetItemTooltip(lost ? "The object or prefab is gone." : "Drag an object from the Hierarchy here, or a prefab from the Project panel, or choose one.");
         if (ImGui::BeginDragDropTarget()) {
-            if (auto* p = ImGui::AcceptDragDropPayload("OBJECT")) { const uint64_t id = *(const uint64_t*)p->Data; auto* x = scene->Find(id); if (x && (!find || find(*x, 0))) choose(id, 0); else if (x) LOG_WARN("'%s' has no %s, so %s cannot refer to it.", x->name.c_str(), type, n); }
+            if (auto* p = ImGui::AcceptDragDropPayload("OBJECT")) { const uint64_t id = *(const uint64_t*)p->Data; auto* x = scene->Find(id);
+                const GameObject* has = nullptr; std::function<void(const GameObject&)> look = [&](const GameObject& g) { if (has || g.destroyed) return; if (!find || find(g, 0)) { has = &g; return; } for (auto& k : g.children) look(*k); }; if (x) look(*x);      // the object, or the first one below it that has it
+                if (has) choose(has->id, 0); else if (x) LOG_WARN("'%s' has no %s, so %s cannot refer to it.", x->name.c_str(), type, n); }
+            if (auto* p = ImGui::AcceptDragDropPayload("PREFAB")) { const std::string name = PrefabName(p); if (fits(name)) { take(name); c = true; } else LOG_WARN("The prefab '%s' has no %s on its topmost object, so %s cannot refer to it.", name.c_str(), type, n); }
             ImGui::EndDragDropTarget();
         }
         End(c);
@@ -117,7 +125,7 @@ struct InspectorVisitor : Visitor {
         if (open) { if (ImGui::Selectable("(none)", v.empty())) { v.clear(); c = true; } for (auto& x : list) if (ImGui::Selectable(x.c_str(), x == v)) { v = x; c = true; } ImGui::EndCombo(); }
         else ImGui::SetItemTooltip(lost ? "There is no prefab with this name." : "Drag a prefab from the Project panel here, or a copy of one from the Hierarchy.");
         if (ImGui::BeginDragDropTarget()) {
-            if (auto* p = ImGui::AcceptDragDropPayload("PREFAB")) { v = std::filesystem::u8path((const char*)p->Data).lexically_relative(std::filesystem::u8path(Assets::Root() + "/prefabs")).replace_extension().generic_u8string(); c = true; }
+            if (auto* p = ImGui::AcceptDragDropPayload("PREFAB")) { v = PrefabName(p); c = true; }
             if (auto* p = ImGui::AcceptDragDropPayload("OBJECT")) { const std::string from = prefabOf ? prefabOf(*(const uint64_t*)p->Data) : ""; if (!from.empty()) { v = from; c = true; } else LOG_WARN("This object is not a copy of a prefab. Right-click it and choose Save as Prefab first."); }
             ImGui::EndDragDropTarget();
         }

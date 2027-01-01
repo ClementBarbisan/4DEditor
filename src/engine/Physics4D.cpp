@@ -326,20 +326,22 @@ std::vector<Body> Gather(const Scene& scene, const std::function<bool(GameObject
             cs = mr ? GetConvexShape(mr->mesh) : nullptr;
             if (!cs) set = mr ? GetConvexSet(mr->mesh) : nullptr; if (!cs && !set) b.shape = Collider::Hypersphere;
         }
+        const Vec4 aside = carved || b.shape == Collider::Terrain ? Vec4() : Transpose(b.rot) * (w.m * col->center), middle = w.t + b.rot * aside;       // holes that were cut into the mesh are where the mesh is
         if (b.shape == Collider::Terrain) { b.half = s; b.bound = 1e9f; rb = nullptr; b.rb = nullptr; }
         else if (set) {
             for (int i = 0; i < 4; i++) s[i] = std::max(0.001f, std::fabs((carved ? 1 : col->size[i]) * s[i]));
-            b.set = set; b.convex.origin = w.t; b.convex.rot = b.rot; b.convex.scale = s; b.com = set->centroid * s; b.pos = w.t + b.rot * b.com;
-            b.bound = set->bound * std::max({ s.x, s.y, s.z, s.w }) + Length(b.com); auto& q = set->parts[0]; b.inner = 0.5f * q.inner * std::min({ s.x, s.y, s.z, s.w }); b.core = w.t + b.rot * (q.center * s);
+            b.set = set; b.convex.origin = middle; b.convex.rot = b.rot; b.convex.scale = s; b.com = set->centroid * s; b.pos = middle + b.rot * b.com;
+            b.bound = set->bound * std::max({ s.x, s.y, s.z, s.w }) + Length(b.com); auto& q = set->parts[0]; b.inner = 0.5f * q.inner * std::min({ s.x, s.y, s.z, s.w }); b.core = middle + b.rot * (q.center * s);
         }
         else if (cs) {
             for (int i = 0; i < 4; i++) s[i] = std::max(0.001f, std::fabs(col->size[i] * s[i]));
-            b.convex.shape = cs; b.convex.origin = w.t; b.convex.rot = b.rot; b.convex.scale = s;
-            b.com = cs->centroid * s; b.pos = w.t + b.rot * b.com;
+            b.convex.shape = cs; b.convex.origin = middle; b.convex.rot = b.rot; b.convex.scale = s;
+            b.com = cs->centroid * s; b.pos = middle + b.rot * b.com;
             b.bound = cs->bound * std::max({ s.x, s.y, s.z, s.w }) + Length(b.com); const Vec4 e = GetMesh(o.Get<MeshRenderer>()->mesh)->halfExtent * s; b.inner = 0.2f * std::min({ e.x, e.y, e.z, e.w });
         }
         else if (b.shape == Collider::Hypersphere) b.radius = b.bound = col->radius * std::max({ s.x, s.y, s.z, s.w });
         else { for (int i = 0; i < 4; i++) b.half[i] = std::max(0.001f, std::fabs(col->size[i] * s[i]) / 2); b.bound = Length(b.half); }
+        if (b.shape != Collider::Terrain) { if (!set && !cs) b.pos = middle; b.com += aside; }
         if (b.shape == Collider::Hypersphere) b.inner = b.radius * 0.5f; else if (b.shape == Collider::Hyperbox) b.inner = 0.5f * std::min({ b.half.x, b.half.y, b.half.z, b.half.w });
         if (!set) b.core = b.pos;
         if (b.shape == Collider::Hypersphere) { b.convex.shape = PointShape(); b.convex.origin = b.pos; b.convex.radius = b.radius; }
@@ -476,7 +478,7 @@ void Physics4D::Step(Scene& scene, float h) {
     std::vector<Body> bodies = Gather(scene, nullptr, true);
     bodyCount = (int)bodies.size();
     for (auto& b : bodies) if (b.rb) b.rb->grounded = false;
-    for (auto& b : bodies) if (!b.Dynamic()) if (auto f = places.find(b.go->id); f != places.end()) { b.moved = f->second.vel; b.turned = f->second.ang; b.vel += b.moved; b.ang = b.ang + b.turned; }
+    for (auto& b : bodies) if (!b.Dynamic()) if (auto f = places.find(b.go->id); f != places.end()) { b.moved = f->second.vel + PointVelocity(f->second.ang, b.rot * b.com); b.turned = f->second.ang; b.vel += b.moved; b.ang = b.ang + b.turned; }
     { const Vec4 other = scene.env.gravity - lastGravity; lastGravity = scene.env.gravity; Rest(bodies, touching, Dot(other, other) > 1e-6f); }
     for (auto& b : bodies) if (b.Dynamic()) {
         b.vel += scene.env.gravity * (b.rb->gravityScale * h);

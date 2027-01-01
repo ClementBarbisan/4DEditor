@@ -41,8 +41,8 @@ static std::vector<Vec4> PointsOf(const GameObject& o) {
     std::vector<Vec4> points; const std::function<void(const GameObject&)> add = [&](const GameObject& g) {
         if (!g.active || g.destroyed) return; const Affine4 w = g.World(); if (auto* r = g.Get<MeshRenderer>(); r && r->enabled) if (auto* m = GetMesh(r->mesh)) for (auto& v : m->verts) points.push_back(w.Point(v.p));
         if (auto* c = g.Get<Collider>(); c && c->enabled && !c->isTrigger) {
-            if (c->shape == Collider::Hyperbox) for (int k = 0; k < 16; k++) { Vec4 p; for (int i = 0; i < 4; i++) p[i] = c->size[i] * (k >> i & 1 ? 0.5f : -0.5f); points.push_back(w.Point(p)); }
-            if (c->shape == Collider::Hypersphere) { const Vec4 s = Stretch(w.m); points.push_back(w.t - Axis(1) * (c->radius * std::max({ s.x, s.y, s.z, s.w }))); }
+            if (c->shape == Collider::Hyperbox) for (int k = 0; k < 16; k++) { Vec4 p; for (int i = 0; i < 4; i++) p[i] = c->size[i] * (k >> i & 1 ? 0.5f : -0.5f); points.push_back(w.Point(p + c->center)); }
+            if (c->shape == Collider::Hypersphere) { const Vec4 s = Stretch(w.m); points.push_back(c->Middle() - Axis(1) * (c->radius * std::max({ s.x, s.y, s.z, s.w }))); }
         }
         for (auto& c : g.children) add(*c); };
     add(o); if (auto* spot = o.Get<StartSpot>(); spot && !spot->player.empty()) {       // the player will stand there

@@ -7,9 +7,13 @@
 #include "../engine/Input.h"
 #include "Editor.h"
 #include "ObjectTools.h"
+#include "../engine/Convex4D.h"
+#include "../engine/Destruction.h"
+#include "../engine/Mesh4D.h"
 #include "../engine/Physics4D.h"
 #include "../engine/UI.h"
 #include "Icons.h"
+#include <unordered_map>
 
 namespace {
 const ImU32 kAxis[4] = { IM_COL32(235, 80, 80, 255), IM_COL32(120, 210, 90, 255), IM_COL32(85, 140, 255, 255), IM_COL32(200, 110, 255, 255) };
@@ -74,6 +78,60 @@ void Editor::DrawGizmos(const Scene& s, const Camera4& cam, ImVec2 pos, ImVec2 s
             const ImVec2 x = from + d * l0, y = from + d * l1; dl->AddLine(x, y, IM_COL32(0, 0, 0, (int)(130 * seen)), 3.5f); dl->AddLine(x, y, ImGui::ColorConvertFloat4ToU32(ImVec4(g.color.x, g.color.y, g.color.z, std::clamp(g.color.w, 0.0f, 1.0f) * seen)), 1.8f);
         }
     }
+    dl->PopClipRect();
+}
+
+// What collides, as the physics sees it: the outline of its cut with the slice. Two corners of the cut are joined where they lie on the same two cells of the shape.
+namespace {
+struct Outline {
+    const Projector& pr; ImDrawList* dl; ImU32 color; float close;
+    void Line(Vec4 a, Vec4 b) const {
+        if (a.z < close && b.z < close) return; if (a.z < close) a = a + (b - a) * ((close - a.z) / (b.z - a.z)); else if (b.z < close) b = b + (a - b) * ((close - b.z) / (a.z - b.z));
+        ImVec2 p, q; if (!pr.View(a, p) || !pr.View(b, q)) return; const ImVec2 lo = pr.pos - pr.size, hi = pr.pos + pr.size * 2.0f; float l0 = 0, l1 = 1; const ImVec2 d = q - p; const float at[2] = { p.x, p.y }, go[2] = { d.x, d.y }, low[2] = { lo.x, lo.y }, high[2] = { hi.x, hi.y };
+        for (int k = 0; k < 2; k++) { if (std::fabs(go[k]) < 1e-6f) { if (at[k] < low[k] || at[k] > high[k]) return; continue; } float x = (low[k] - at[k]) / go[k], y = (high[k] - at[k]) / go[k]; if (x > y) std::swap(x, y); l0 = std::max(l0, x); l1 = std::min(l1, y); if (l0 >= l1) return; }       // far outside the screen
+        dl->AddLine(p + d * l0, p + d * l1, color, 1.6f);
+    }
+    // turn and at: from the axes of the shape into the view.
+    void Shape(const ConvexShape& s, const Mat4& turn, const Vec4& at) const {
+        struct Corner { int a, b; Vec4 p; }; static std::vector<Vec4> v; static std::vector<Corner> cut; v.clear(); cut.clear(); bool below = false, above = false;
+        for (auto& x : s.verts) { v.push_back(at + turn * x); (v.back().w < 0 ? below : above) = true; } if (!below || !above) return;
+        // Which pairs of cells meet at each edge. It is the same in every frame, and takes the longest.
+        struct Known { const Vec4* verts; size_t count, planes; Vec4 first; std::vector<std::vector<std::pair<int, int>>> pairs; }; static std::unordered_map<const ConvexShape*, Known> all; if (all.size() > 20000) all.clear();
+        auto& k = all[&s]; if (k.verts != s.verts.data() || k.count != s.verts.size() || k.planes != s.planes.size() || k.pairs.size() != s.edges.size() || Length(k.first - s.verts[0]) > 0) {
+            k = { s.verts.data(), s.verts.size(), s.planes.size(), s.verts[0], {} }; std::vector<std::vector<int>> on(s.verts.size());
+            for (size_t i = 0; i < on.size(); i++) for (size_t q = 0; q < s.planes.size(); q++) if (std::fabs(Dot(s.planes[q].n, s.verts[i]) - s.planes[q].d) < 1e-3f * (1 + s.bound)) on[i].push_back((int)q);
+            for (auto& e : s.edges) { std::vector<int> both; std::set_intersection(on[e.first].begin(), on[e.first].end(), on[e.second].begin(), on[e.second].end(), std::back_inserter(both)); k.pairs.emplace_back(); for (size_t i = 0; i < both.size(); i++) for (size_t q = i + 1; q < both.size(); q++) if (Dot(s.planes[both[i]].n, s.planes[both[q]].n) < 0.9999f) k.pairs.back().push_back({ both[i], both[q] }); }
+        }
+        for (size_t i = 0; i < s.edges.size(); i++) { const Vec4 &a = v[s.edges[i].first], &b = v[s.edges[i].second]; if ((a.w < 0) == (b.w < 0)) continue; const Vec4 p = a + (b - a) * (a.w / (a.w - b.w)); for (auto& q : k.pairs[i]) cut.push_back({ q.first, q.second, p }); }
+        std::sort(cut.begin(), cut.end(), [](const Corner& x, const Corner& y) { return x.a != y.a ? x.a < y.a : x.b < y.b; });
+        for (size_t i = 0; i < cut.size();) { size_t n = i + 1; while (n < cut.size() && cut[n].a == cut[i].a && cut[n].b == cut[i].b) n++; size_t f = i; for (size_t k = i; k < n; k++) if (Dot(cut[k].p - cut[i].p, cut[k].p - cut[i].p) > Dot(cut[f].p - cut[i].p, cut[f].p - cut[i].p)) f = k; if (f != i) Line(cut[i].p, cut[f].p); i = n; }
+    }
+    void Ball(const Camera4& cam, Vec4 middle, float radius) const {
+        const float r2 = radius * radius - middle.w * middle.w; if (r2 <= 0) return; const float r = std::sqrt(r2); middle.w = 0; Vec4 axis[3]; int n = 0;
+        for (int i = 0; i < 4 && n < 3; i++) { Vec4 x = cam.DirToView(Axis(i)); x.w = 0; for (int k = 0; k < n; k++) x -= axis[k] * Dot(x, axis[k]); if (Dot(x, x) > 0.05f) axis[n++] = Normalize(x); }
+        for (int a = 0; a < n; a++) for (int i = 0; i < 40; i++) { auto at = [&](int k) { const float t = k * 6.2831853f / 40; return middle + (axis[a] * std::cos(t) + axis[(a + 1) % n] * std::sin(t)) * r; }; Line(at(i), at(i + 1)); }
+    }
+    // Round shapes: the cut with the cells of their mesh.
+    void Mesh(const Mesh4D& m, const Mat4& turn, const Vec4& at) const {
+        static std::vector<Vec4> v; v.clear(); for (auto& x : m.verts) v.push_back(at + turn * x.p); if (v.size() > 60000) return;
+        for (size_t i = 0; i + 3 < m.tets.size(); i += 4) { Vec4 p[4]; int n = 0; for (int a = 0; a < 4; a++) for (int b = a + 1; b < 4; b++) { const Vec4 &x = v[m.tets[i + a]], &y = v[m.tets[i + b]]; if ((x.w < 0) != (y.w < 0) && n < 4) p[n++] = x + (y - x) * (x.w / (x.w - y.w)); } if (n == 4) std::swap(p[2], p[3]); for (int k = 0; k < n; k++) Line(p[k], p[(k + 1) % n]); }
+    }
+};
+}
+void Editor::DrawColliders(const Scene& s, const Camera4& cam, ImVec2 pos, ImVec2 size, bool chosen) {
+    if (!showColliders && !(chosen && showGizmos)) return; const Projector pr(cam, pos, size); auto* dl = ImGui::GetWindowDrawList(); dl->PushClipRect(pos, pos + size, true);
+    s.ForEach([&](GameObject& o) {
+        const bool picked = chosen && IsSelected(o.id); if ((!picked && !showColliders) || o.destroyed || !o.IsActiveInHierarchy() || Destructible::Holds(o)) return; auto* c = o.Get<Collider>(); if (!c || !c->enabled || c->shape == Collider::Terrain) return;
+        const Outline draw{ pr, dl, c->isTrigger ? IM_COL32(255, 190, 70, picked ? 255 : 150) : IM_COL32(110, 255, 140, picked ? 255 : 150), cam.nearZ * 1.01f };
+        const Affine4 w = o.World(); Vec4 grown; for (int i = 0; i < 4; i++) grown[i] = Length(w.m.Col(i)); const Mat4 rot = o.WorldRotation();
+        auto turned = [&](const Vec4& by) { Mat4 m; for (int i = 0; i < 4; i++) { const Vec4 x = cam.DirToView(rot.Col(i)) * by[i]; for (int k = 0; k < 4; k++) m[k][i] = x[k]; } return m; }; auto sized = [&] { Vec4 r; for (int i = 0; i < 4; i++) r[i] = std::max(0.001f, std::fabs(c->size[i] * grown[i])); return r; };
+        auto* r = o.Get<MeshRenderer>(); const ConvexSet* set = r ? r->carvedSet.get() : nullptr; const bool carved = set && c->shape != Collider::Convex; const ConvexShape* one = nullptr; int shape = set ? Collider::Convex : c->shape;
+        if (!set && shape == Collider::Convex) { one = r ? GetConvexShape(r->mesh) : nullptr; if (!one && r) set = GetConvexSet(r->mesh); if (!one && !set) shape = Collider::Hypersphere; }
+        const Vec4 at = cam.ToView((carved ? w.t : c->Middle()) + Vec4(0, 0, 0, o.WholeShift(cam.pos.w)));
+        if (shape == Collider::Hypersphere) { draw.Ball(cam, at, c->radius * std::max({ grown.x, grown.y, grown.z, grown.w })); return; }
+        const Mat4 m = turned(carved ? grown : sized()); if (set) { for (auto& p : set->parts) draw.Shape(p.shape, m, at); return; }
+        if (!one) one = GetConvexShape("Tesseract"); if (one && one->kind == ConvexShape::Polytope) draw.Shape(*one, m, at); else if (const Mesh4D* mesh = r ? GetMesh(r->mesh) : nullptr) draw.Mesh(*mesh, m, at);
+    });
     dl->PopClipRect();
 }
 
@@ -427,7 +485,8 @@ void Editor::ScenePanel(float dt) {
     ImGui::SameLine(); ImGui::Checkbox("Ghosts", &showGhosts); ImGui::SetItemTooltip("Outline objects outside the slice: blue towards -W (kata), orange towards +W (ana)");
     ImGui::SameLine(); ImGui::Checkbox("Shadows", &showShadows);
     ImGui::SameLine(); ImGui::Checkbox("Effects", &showEffects); ImGui::SetItemTooltip("Show fullscreen shaders in this view too");
-    ImGui::SameLine(); ImGui::Checkbox("Gizmos", &showGizmos); ImGui::SetItemTooltip("Show the lines that scripts draw with Gizmos, here and in the Game view. Finished games never show them.");
+    ImGui::SameLine(); ImGui::Checkbox("Gizmos", &showGizmos); ImGui::SetItemTooltip("Show the lines that scripts draw with Gizmos, here and in the Game view, and the colliders of the selected objects. Finished games never show them.");
+    ImGui::SameLine(); ImGui::Checkbox("Colliders", &showColliders); ImGui::SetItemTooltip("Show the outlines of all colliders, here and in the Game view: green, or orange for triggers. You see where they are in the slice. A terrain collider is the ground itself and has no outline.");
     ImGui::SameLine(); ImGui::SetNextItemWidth(em * 6); ImGui::DragFloat("##speed", &camSpeed, 0.1f, 0.1f, 200, "Speed %.1f");
     ImGui::SameLine();
     if (ImGui::Button("Reset W view")) { camHeading = Mat4(); camPitch = -15; camPos.w = 0; }
@@ -468,7 +527,7 @@ void Editor::ScenePanel(float dt) {
     dl->PushClipRect(pos, pos + size, true);
     Icons(cam, pos, size);
     bool wasActive = gizmoActive >= 0;
-    DrawGizmos(scene, cam, pos, size); Gizmo(cam, pos, size, hovered); DrawBones(cam, pos, size); DrawLinks(cam, pos, size);
+    DrawColliders(scene, cam, pos, size, true); DrawGizmos(scene, cam, pos, size); Gizmo(cam, pos, size, hovered); DrawBones(cam, pos, size); DrawLinks(cam, pos, size);
     AxisWidget(cam, pos + ImVec2(size.x - em * 4, em * 4), em * 2.3f);
     if (hovered && !wasActive && gizmoHot < 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) Pick(cam, pos, size);
 
@@ -501,7 +560,7 @@ void Editor::GameView4(int i, ImVec2 pos, ImVec2 size) {
         if (focus && s.gameInput && !testControl && (ImGui::IsKeyPressed(ImGuiKey_Escape) || !Input::MouseCaptured())) { s.gameInput = false; Input::CaptureMouse(false); }
         if (focus && s.gameInput) ImGui::SetMouseCursor(ImGuiMouseCursor_None);
     }
-    if (auto* c = FindGameCamera(s)) DrawGizmos(s, c->View(), pos, size); DrawHud(*renderer, dl, pos, size, s, s.gameInput); const int id = s.net ? s.net->me : 0; const Vec4 c = Net::ColorOf(id ? id : i + 1); const ImU32 color = ImGui::ColorConvertFloat4ToU32(ImVec4(c.x, c.y, c.z, 1));
+    if (auto* c = FindGameCamera(s)) { DrawColliders(s, c->View(), pos, size, false); DrawGizmos(s, c->View(), pos, size); } DrawHud(*renderer, dl, pos, size, s, s.gameInput); const int id = s.net ? s.net->me : 0; const Vec4 c = Net::ColorOf(id ? id : i + 1); const ImU32 color = ImGui::ColorConvertFloat4ToU32(ImVec4(c.x, c.y, c.z, 1));
     const std::string text = "Player " + std::to_string(id ? id : i + 1) + (i ? "" : " (host)") + (s.net && s.net->state == NetSession::Ended ? "  not connected" : s.gameInput ? "  Esc releases the mouse" : "  Click to control"); const ImVec2 at = pos + ImVec2(em, size.y - em * 1.8f), n = ImGui::CalcTextSize(text.c_str());
     dl->AddRectFilled(at - ImVec2(6, 2), at + n + ImVec2(6, 3), IM_COL32(0, 0, 0, 130), 4); dl->AddText(at, color, text.c_str()); if (i == testFocus) dl->AddRect(pos, pos + size, color, 0.0f, 2.0f); dl->PopClipRect();
 }
@@ -524,7 +583,7 @@ void Editor::GamePanel() {
     else if (InPrefab()) { RenderOptions o; o.lamp = true; o.time = ShaderTime(); renderer->Resize(gameRT, (int)size.x, (int)size.y); renderer->Render(gameRT, SceneCamera(), scene, o); dl->AddImage((ImTextureID)(intptr_t)gameRT.srv.Get(), pos, pos + size); }      // a prefab rarely has a camera: seen from the Scene view
     else dl->AddText(pos + size * 0.5f - ImVec2(120, 0), IM_COL32(200, 200, 200, 255), "No active Camera in the scene");
 
-    if (auto* c = vr ? nullptr : FindGameCamera(scene)) DrawGizmos(scene, c->View(), pos, size);
+    if (auto* c = vr ? nullptr : FindGameCamera(scene)) { DrawColliders(scene, c->View(), pos, size, false); DrawGizmos(scene, c->View(), pos, size); }
     if (play == Play::Stopped) PlaceUI(pos, size, ImGui::IsItemHovered());
     if (vr) scene.gameInput = play == Play::Playing && VR::Get().focused;
     else if (play == Play::Playing) {

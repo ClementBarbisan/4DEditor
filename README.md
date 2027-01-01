@@ -513,7 +513,7 @@ Tick **Reference** in the Script panel for everything scripts can do, and click 
 - `self.position` and `self.rotation` are the place in the scene, `self.local_position` and `self.local_rotation` the one relative to the object above it. `self.forward`, `self.right`, `self.up` and `self.ana` are where its axes point in the scene, and `self.local_forward` and so on relative to the object above it.
 - `self:get("Light", "Intensity")` and `self:set(...)` reach any field you see in the Inspector.
 - A script with an error stops and reports the file and line. A script stuck in an endless loop is stopped too.
-- `gizmos.raycast` is `physics.raycast` with lines that show in the editor where the ray went and what it hit. `gizmos.line`, `ray`, `point` and `sphere` draw whatever else you want to see. **Gizmos** above the Scene view hides them, and finished games never show them.
+- `gizmos.raycast` is `physics.raycast` with lines that show in the editor where the ray went and what it hit. `gizmos.line`, `ray`, `point` and `sphere` draw whatever else you want to see. **Gizmos** above the Scene view hides them, and finished games never show them. It also shows the colliders of the selected objects; **Colliders** next to it shows all of them, green, or orange for triggers.
 - `physics.raycast`, `physics.overlap_sphere`, `physics.overlap_box` and `self:touching()` test the world around an object.
 - `event("name")` is an event every script can reach; `object:event("name")` belongs to one object. `:connect(f)` listens, `:fire(...)` calls everyone.
 - Scripts have no access to files or the system, except for saved games and results (below).

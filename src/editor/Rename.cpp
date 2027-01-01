@@ -45,6 +45,7 @@ struct Names : Visitor {
     void TextureRef(const char* n, std::string&) override { At(n, Rename::Texture); }
     void SoundRef(const char* n, std::string&) override { At(n, Rename::Sound); }
     void PrefabRef(const char* n, std::string&) override { At(n, Rename::Prefab); }
+    void Linked(const char* n, RefBase&, const char*, RefBase::Finder) override { if (Json* f = Get(j, n); f && f->type == Json::Object) if (Json* p = Get(*f, "prefab"); p && p->type == Json::String) places += r.Map(Rename::Prefab, p->str); }
     void StatesRef(const char* n, std::string&) override { At(n, Rename::States); }
     void ShaderRef(const char* n, std::string&, bool) override { At(n, Rename::Shader); shader = true; script = false; }
     void ClipRef(const char* n, std::string&, bool model) override { if (!model) At(n, Rename::Animation); else if (Json* f = Get(j, n); f && f->type == Json::String) places += r.MapClip(f->str); }

@@ -32,6 +32,7 @@ int Collider::For(const std::string& m) { return m == "Terrain" ? Terrain : m ==
 void Collider::Reflect(Visitor& v) {
     static const char* shapes[] = { "Hyperbox", "Hypersphere", "Terrain", "Convex (from mesh)" };
     v.Enum("Shape", shape, shapes, 4);
+    v.Vector("Center", center, 0.01f);
     v.Vector("Size", size);
     v.Float("Radius", radius, 0.01f, 0.001f, 1000);
     v.Float("Friction", friction, 0.01f, 0, 2);
@@ -39,6 +40,7 @@ void Collider::Reflect(Visitor& v) {
     v.Bool("Is Trigger", isTrigger);
     v.LayerRef("Layer", layer, false); v.LayerRef("Passes Through", passes, true);
 }
+Vec4 Collider::Middle() const { const Affine4 w = owner->World(); return shape == Terrain ? w.t : w.Point(center); }
 bool Collider::Listed(const std::string& list, const std::string& layer) {
     const char* want = layer.empty() ? "Default" : layer.c_str(); const size_t n = strlen(want);
     for (size_t p = 0; p < list.size();) {

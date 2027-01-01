@@ -30,6 +30,8 @@ struct FullscreenEffect : Component {          // runs a fullscreen shader over 
 struct Collider : Component {
     enum { Hyperbox, Hypersphere, Terrain, Convex };   // Convex: exactly the shape of the object's mesh
     int shape = Hyperbox;
+    Vec4 center;               // where its middle is, in the axes of the object and multiplied by its scale. Not for Terrain
+    Vec4 Middle() const;       // the same place in the world
     Vec4 size{ 1, 1, 1, 1 };   // box edge lengths, multiplied by the object's scale
     float radius = 0.5f;       // multiplied by the largest scale axis
     float friction = 0.5f, bounciness = 0.1f;

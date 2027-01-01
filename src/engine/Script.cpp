@@ -173,6 +173,8 @@ struct FieldVisitor : Visitor {
     void PrefabRef(const char* n, std::string& v) override { if (_stricmp(n, want)) return; if (value && *luaL_checkstring(L, value) && !IsPrefab(lua_tostring(L, value))) luaL_error(L, "there is no prefab named '%s'", lua_tostring(L, value)); Text(n, v); }
     void Linked(const char* n, RefBase& r, const char* type, RefBase::Finder find) override {       // as the object, nil for none
         if (!Is(n)) return; auto there = [&](GameObject* o, int number) { return o && !o->destroyed && (!find || find(*o, number)); };
+        if (!value && !r.prefab.empty()) { lua_pushstring(L, r.prefab.c_str()); return; }        // a prefab as its name, which scene.spawn_prefab takes
+        if (value && lua_type(L, value) == LUA_TSTRING) { const std::string p = lua_tostring(L, value); if (!p.empty() && !IsPrefab(p.c_str())) luaL_error(L, "there is no prefab named '%s'", p.c_str()); if (auto* o = p.empty() ? nullptr : SceneOf(L).Original(p); o && !there(o, 0)) luaL_error(L, "the prefab '%s' has no %s component", p.c_str(), type); r = {}; r.prefab = p; return; }
         if (!value) { auto* o = SceneOf(L).Find(r.object); if (there(o, r.number)) Push(L, o); else lua_pushnil(L); return; }
         GameObject* o = lua_isnil(L, value) ? nullptr : TryObject(L, value); if (o && !there(o, 0)) luaL_error(L, "'%s' has no %s component", o->name.c_str(), type); r = {}; if (o) r.object = o->id;
     }
@@ -376,6 +378,11 @@ int ObjAttach(lua_State* L) {   // object:attach(figure, "Right Hand" [, jump])
     auto& s = BonesOf(*m)->skeleton; int b = Human::Find(n); if (b >= 0) b = s.human[b]; if (b < 0) for (size_t i = 0; i < s.bones.size(); i++) if (!_stricmp(s.bones[i].name.c_str(), n)) { b = (int)i; break; }
     if (b < 0) return luaL_error(L, "'%s' has no bone named '%s'", m->name.c_str(), n); if (!AttachToBone(SceneOf(L), o, *m, b, lua_isnoneornil(L, 4) || lua_toboolean(L, 4))) return luaL_error(L, "'%s' cannot be attached to '%s'", o.name.c_str(), m->name.c_str()); return 0;
 }
+// object:set_parent(other, keep_place): nil for the top of the scene; keep_place is true if it is left out
+int ObjectSetParent(lua_State* L) {
+    auto& o = Object(L, 1); GameObject* p = lua_isnoneornil(L, 2) ? nullptr : &Object(L, 2); auto& s = SceneOf(L); if (p && s.net && s.net->state == NetSession::Running && s.net->NetIdOf(o)) return luaL_error(L, "'%s' is shared with other players, so it cannot have a parent", o.name.c_str());
+    if (p == &o || (p && p->IsDescendantOf(&o))) return luaL_error(L, "'%s' cannot be below itself", o.name.c_str()); s.SetParent(o, p, lua_isnoneornil(L, 3) || lua_toboolean(L, 3)); lua_settop(L, 1); return 1;
+}
 int ObjDetach(lua_State* L) { lua_pushboolean(L, DetachFromBone(SceneOf(L), Object(L, 1))); return 1; }
 bool InNet(Scene& s) { return s.net && s.net->state == NetSession::Running; }
 int ObjTouching(lua_State* L); int ObjIsTouching(lua_State* L); int ObjEvent(lua_State* L);
@@ -385,7 +392,7 @@ int ObjStopGoing(lua_State* L) { Guide(L).Stop(); return 0; }
 int ObjIsGoing(lua_State* L) { auto* n = Object(L, 1).Get<Navigator>(); lua_pushboolean(L, n && n->IsGoing()); return 1; }
 // Names from before. Scripts that use them go on working; the reference shows only the new ones.
 struct Former { const char *was, *now; }; const Former kFormerMethods[] = { { "play", "play_animation" }, { "seek", "seek_animation" }, { "is_playing", "is_playing_animation" } };
-static const luaL_Reg kMethods[] = { { "move", ObjMove }, { "has_tag", ObjHasTag }, { "rotate", ObjRotate }, { "destroy", ObjDestroy }, { "exists", ObjExists }, { "distance_to", ObjDistance }, { "see_whole", ObjSeeWhole }, { "bone", ObjBone }, { "attach", ObjAttach }, { "go_to", ObjGoTo }, { "stop_going", ObjStopGoing }, { "is_going", ObjIsGoing }, { "detach", ObjDetach }, { "look", ObjLook }, { "reach", ObjReach }, { "push", ObjPush }, { "shatter", ObjShatter }, { "damage", ObjDamage }, { "emit", ObjEmit }, { "start_particles", ObjStartParticles }, { "stop_particles", ObjStopParticles },
+static const luaL_Reg kMethods[] = { { "move", ObjMove }, { "has_tag", ObjHasTag }, { "rotate", ObjRotate }, { "destroy", ObjDestroy }, { "exists", ObjExists }, { "distance_to", ObjDistance }, { "see_whole", ObjSeeWhole }, { "bone", ObjBone }, { "attach", ObjAttach }, { "go_to", ObjGoTo }, { "stop_going", ObjStopGoing }, { "is_going", ObjIsGoing }, { "detach", ObjDetach }, { "set_parent", ObjectSetParent }, { "look", ObjLook }, { "reach", ObjReach }, { "push", ObjPush }, { "shatter", ObjShatter }, { "damage", ObjDamage }, { "emit", ObjEmit }, { "start_particles", ObjStartParticles }, { "stop_particles", ObjStopParticles },
         { "play_animation", ObjPlay }, { "stop_animation", ObjStopAnimation }, { "is_playing_animation", ObjIsPlaying }, { "animations", ObjAnimations }, { "seek_animation", ObjSeek }, { "animation_time", ObjAnimationTime }, { "animation_state", ObjState }, { "set_animation_state", ObjSetState }, { "animation_value", ObjAnimationValue }, { "set_animation_value", ObjSetAnimationValue }, { "play_sound", ObjPlaySound }, { "stop_sound", ObjStopSound },
         { "carve", ObjCarve }, { "has", ObjHas }, { "add", ObjAdd }, { "remove", ObjRemove }, { "components", ObjComponents }, { "get", ObjGet }, { "set", ObjSet }, { "find_child", ObjFindChild }, { "children", ObjChildren }, { "send", ObjSend }, { "touching", ObjTouching }, { "is_touching", ObjIsTouching }, { "event", ObjEvent } };
 int ObjIndex(lua_State* L) {
