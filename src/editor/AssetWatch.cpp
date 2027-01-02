@@ -29,7 +29,7 @@ void AssetWatch::Save() const {
 }
 std::vector<AssetWatch::Item> AssetWatch::Look() {
     if (!opened) return {}; bool changed = !change; while (change && WaitForSingleObject(change, 0) == WAIT_OBJECT_0) { changed = true; if (!FindNextChangeNotification(change)) { Close(); break; } } if (settled && !changed) return {};
-    std::vector<Item> found; std::map<std::string, int> beside; std::map<std::string, std::string> now; std::string all; std::error_code ec; static const std::set<std::string> folders{ "scripts", "shaders", "materials", "models", "sounds", "animations", "prefabs", "scenes", "textures" };
+    std::vector<Item> found; std::map<std::string, int> beside; std::map<std::string, std::string> now; std::string all; std::error_code ec; static const std::set<std::string> folders{ "scripts", "shaders", "materials", "models", "sounds", "animations", "prefabs", "scenes", "textures", "terrains" };
     std::set<std::string> withModels; for (fs::recursive_directory_iterator it(fs::u8path(assets), fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
         std::error_code e; const std::string path = it->path().generic_u8string(), name = Short(path); if (it->is_directory(e)) { if (it->path().filename().u8string()[0] == '.') it.disable_recursion_pending(); continue; }
         const std::string s = std::to_string(it->file_size(e)) + "/" + std::to_string(it->last_write_time(e).time_since_epoch().count()), dir = it->path().parent_path().generic_u8string(); all += name + s + "\n"; now[name] = s; beside[dir]++;

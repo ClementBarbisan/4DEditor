@@ -1,5 +1,6 @@
 #include "Mesh4D.h"
 #include "Model.h"
+#include "Terrain.h"
 #include <array>
 #include <functional>
 #include <memory>
@@ -314,7 +315,7 @@ Mesh4D Terrain() {
             return Vec4(q[0], TerrainHeight(q[0], q[1], q[2]), q[1], q[2]);
         });
     }
-    b.m.closed = false;
+    b.m.closed = false; b.m.ground = true; b.m.layers = 30;
     return b.Finish("Terrain");
 }
 
@@ -391,7 +392,7 @@ const Mesh4D* GetMesh(const std::string& name) {
         if (!e.mesh) e.mesh = std::make_unique<Mesh4D>(e.make());
         return e.mesh.get();
     }
-    return Models::Mesh(name);
+    return Terrains::Is(name) ? Terrains::Mesh(Terrains::NameOf(name)) : Models::Mesh(name);
 }
 
 static float RayTriangle(const Vec4& d, const Vec4& a, const Vec4& b, const Vec4& c) {  // xyz only, ray from origin

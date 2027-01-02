@@ -67,6 +67,7 @@ struct InspectorVisitor : Visitor {
         Label(n); bool c = false;
         if (ImGui::BeginCombo("##v", v.c_str(), ImGuiComboFlags_HeightLarge)) {
             for (auto& m : MeshNames()) if (ImGui::Selectable(m.c_str(), m == v)) { v = m; c = true; }
+            auto lands = Terrains::List(); if (!lands.empty()) ImGui::SeparatorText("Terrains"); for (auto& n : lands) if (const std::string m = Terrains::MeshOf(n); ImGui::Selectable(m.c_str(), m == v)) { v = m; c = true; }
             auto models = Models::List(); if (!models.empty()) ImGui::SeparatorText("3D models"); for (auto& m : models) if (ImGui::Selectable(m.c_str(), m == v)) { v = m; c = true; }
             ImGui::EndCombo();
         }
@@ -416,6 +417,10 @@ void Editor::InspectorPanel() {
         v.differs.clear(); if (v.changed && !same.empty()) { const Json now = ObjectTools::FieldsOf(c); for (auto* k : same) ObjectTools::Change(*k, was, now); }
         v.changed |= before;
         if (lua && open && !lua->script.empty()) if (auto& i2 = Scripts::Inspect(lua->script); !i2.ok) { ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 0.45f, 0.4f, 1)); ImGui::TextWrapped("%s", i2.error.c_str()); ImGui::PopStyleColor(); }
+        if (auto* r = dynamic_cast<MeshRenderer*>(&c); open && r && (r->mesh == "Terrain" || Terrains::Is(r->mesh))) {
+            ImGui::BeginDisabled(play != Play::Stopped); if (ImGui::Button(r->mesh == "Terrain" ? "Make It Editable" : "Sculpt", ImVec2(-FLT_MIN, 0))) { if (r->mesh == "Terrain") pending = [this, id = o->id] { if (auto* g = scene.Find(id)) OwnTerrain(*g); }; else tool = Tool::Sculpt; focusTab = "Scene"; focusDelay = 1; } ImGui::EndDisabled();
+            ImGui::SetItemTooltip("%s", r->mesh == "Terrain" ? "The built-in terrain is a formula. This makes a file with the same hills for this object, which can be shaped." : "Shape the ground with brushes in the Scene view (T)");
+        }
         if (auto* d = dynamic_cast<Carvable*>(&c); open && d) {
             const std::string why = Carvable::Problem(*o); if (!why.empty()) { ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(1, 0.8f, 0.4f, 1), "%s", why.c_str()); ImGui::PopTextWrapPos(); }
             else if (!o->Get<Collider>()) ImGui::TextColored(ImVec4(1, 0.8f, 0.4f, 1), "Add a Collider, so that it can be hit."); else if (play != Play::Stopped) ImGui::TextDisabled("%d holes", d->Holes());

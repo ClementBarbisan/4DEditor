@@ -19,6 +19,8 @@ struct RayHit { GameObject* object = nullptr; Vec4 point, normal; float distance
 // Colliders that already contain the start are not hit, so a ray may start inside the object that sends it.
 std::vector<RayHit> RaycastAll(const Scene& scene, const Vec4& from, const Vec4& dir, float maxDistance, float radius = 0, const QueryFilter& filter = {});
 bool Raycast(const Scene& scene, const Vec4& from, const Vec4& dir, float maxDistance, RayHit& hit, float radius = 0, const QueryFilter& filter = {});
+// Only the ground of one object with a terrain, with or without a Collider.
+bool RaycastTerrain(const GameObject& o, const Vec4& from, const Vec4& dir, float maxDistance, RayHit& hit);
 std::vector<GameObject*> OverlapSphere(const Scene& scene, const Vec4& center, float radius, const QueryFilter& filter = {});
 std::vector<GameObject*> OverlapBox(const Scene& scene, const Vec4& center, const Vec4& size, const Mat4& rotation, const QueryFilter& filter = {});
 // Objects whose collider touches this one, triggers included. A gap of up to a centimetre counts as touching.

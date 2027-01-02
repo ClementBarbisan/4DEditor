@@ -27,7 +27,7 @@ struct Carvable : Component {
     void Finish(Scene& s);                      // waits until all holes are there, and until it is known what falls
     static std::string Problem(const GameObject& o);      // why an object cannot have holes; empty if it can
 private:
-    struct Work; std::shared_ptr<Work> work; std::set<uint32_t> known; int holes = 0; uint32_t made = 0, part = 0; uint64_t whole = 0; bool told = false, caughtUp = false, asked = false;
+    void Fitted(); struct Work; std::shared_ptr<Work> work; std::set<uint32_t> known; int holes = 0; uint32_t made = 0, part = 0; uint64_t whole = 0; bool told = false, caughtUp = false, asked = false;
     // part, whole: of something that fell off: its number, and the network id of what it was a part of
     bool Prepare(); void CatchUp(Scene& s); void Add(Scene& s, const Vec4& at, const Vec4& direction, float width, uint32_t seed, bool quiet); void Receive(Scene& s, const Json& a, bool quiet); void Show(Scene& s); void FindGround(Scene& s, bool all); bool asking = false; std::vector<char> ground;
 };

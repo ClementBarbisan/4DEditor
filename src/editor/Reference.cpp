@@ -50,7 +50,7 @@ const Help kHelp[] = {
     { "Look", "Render Order", "Lower numbers are drawn earlier." },
 
     { "MeshRenderer", "", "Shows a 4D shape or 3D model. Without a material it has a look of its own; see [Look of a surface](#look-of-a-surface)." },
-    { "MeshRenderer", "Mesh", "The shape: a built-in one or a model of the project." },
+    { "MeshRenderer", "Mesh", "The shape: a built-in one, a model of the project, or `Terrain/` and the name of a terrain that was made with the brushes." },
     { "MeshRenderer", "Material", "A material of the project, shared by all objects that use it. Empty: the look set here." },
     { "MeshRenderer", "Cast Shadow", "Whether it throws shadows." },
     { "MeshRenderer", "Outline", "Shows faint lines of the object while it is off the slice. How near it must be is set in the Camera." },
@@ -103,7 +103,7 @@ const Help kHelp[] = {
     { "ParticleSystem", "Material", "A material of the project. Empty: the look set here." },
 
     { "Collider", "", "Makes an object solid. Without a Rigidbody it stands still." },
-    { "Collider", "Shape", "*Hyperbox*, *Hypersphere*, *Terrain* (the ground mesh, which never moves), *Convex*: the shape of the object's mesh, or *Plane*: without an end in every direction, along W too. Everything below the plane is solid; turn the object to tilt it or to make a wall. It is not pushed and does not fall. Models may consist of several convex pieces." },
+    { "Collider", "Shape", "*Hyperbox*, *Hypersphere*, *Terrain* (the ground mesh or one shaped with the brushes, which never moves), *Convex*: the shape of the object's mesh, or *Plane*: without an end in every direction, along W too. Everything below the plane is solid; turn the object to tilt it or to make a wall. It is not pushed and does not fall. Models may consist of several convex pieces." },
     { "Collider", "Center", "Where its middle is, seen from the object and along its axes, multiplied by its scale. An object with a Rigidbody also has its weight there. Not for *Terrain*. The outline in the Scene view shows where it is." },
     { "Collider", "Size", "Multiplied by the scale of the object. For *Hyperbox* and *Convex*." },
     { "Collider", "Radius", "For *Hypersphere*. Multiplied by the largest scale." },

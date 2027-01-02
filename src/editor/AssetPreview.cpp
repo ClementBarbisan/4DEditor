@@ -63,6 +63,9 @@ void Editor::LoadFilePreview() {
     if (ext == ".model4d") {
         f.name = below("models", false); stand(); f.thing = Models::Place(f.scene, f.name, f.pivot, false); const Model* m = Models::Find(f.name); if (!f.thing || !m) { words("This model is damaged."); return; } fit(); f.shape = m->shape; f.thickness = m->thickness; f.twist = m->twist;
         f.info = m->solid.empty() ? Many(m->triangles.size() / 3, "triangle") : std::to_string(m->solidTets.size() / 4) + " tetrahedra"; if (m->Moves()) f.info += ", " + Many(m->skeleton.bones.size(), "bone") + (m->skeleton.clips.empty() ? "" : ", " + Many(m->skeleton.clips.size(), "animation"));
+    } else if (ext == ".terrain4d") {
+        f.name = below("terrains", false); auto* t = Terrains::Find(f.name); if (!t) { words("This terrain is damaged."); return; } stand(); f.thing = f.scene.Create("Terrain", f.pivot); auto* r = f.thing->Add<MeshRenderer>(); r->mesh = Terrains::MeshOf(f.name); r->color = { 0.36f, 0.52f, 0.28f, 1 }; f.thing->transform.scale = { 12, 1, 12, 12 }; fit();
+        f.info = std::to_string(t->across) + " x " + std::to_string(t->across) + " x " + std::to_string(t->along) + " cells along X, Z and W";
     } else if (ext == ".prefab4d" || ext == ".scene4d") {
         std::string t, e; Json j; if (!ReadTextFile(f.path, t) || !Json::Parse(t, j, e)) { words("This file is damaged. " + e); return; } if (ext == ".prefab4d") ListParts(j, 0, f.parts); KeepVisible(j);
         if (ext == ".scene4d") { f.kind = FilePreview::Place; f.scene.Load(j); size_t n = 0; f.scene.ForEach([&](GameObject&) { n++; }); f.info = Many(n, "object"); return; }
@@ -105,7 +108,7 @@ bool Editor::AssetInspector() {
     auto below = [&](const char* folder, bool ending) { fs::path r = p.lexically_relative(fs::u8path(assetDir + "/" + folder)); return (ending ? r : r.replace_extension()).generic_u8string(); };
     const bool model = ext == ".model4d", prefab = ext == ".prefab4d", isScene = ext == ".scene4d", clip = ext == ".anim4d", states = ext == ".states4d", sound = ext == ".wav", image = Assets::IsImage(path), graph = ext == ".graph4d", shader = graph || ext == ".hlsl", lua = ext == ".lua", cpp = ext == ".cpp" || ext == ".h";
     const char* icon = model ? ICON_CUBE : prefab ? ICON_PREFAB : isScene ? ICON_GLOBE : clip ? ICON_ANIMATION : states || graph ? ICON_GRAPH : sound ? ICON_SOUND : image ? ICON_IMAGE : shader ? ICON_SHADER : lua || cpp ? ICON_CODE : ICON_FILE;
-    const char* kind = model ? "4D model" : prefab ? "Prefab" : isScene ? "Scene" : clip ? "Animation" : states ? "Animation states" : sound ? "Sound" : image ? "Image" : graph ? "Shader graph" : shader ? "Shader" : lua ? "Lua script" : cpp ? "C++ script" : "File";
+    const char* kind = model ? "4D model" : prefab ? "Prefab" : isScene ? "Scene" : clip ? "Animation" : states ? "Animation states" : sound ? "Sound" : image ? "Image" : graph ? "Shader graph" : shader ? "Shader" : lua ? "Lua script" : cpp ? "C++ script" : path.size() > 10 && path.compare(path.size() - 10, 10, ".terrain4d") == 0 ? "Terrain" : "File";
     if (auto* o = Primary()) { if (ImGui::Button(("Back to " + (o->name.size() > 24 ? o->name.substr(0, 23) + "..." : o->name) + "##back").c_str())) { previewFile.clear(); return false; } ImGui::SetItemTooltip("Shows the selected object again"); }
     ImGui::PushID(path.c_str()); ImGui::SeparatorText((std::string(icon) + "  " + p.stem().u8string()).c_str());
 
@@ -136,6 +139,7 @@ bool Editor::AssetInspector() {
     }
     if (prefab) { if (button("Open", "Edit it by itself. All copies follow.", stopped)) EditPrefab(PrefabName(path)); if (button("Place in Scene", "In front of the camera. Or drag it from the Project panel onto a surface.", stopped)) if (auto* o = InstantiatePrefab(path)) Select(o->id); }
     if (isScene && button("Open", "", stopped)) Guard([this, path] { OpenScene(path); });
+    if (ext == ".terrain4d" && button("Place in Scene", "In front of the camera. Or drag it from the Project panel onto a surface.", stopped)) if (auto* o = AddTerrain(f.name, nullptr)) { Select(o->id); Changed(); }
     if (clip && button("Edit", "In the Animation panel, with the selected object")) OpenAnimation(below("animations", false));
     if (states && button("Edit", "In the States panel")) OpenStates(below("animations", false));
     if (sound) { const bool on = previewedSound == f.name && Audio::IsPlaying(previewVoice); if (button(on ? ICON_STOP " Stop" : ICON_PLAY " Listen", "")) PreviewSound(f.name); }

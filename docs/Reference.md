@@ -131,7 +131,7 @@ Add them with **Add Component** in the Inspector. The box next to a component's 
 
 | Field | Value | Default | Meaning |
 |---|---|---|---|
-| **Mesh** | Mesh | Tesseract | The shape: a built-in one or a model of the project. |
+| **Mesh** | Mesh | Tesseract | The shape: a built-in one, a model of the project, or `Terrain/` and the name of a terrain that was made with the brushes. |
 | **Material** | Material | none | A material of the project, shared by all objects that use it. Empty: the look set here. |
 | **Cast Shadow** | On or off | On | Whether it throws shadows. |
 | **Outline** | On or off | On | Shows faint lines of the object while it is off the slice. How near it must be is set in the Camera. |
@@ -202,7 +202,7 @@ Different defaults of its look: **Color** 1, 1, 1, **Blend** Additive.
 
 | Field | Value | Default | Meaning |
 |---|---|---|---|
-| **Shape** | Choice: Hyperbox / Hypersphere / Terrain / Convex (from mesh) / Plane (infinite) | Hyperbox | *Hyperbox*, *Hypersphere*, *Terrain* (the ground mesh, which never moves), *Convex*: the shape of the object's mesh, or *Plane*: without an end in every direction, along W too. Everything below the plane is solid; turn the object to tilt it or to make a wall. It is not pushed and does not fall. Models may consist of several convex pieces. |
+| **Shape** | Choice: Hyperbox / Hypersphere / Terrain / Convex (from mesh) / Plane (infinite) | Hyperbox | *Hyperbox*, *Hypersphere*, *Terrain* (the ground mesh or one shaped with the brushes, which never moves), *Convex*: the shape of the object's mesh, or *Plane*: without an end in every direction, along W too. Everything below the plane is solid; turn the object to tilt it or to make a wall. It is not pushed and does not fall. Models may consist of several convex pieces. |
 | **Center** | vec4 | 0, 0, 0, 0 | Where its middle is, seen from the object and along its axes, multiplied by its scale. An object with a Rigidbody also has its weight there. Not for *Terrain*. The outline in the Scene view shows where it is. |
 | **Size** | vec4 | 1, 1, 1, 1 | Multiplied by the scale of the object. For *Hyperbox* and *Convex*. |
 | **Radius** | Number, 0.001 to 1000 | 0.5 | For *Hypersphere*. Multiplied by the largest scale. |

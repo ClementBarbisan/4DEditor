@@ -8,7 +8,7 @@
 
 struct Json;
 struct Rename {
-    enum Kind { Scene, Script, Material, Texture, Shader, Model, Sound, Animation, States, Prefab, Cpp }; enum Purpose { NewName, NewPlace, Removal };
+    enum Kind { Scene, Script, Material, Texture, Shader, Model, Sound, Animation, States, Prefab, Cpp, Terrain }; enum Purpose { NewName, NewPlace, Removal };
     struct Mention { std::string file; int line = 0; std::string before, after; bool change = true; };     // a line of a script with the name in quotes. Scripts can mean anything by it, so the user decides
     std::string path, name, ending;                 // the file, its name without the ending, and the ending
     bool folder = false; std::vector<int> kinds;    // what refers to it. Empty: nothing does

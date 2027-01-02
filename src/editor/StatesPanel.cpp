@@ -23,6 +23,7 @@ static Animator* AnimatorOf(GameObject* o) { for (auto* p = o; p; p = p->parent)
 void Editor::OpenStates(const std::string& name) { statesView.name = name; statesView.state.clear(); statesView.way = -1; statesView.fit = true; focusTab = "States"; focusDelay = 1; }
 StateMachine* Editor::EditStates() { auto* m = StateMachines::Find(statesView.name); if (!m || statesDirty == statesView.name) return m; CommitStates(); statesDirty = statesView.name; statesBefore = m->Save(); return m; }
 void Editor::CommitStates() {
+    CommitTerrain();       // wherever this is called, that is needed too
     if (statesDirty.empty()) return; const std::string name = std::move(statesDirty); statesDirty.clear(); auto* m = StateMachines::Find(name); if (!m || m->Save() == statesBefore) return;
     if (dirty) CommitUndo(); Step s; s.states = name; s.text = std::move(statesBefore); undo.push_back(std::move(s)); redo.clear(); StateMachines::Write(name);
 }

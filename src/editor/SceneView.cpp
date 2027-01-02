@@ -220,7 +220,7 @@ void Editor::Pick(const Camera4& cam, ImVec2 pos, ImVec2 size) {
 
 void Editor::Gizmo(const Camera4& cam, ImVec2 pos, ImVec2 size, bool hovered) {
     GameObject* o = Primary();
-    if (!o || tool == Tool::Select) { gizmoHot = gizmoActive = -1; return; }
+    if (!o || tool == Tool::Select || tool == Tool::Sculpt) { gizmoHot = gizmoActive = -1; return; }
     Projector pr(cam, pos, size);
     Vec4 center = o->WorldPosition(); center.w += o->WholeShift(cam.pos.w); Vec4 cv = cam.ToView(center); ImVec2 c;       // the handles are where the object is seen
     if (!pr.View(cv, c) || cv.z < 0.2f) { if (gizmoActive < 0) gizmoHot = -1; return; }
@@ -344,7 +344,7 @@ void Editor::WRuler(ImVec2 pos, ImVec2 size) {
     // One bar for each object, in lanes where they do not cover each other: small ones first, so that floors and walls are at the bottom.
     struct Bar { uint64_t id; float from, to, reach; ImU32 color; std::string name; float text = 0; int lane = 0; Vec4 part; std::vector<Bar> kids; }; std::vector<Bar> all; std::map<uint64_t, size_t> index;
     for (auto& it : Renderer::Collect(scene)) {
-        if (!it.mesh || !it.outline || it.mesh->name == "Terrain") continue;
+        if (!it.mesh || !it.outline || it.mesh->ground) continue;
         float e = 0, reach = 0; Vec4 part; for (int i = 0; i < 4; i++) { e += part[i] = std::fabs(Dot(it.world.m.Col(i), ana)) * it.mesh->halfExtent[i]; reach += Length(it.world.m.Col(i)) * it.mesh->halfExtent[i]; }
         auto* object = scene.Find(it.id); auto* source = object ? object->WholeSource() : nullptr; const float from = source ? source->wholeFrom * ana.w : 0, to = source ? source->wholeTo * ana.w : 0, w = Dot(it.world.t, ana);
         const Vec4 k = it.material->color; Bar b{ it.id, w - e + std::min(from, to), w + e + std::max(from, to), reach, ImGui::ColorConvertFloat4ToU32({ k.x, k.y, k.z, 1 }), object ? object->name : "" }; b.part = part;
@@ -542,6 +542,7 @@ void Editor::ScenePanel(float dt) {
     ImGui::SameLine();
     if (ImGui::Button("Reset W view")) { camHeading = Mat4(); camPitch = -15; camPos.w = 0; }
     ImGui::SetItemTooltip("Turn the camera back to the ordinary XYZ slice at W = 0");
+    if (tool == Tool::Sculpt) SculptBar();
     ImGui::SetCursorPosY(ImGui::GetCursorPosY() + em * 0.1f);
 
     ImVec2 pos = ImGui::GetCursorScreenPos(), avail = ImGui::GetContentRegionAvail(); float ruler = std::min(em * (wruler.height > 0 ? wruler.height : 8.2f), std::max(avail.y * 0.6f, em * 3));
@@ -564,6 +565,7 @@ void Editor::ScenePanel(float dt) {
     if (hovered && ImGui::IsMouseDragging(ImGuiMouseButton_Middle, 0)) camPos += cam.basis.Col(0) * (-io.MouseDelta.x * 0.015f) + cam.basis.Col(1) * (io.MouseDelta.y * 0.015f);
     if (hovered && io.MouseWheel != 0) {
         if (flying) camSpeed = std::clamp(camSpeed * std::pow(1.15f, io.MouseWheel), 0.1f, 200.0f);
+        else if (tool == Tool::Sculpt && io.KeyCtrl) sculpt.brush.size = std::clamp(sculpt.brush.size * std::pow(1.15f, io.MouseWheel), 0.1f, 500.0f);
         else camPos += cam.basis.Col(io.KeyShift ? 3 : 2) * (io.MouseWheel * (io.KeyShift ? 0.25f : 1.0f));
     }
     cam = SceneCamera();
@@ -580,10 +582,11 @@ void Editor::ScenePanel(float dt) {
     bool wasActive = gizmoActive >= 0;
     DrawColliders(scene, cam, pos, size, true); DrawGizmos(scene, cam, pos, size); Gizmo(cam, pos, size, hovered); DrawBones(cam, pos, size); DrawLinks(cam, pos, size);
     AxisWidget(cam, pos + ImVec2(size.x - em * 4, em * 4), em * 2.3f);
-    if (hovered && !wasActive && gizmoHot < 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) Pick(cam, pos, size);
+    const bool shaping = Sculpt(cam, pos, size, hovered, dt);
+    if (!shaping && hovered && !wasActive && gizmoHot < 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) Pick(cam, pos, size);
 
     std::string hint = drop.id ? "Let go to place it here   Ctrl switches snapping" : flying ? Input::Label(Key::W) + Input::Label(Key::A) + Input::Label(Key::S) + Input::Label(Key::D) + " fly  " + Input::Label(Key::Q) + "/" + Input::Label(Key::E) +
-        " down/up  " + Input::Label(Key::Z) + "/" + Input::Label(Key::C) + " kata/ana (W)  Alt+mouse turn into W  Shift faster" : "Arrows move   Page Up/Down up/down   Ctrl+Up/Down along W   Hold right mouse to fly";
+        " down/up  " + Input::Label(Key::Z) + "/" + Input::Label(Key::C) + " kata/ana (W)  Alt+mouse turn into W  Shift faster" : tool == Tool::Sculpt ? "Hold the left mouse button to shape the ground   Shift lowers   Ctrl smooths   Ctrl+wheel brush size   Shift+wheel along W" : "Arrows move   Page Up/Down up/down   Ctrl+Up/Down along W   Hold right mouse to fly";
     dl->AddText(pos + ImVec2(em * 0.6f + 1, size.y - em * 1.5f + 1), IM_COL32(0, 0, 0, 170), hint.c_str());
     dl->AddText(pos + ImVec2(em * 0.6f, size.y - em * 1.5f), IM_COL32(255, 255, 255, 200), hint.c_str());
 

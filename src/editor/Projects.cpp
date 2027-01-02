@@ -26,7 +26,7 @@ bool Projects::Create(const std::string& folder, bool samples, const std::string
     const fs::path part = P(folder + "/assets.new"); if (fs::exists(part, ec)) { error = "Remove the folder assets.new first. It is left over from an attempt that failed."; return false; }
     fs::create_directory(part, ec); if (ec) { error = "The folder cannot be written to. Choose another place."; return false; }
     auto fail = [&](const std::string& m) { std::error_code e; fs::remove_all(part, e); error = m; return false; };
-    for (const char* d : { "scenes", "prefabs", "scripts", "materials", "textures", "models", "animations", "sounds", "shaders" }) { fs::create_directories(part / d, ec); if (ec) return fail("The project could not be written: " + ec.message()); }
+    for (const char* d : { "scenes", "prefabs", "scripts", "materials", "textures", "models", "animations", "sounds", "shaders", "terrains" }) { fs::create_directories(part / d, ec); if (ec) return fail("The project could not be written: " + ec.message()); }
     if (samples) {
         if (!fs::is_directory(P(home + "/samples/scenes"), ec)) return fail("The examples are missing from " + home + "/samples.");
         fs::copy(P(home + "/samples"), part, fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec); if (ec) return fail("The examples could not be copied: " + ec.message());

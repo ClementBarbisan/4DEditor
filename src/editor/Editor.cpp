@@ -61,7 +61,7 @@ void Editor::Init(Renderer* r, const std::string& projectRoot, const std::string
     if (!st.select.empty()) if (auto* o = scene.Find(st.select)) selection = { o->id };
     playInVR = st.vr || st.vrSimulated; vrSimulated = st.vrSimulated;
     if (st.mode == "projection") viewMode = ViewMode::Projection; else if (st.mode == "both") viewMode = ViewMode::Both;
-    if (st.tool == "rotate") tool = Tool::Rotate; else if (st.tool == "scale") tool = Tool::Scale;
+    if (st.tool == "rotate") tool = Tool::Rotate; else if (st.tool == "scale") tool = Tool::Scale; else if (st.tool == "sculpt") tool = Tool::Sculpt;
     if (st.hasCam) { camPos = st.camPos; camHeading = RotatePlane(XZ, -st.yaw * kDeg) * RotatePlane(ZW, -st.turnW * kDeg); camPitch = st.pitch; }
     testPlayers = std::clamp(st.players, 1, 4); testDelay = st.delay; if (st.play) { StartPlay(); if (st.control > 0) { testControl = true; testFocus = std::min(st.control - 1, (int)guests.size()); } PlayerScene(testFocus).gameInput = true; }
     if (!st.file.empty()) { projectFile = assetDir + "/" + st.file; projectDir = U8(P(projectFile).parent_path()); }
@@ -136,7 +136,7 @@ void Editor::Frame(float dt) {
     if (!selection.empty()) selectedMaterial.clear();
     PreviewParticles(dt);
     if (ImGui::GetTime() > nextRefresh) {        // pick up files changed by other programs
-        nextRefresh = ImGui::GetTime() + 1; if (materialDirty.empty()) Materials::Refresh(); if (animationDirty.empty()) Animations::Refresh(); if (statesDirty.empty()) StateMachines::Refresh(); Sounds::Refresh();
+        nextRefresh = ImGui::GetTime() + 1; if (materialDirty.empty()) Materials::Refresh(); if (animationDirty.empty()) Animations::Refresh(); if (statesDirty.empty()) StateMachines::Refresh(); if (terrainDirty.empty() && !sculpt.active) Terrains::Refresh(); Sounds::Refresh();
         bool fresh = Shaders::Refresh(); if (renderer->RefreshTextures() || fresh) thumbnails.clear();
     }
 
@@ -233,6 +233,7 @@ void Editor::Shortcuts() {
     if (Input::Pressed(Key::W)) tool = Tool::Move;
     if (Input::Pressed(Key::E)) tool = Tool::Rotate;
     if (Input::Pressed(Key::R)) tool = Tool::Scale;
+    if (Input::Pressed(Key::T)) tool = Tool::Sculpt;
     if (Input::Pressed(Key::F)) Focus();
 }
 
@@ -274,6 +275,13 @@ void Editor::CreateMenu(GameObject* parent) {
         if (ImGui::MenuItem("Door")) { auto* g = Spawn("Door", parent); part(g, "Post", "Tesseract", { -0.75f, 0, 0, 0 }, { 0.15f, 2.2f, 0.15f, 2 }, false); auto* d = part(g, "Panel", "Tesseract", { 0, 0, 0, 0 }, { 1.3f, 2, 0.1f, 2 }, true); auto* j = d->Add<Joint>(); j->to = "Post"; j->anchor = { -0.5f, 0, 0, 0 }; j->min = -110; j->max = 110; d->Get<Rigidbody>()->angularDamping = 1.5f; done(g); }
         if (ImGui::MenuItem("Weight on a Rope")) { auto* g = Spawn("Rope", parent); part(g, "Hook", "Hypersphere", { 0, 2, 0, 0 }, Vec4(1, 1, 1, 1) * 0.25f, false); auto* w = part(g, "Weight", "Hypersphere", { 1, 0, 0, 0 }, Vec4(1, 1, 1, 1) * 0.8f, true); auto* j = w->Add<Joint>(); j->kind = Joint::Rope; j->to = "Hook"; j->thickness = 0.06f; done(g); }
         if (ImGui::MenuItem("Chain")) { auto* g = Spawn("Chain", parent); part(g, "Link 0", "Hypersphere", { 0, 2, 0, 0 }, Vec4(1, 1, 1, 1) * 0.25f, false); for (int i = 1; i <= 8; i++) { auto* l = part(g, ("Link " + std::to_string(i)).c_str(), "Tesseract", { 0.4f * i - 0.2f, 2, 0, 0 }, { 0.36f, 0.12f, 0.12f, 0.3f }, true); auto* j = l->Add<Joint>(); j->kind = Joint::Ball; j->to = "Link " + std::to_string(i - 1); j->anchor = { -0.55f, 0, 0, 0 }; } done(g); }
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("Terrain to Shape")) {
+        if (ImGui::MenuItem("Flat")) if (auto* o = NewTerrain(Terrains::Flat, 64, parent)) done(o);
+        if (ImGui::MenuItem("Flat, Fine Detail")) if (auto* o = NewTerrain(Terrains::Flat, 96, parent)) done(o);
+        if (ImGui::MenuItem("Hills")) if (auto* o = NewTerrain(Terrains::Hills, 64, parent)) done(o);
+        if (auto all = Terrains::List(); !all.empty()) { ImGui::SeparatorText("Of this project"); for (auto& n : all) if (ImGui::MenuItem(n.c_str())) if (auto* o = AddTerrain(n, parent)) done(o); }
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("3D Model")) {
@@ -364,7 +372,7 @@ void Editor::Toolbar() {
             ImGui::SetItemTooltip("%s", tip); ImGui::SameLine(0, 4); return r;
         };
         struct { Tool t; const char* icon; const char* name; Key key; } tools[] = { { Tool::Select, ICON_SELECT, "Select", Key::Q }, { Tool::Move, ICON_MOVE, "Move along X, Y, Z, W", Key::W },
-            { Tool::Rotate, ICON_ROTATE, "Rotate in any of the six 4D planes", Key::E }, { Tool::Scale, ICON_SCALE, "Scale", Key::R } };
+            { Tool::Rotate, ICON_ROTATE, "Rotate in any of the six 4D planes", Key::E }, { Tool::Scale, ICON_SCALE, "Scale", Key::R }, { Tool::Sculpt, ICON_TERRAIN, "Shape a terrain with brushes", Key::T } };
         for (auto& t : tools) if (toggle(t.icon, tool == t.t, (std::string(t.name) + " (" + Input::Label(t.key) + ")").c_str())) tool = t.t;
         ImGui::SameLine(0, 14);
         if (toggle(localSpace ? ICON_CUBE " Local" : ICON_GLOBE " World", false, "Gizmo orientation")) localSpace = !localSpace;
@@ -677,7 +685,7 @@ void Editor::ProjectPanel() {
         std::string enter;
         for (auto& e : fs::directory_iterator(P(dir), ec)) {
             std::string path = U8(e.path()), name = U8(e.path().stem()), ext = U8(e.path().extension());
-            const bool sound = ext == ".wav"; const std::string soundName = sound ? U8(e.path().lexically_relative(P(assetDir + "/sounds")).replace_extension()) : ""; bool folder = e.is_directory(ec), isScene = ext == ".scene4d", prefab = ext == ".prefab4d", script = ext == ".lua", cppFile = ext == ".cpp" || ext == ".h", material = ext == ".mat4d", graph = ext == ".graph4d", clip = ext == ".anim4d", moves = ext == ".states4d", shader = ext == ".hlsl" || graph, model = ext == ".model4d", image = Assets::IsImage(path) && path.rfind(assetDir + "/textures/", 0) == 0;
+            const bool sound = ext == ".wav"; const std::string soundName = sound ? U8(e.path().lexically_relative(P(assetDir + "/sounds")).replace_extension()) : ""; bool folder = e.is_directory(ec), isScene = ext == ".scene4d", prefab = ext == ".prefab4d", script = ext == ".lua", cppFile = ext == ".cpp" || ext == ".h", material = ext == ".mat4d", graph = ext == ".graph4d", clip = ext == ".anim4d", moves = ext == ".states4d", shader = ext == ".hlsl" || graph, model = ext == ".model4d", land = ext == ".terrain4d", image = Assets::IsImage(path) && path.rfind(assetDir + "/textures/", 0) == 0;
             std::string materialName = material ? U8(e.path().lexically_relative(P(assetDir + "/materials")).replace_extension()) : "", imageName = image ? U8(e.path().lexically_relative(P(assetDir + "/textures"))) : "";
             std::string scriptName = shader ? U8(e.path().lexically_relative(P(assetDir + "/shaders"))) : script ? U8(e.path().lexically_relative(P(Scripts::Folder()))) : "";
             if (n++ % cols) ImGui::SameLine();
@@ -690,12 +698,13 @@ void Editor::ProjectPanel() {
             TextureView view = image ? renderer->Texture(imageName) : TextureView();
             if (view.raw) {
                 if (ImGui::BeginItemTooltip()) { float k = ImGui::GetFontSize() * 14 / std::max(view.width, view.height); ImGui::Image((ImTextureID)(intptr_t)view.raw, ImVec2(view.width * k, view.height * k)); ImGui::Text("%s, %d x %d", imageName.c_str(), view.width, view.height); ImGui::TextDisabled("Drag onto an object to apply"); ImGui::EndTooltip(); }
-            } else ImGui::SetItemTooltip("%s", folder ? name.c_str() : isScene ? (name + "\nDouble-click to open").c_str() : model ? (name + "\nDrag into the scene, double-click to change how it continues along W").c_str() : sound ? (name + "\nDouble-click to listen, drag onto the Sound of an AudioSource").c_str() : moves ? (name + "\nAnimation states. Double-click to edit").c_str() : clip ? (name + "\nDouble-click to edit it with the selected object").c_str() : prefab ? (name + "\nDrag into the scene").c_str() : ext == ".cpp" ? (name + "\nC++. Double-click to edit it in Visual Studio, drag onto an object to attach").c_str() : script ? (name + "\nDouble-click to edit, drag onto an object to attach").c_str() : shader ? (name + "\nDouble-click to edit").c_str() : material ? (name + "\nClick to edit, drag onto an object to apply").c_str() : U8(e.path().filename()).c_str());
+            } else ImGui::SetItemTooltip("%s", folder ? name.c_str() : isScene ? (name + "\nDouble-click to open").c_str() : model ? (name + "\nDrag into the scene, double-click to change how it continues along W").c_str() : sound ? (name + "\nDouble-click to listen, drag onto the Sound of an AudioSource").c_str() : land ? (name + "\nA terrain. Drag into the scene").c_str() : moves ? (name + "\nAnimation states. Double-click to edit").c_str() : clip ? (name + "\nDouble-click to edit it with the selected object").c_str() : prefab ? (name + "\nDrag into the scene").c_str() : ext == ".cpp" ? (name + "\nC++. Double-click to edit it in Visual Studio, drag onto an object to attach").c_str() : script ? (name + "\nDouble-click to edit, drag onto an object to attach").c_str() : shader ? (name + "\nDouble-click to edit").c_str() : material ? (name + "\nClick to edit, drag onto an object to apply").c_str() : U8(e.path().filename()).c_str());
             if (folder) dropInto(path);
             if (dir != assetDir && ImGui::IsItemActive() && ImGui::IsMouseDragging(0)) draggedFile = path;
             if (dir != assetDir && (folder || isScene || moves || clip || shader || ext == ".h") && ImGui::BeginDragDropSource()) { ImGui::SetDragDropPayload("ASSET", path.c_str(), path.size() + 1); ImGui::TextUnformatted(name.c_str()); ImGui::EndDragDropSource(); }
             if (sound && ImGui::BeginDragDropSource()) { ImGui::SetDragDropPayload("SOUND", soundName.c_str(), soundName.size() + 1); ImGui::TextUnformatted(name.c_str()); ImGui::EndDragDropSource(); }
             if (model && ImGui::BeginDragDropSource()) { const std::string m = U8(e.path().lexically_relative(P(assetDir + "/models")).replace_extension()); ImGui::SetDragDropPayload("MODEL", m.c_str(), m.size() + 1); ImGui::TextUnformatted(name.c_str()); ImGui::EndDragDropSource(); }
+            if (land && ImGui::BeginDragDropSource()) { const std::string m = Terrains::MeshOf(U8(e.path().lexically_relative(P(assetDir + "/terrains")).replace_extension())); ImGui::SetDragDropPayload("MODEL", m.c_str(), m.size() + 1); ImGui::TextUnformatted(name.c_str()); ImGui::EndDragDropSource(); }
             if (prefab && ImGui::BeginDragDropSource()) { ImGui::SetDragDropPayload("PREFAB", path.c_str(), path.size() + 1); ImGui::TextUnformatted(name.c_str()); ImGui::EndDragDropSource(); }
             if (ext == ".cpp" && ImGui::BeginDragDropSource()) { const std::string rel = U8(e.path().lexically_relative(P(Scripts::Folder()))); ImGui::SetDragDropPayload("SCRIPT", rel.c_str(), rel.size() + 1); ImGui::TextUnformatted(name.c_str()); ImGui::EndDragDropSource(); }
             if (script && ImGui::BeginDragDropSource()) { ImGui::SetDragDropPayload("SCRIPT", scriptName.c_str(), scriptName.size() + 1); ImGui::TextUnformatted(name.c_str()); ImGui::EndDragDropSource(); }
@@ -714,8 +723,8 @@ void Editor::ProjectPanel() {
                 if (ImGui::MenuItem("Delete...", "Del")) OpenDelete(path);
                 ImGui::EndDisabled(); ImGui::Separator(); if (ImGui::MenuItem("Show in Explorer")) Platform::Reveal(folder ? path : dir); ImGui::EndPopup();
             }
-            const char* icon = folder ? ICON_FOLDER : isScene ? ICON_GLOBE : model ? ICON_CUBE : moves ? ICON_GRAPH : clip ? ICON_ANIMATION : sound ? ICON_SOUND : prefab ? ICON_PREFAB : script || cppFile ? ICON_CODE : graph ? ICON_GRAPH : shader ? ICON_SHADER : ICON_FILE;
-            ImU32 col = folder ? IM_COL32(230, 190, 100, 255) : isScene ? IM_COL32(120, 180, 255, 255) : model ? IM_COL32(120, 220, 220, 255) : clip || moves ? IM_COL32(190, 170, 255, 255) : sound ? IM_COL32(255, 200, 130, 255) : prefab ? IM_COL32(140, 220, 150, 255) : cppFile ? IM_COL32(110, 170, 255, 255) : script ? IM_COL32(200, 150, 245, 255) : shader ? IM_COL32(255, 150, 120, 255) : IM_COL32(180, 180, 190, 255);
+            const char* icon = folder ? ICON_FOLDER : isScene ? ICON_GLOBE : model ? ICON_CUBE : land ? ICON_TERRAIN : moves ? ICON_GRAPH : clip ? ICON_ANIMATION : sound ? ICON_SOUND : prefab ? ICON_PREFAB : script || cppFile ? ICON_CODE : graph ? ICON_GRAPH : shader ? ICON_SHADER : ICON_FILE;
+            ImU32 col = folder ? IM_COL32(230, 190, 100, 255) : isScene ? IM_COL32(120, 180, 255, 255) : model ? IM_COL32(120, 220, 220, 255) : land ? IM_COL32(140, 200, 110, 255) : clip || moves ? IM_COL32(190, 170, 255, 255) : sound ? IM_COL32(255, 200, 130, 255) : prefab ? IM_COL32(140, 220, 150, 255) : cppFile ? IM_COL32(110, 170, 255, 255) : script ? IM_COL32(200, 150, 245, 255) : shader ? IM_COL32(255, 150, 120, 255) : IM_COL32(180, 180, 190, 255);
             ImDrawList* dl = ImGui::GetWindowDrawList(); float is = ImGui::GetFontSize() * 2.4f;
             if (material || view.raw) {
                 ImTextureID picture = material ? MaterialThumbnail(materialName) : (ImTextureID)(intptr_t)view.raw; float a = view.raw ? (float)view.width / view.height : 1, h = is + 6, w = std::min(h * a, cell); h = w / a;
@@ -790,6 +799,7 @@ void Editor::Undo() {
     Step s = std::move(undo.back()); undo.pop_back();
     if (!s.material.empty()) { SwapMaterial(s); redo.push_back(std::move(s)); return; }
     if (!s.animation.empty()) { SwapAnimation(s); redo.push_back(std::move(s)); return; }
+    if (!s.terrain.empty()) { SwapTerrain(s); redo.push_back(std::move(s)); return; }
     if (!s.states.empty()) { SwapStates(s); redo.push_back(std::move(s)); return; }
     redo.push_back({ std::move(current) }); Restore(s.scene); current = SceneText();
 }
@@ -798,6 +808,7 @@ void Editor::Redo() {
     Step s = std::move(redo.back()); redo.pop_back();
     if (!s.material.empty()) { SwapMaterial(s); undo.push_back(std::move(s)); return; }
     if (!s.animation.empty()) { SwapAnimation(s); undo.push_back(std::move(s)); return; }
+    if (!s.terrain.empty()) { SwapTerrain(s); undo.push_back(std::move(s)); return; }
     if (!s.states.empty()) { SwapStates(s); undo.push_back(std::move(s)); return; }
     undo.push_back({ std::move(current) }); Restore(s.scene); current = SceneText();
 }
@@ -1053,6 +1064,7 @@ bool Editor::BuildGame(const BuildSettings& b, const std::string& folder, bool r
     if (!missing.empty()) return fail(missing);
     files.push_back({ "input.json", Actions::Project().Save().Dump() }); files.push_back({ "layers.json", Layers::Project().Save() }); files.push_back({ "order.json", RunOrder::Project().Save() });
     for (auto& n : Models::List()) { std::string text; if (!ReadTextFile(Models::PathOf(n), text)) return fail("could not read the model " + n); files.push_back({ "models/" + n + ".model4d", std::move(text) }); }
+    for (auto& n : Terrains::List()) { auto* t = Terrains::Find(n); if (!t) { warnings += "\nWarning: the terrain '" + n + "' is damaged and was left out."; continue; } files.push_back({ "terrains/" + n + ".terrain4d", t->Save() }); }
     for (auto& n : Animations::List()) { auto* c = Animations::Find(n); if (!c) { warnings += "\nWarning: the animation '" + n + "' is damaged and was left out."; continue; } files.push_back({ "animations/" + n + ".anim4d", c->Save() }); }
     for (auto& n : StateMachines::List()) { auto* m = StateMachines::Find(n); if (!m) { warnings += "\nWarning: the animation states '" + n + "' are damaged and were left out."; continue; } files.push_back({ "animations/" + n + ".states4d", m->Save() }); }
     for (auto& n : Sounds::List()) { std::string text; if (!Sounds::Find(n)) { warnings += "\nWarning: the sound '" + n + "' is damaged and was left out."; continue; } if (!ReadTextFile(Sounds::PathOf(n), text)) return fail("could not read the sound " + n); files.push_back({ "sounds/" + n + ".wav", std::move(text) }); }

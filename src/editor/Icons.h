@@ -22,6 +22,7 @@
 #define ICON_MOVE "\uE7C2"
 #define ICON_ROTATE "\uE7AD"
 #define ICON_SCALE "\uE740"
+#define ICON_TERRAIN "\uE7AC"
 #define ICON_BONE "\uE71B"
 #define ICON_CUBE "\uF158"
 #define ICON_EMPTY "\uE8EC"

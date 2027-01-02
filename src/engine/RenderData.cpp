@@ -214,11 +214,17 @@ bool RenderData::InPicture(const DrawItem& it, const Camera4& cam, const Mat4& p
 void RenderData::Order(std::vector<Entry>& list) {
     std::stable_sort(list.begin(), list.end(), [](auto& a, auto& b) { return a.s->renderOrder != b.s->renderOrder ? a.s->renderOrder < b.s->renderOrder : a.rank != b.rank ? a.rank < b.rank : a.distance > b.distance; });
 }
+RenderData::Span RenderData::SpanOf(const Mesh4D& m, const Plane& p) {
+    const Span whole{ 0, (uint32_t)m.tets.size(), 0, (uint32_t)m.verts.size() }; if (!m.layers || std::fabs(p.n.w) < 1e-6f) return whole;
+    const Vec4& h = m.halfExtent; const float spread = std::fabs(p.n.x) * h.x + std::fabs(p.n.y) * h.y + std::fabs(p.n.z) * h.z, a = (-p.d - spread) / p.n.w, b = (-p.d + spread) / p.n.w; const double low = std::min(a, b) - 1e-5, high = std::max(a, b) + 1e-5; if (high < -0.5 || low > 0.5) return { 0, 0, 0, 0 };
+    const int from = (int)std::clamp(std::floor((low + 0.5) * m.layers), 0.0, m.layers - 1.0), to = (int)std::clamp(std::floor((high + 0.5) * m.layers), 0.0, m.layers - 1.0); const uint32_t each = whole.count / m.layers, level = whole.vertices / (m.layers + 1); return { from * each, (to - from + 1) * each, from * level, (to - from + 2) * level };
+}
 size_t RenderData::CountSlice(const Mesh4D& mesh, const Plane& p) {
-    Settle(mesh); static std::vector<uint8_t> in; const size_t n = mesh.verts.size(); in.resize(n); const Vertex4* v = mesh.verts.data(); for (size_t i = 0; i < n; i++) in[i] = v[i].p.x * p.n.x + v[i].p.y * p.n.y + v[i].p.z * p.n.z + v[i].p.w * p.n.w + p.d >= 0;
-    static const uint8_t corners[5] = { 0, 3, 6, 3, 0 }; const uint32_t* q = mesh.tets.data(); size_t r = 0; for (size_t i = 0, m = mesh.tets.size(); i < m; i += 4) r += corners[in[q[i]] + in[q[i + 1]] + in[q[i + 2]] + in[q[i + 3]]]; return r;
+    Settle(mesh); static std::vector<uint8_t> in; const Span s = SpanOf(mesh, p); in.resize(mesh.verts.size()); const Vertex4* v = mesh.verts.data(); for (size_t i = s.vertex, n = i + s.vertices; i < n; i++) in[i] = v[i].p.x * p.n.x + v[i].p.y * p.n.y + v[i].p.z * p.n.z + v[i].p.w * p.n.w + p.d >= 0;
+    static const uint8_t corners[5] = { 0, 3, 6, 3, 0 }; const uint32_t* q = mesh.tets.data(); size_t r = 0; for (size_t i = s.first, m = i + s.count; i < m; i += 4) r += corners[in[q[i]] + in[q[i + 1]] + in[q[i + 2]] + in[q[i + 3]]]; return r;
 }
 size_t RenderData::CutSizes::For(const Mesh4D& mesh, const Plane& p) {
+    if (mesh.layers) return CountSlice(mesh, p);
     if (!seen || version != mesh.version || Length(n - p.n) * mesh.radius > 1e-6f) { seen = true; version = mesh.version; n = p.n; most.clear(); return CountSlice(mesh, p); }       // the first time in this direction
     constexpr int kSteps = 256;
     if (most.empty()) {
@@ -230,11 +236,11 @@ size_t RenderData::CutSizes::For(const Mesh4D& mesh, const Plane& p) {
     return most[std::clamp((int)((-p.d - low) / step), 0, kSteps - 1)];
 }
 void RenderData::Slice(const Mesh4D& mesh, const Vec4& normal, float offset, std::vector<Vertex4>& out) {
-    Settle(mesh); static std::vector<float> side; const size_t n = mesh.verts.size(); out.clear(); side.resize(n); const Vertex4* v = mesh.verts.data();
-    for (size_t i = 0; i < n; i++) side[i] = v[i].p.x * normal.x + v[i].p.y * normal.y + v[i].p.z * normal.z + v[i].p.w * normal.w + offset;
+    Settle(mesh); static std::vector<float> side; const Span some = SpanOf(mesh, { normal, offset }); out.clear(); side.resize(mesh.verts.size()); const Vertex4* v = mesh.verts.data();
+    for (size_t i = some.vertex, n = i + some.vertices; i < n; i++) side[i] = v[i].p.x * normal.x + v[i].p.y * normal.y + v[i].p.z * normal.z + v[i].p.w * normal.w + offset;
     auto cut = [&](uint32_t a, uint32_t b) { float t = side[a] / (side[a] - side[b]); out.push_back({ Lerp(v[a].p, v[b].p, t), Lerp(v[a].n, v[b].n, t), Lerp(v[a].t, v[b].t, t) }); };
     const uint32_t* q = mesh.tets.data(); const float* s = side.data();
-    for (size_t i = 0, m = mesh.tets.size(); i < m; i += 4) {
+    for (size_t i = some.first, m = i + some.count; i < m; i += 4) {
         int k = (s[q[i]] >= 0) + (s[q[i + 1]] >= 0) * 2 + (s[q[i + 2]] >= 0) * 4 + (s[q[i + 3]] >= 0) * 8; if (k == 0 || k == 15) continue;
         uint32_t in[4], ex[4]; int a = 0, b = 0; for (int c = 0; c < 4; c++) if (k >> c & 1) in[a++] = q[i + c]; else ex[b++] = q[i + c];
         if (a == 1) for (int c = 0; c < 3; c++) cut(in[0], ex[c]); else if (b == 1) for (int c = 0; c < 3; c++) cut(in[c], ex[0]);

@@ -1,6 +1,7 @@
 #include "Convex4D.h"
 #include "Mesh4D.h"
 #include <array>
+#include <functional>
 #include <map>
 #include <memory>
 
@@ -355,6 +356,15 @@ std::unique_ptr<ConvexShape> Make(const std::string& name) {
 static std::map<std::string, std::unique_ptr<ConvexShape>> cache;
 static std::map<std::string, std::unique_ptr<ConvexSet>> sets;
 void ForgetConvex(const std::string& mesh) { cache.erase(mesh); sets.erase(mesh); }
+void ConvexSet::Group() {
+    boxes.clear(); order.clear(); if (parts.empty()) return; auto around = [&](int first, int count) { Box b; b.first = first; b.count = count; b.low = Vec4(1, 1, 1, 1) * 1e9f; b.high = b.low * -1; for (int i = first; i < first + count; i++) for (int a = 0; a < 4; a++) { b.low[a] = std::min(b.low[a], parts[order[i]].low[a]); b.high[a] = std::max(b.high[a], parts[order[i]].high[a]); } return b; };
+    for (size_t i = 0; i < parts.size(); i++) order.push_back((int)i); { const Box all = around(0, (int)order.size()); low = all.low; high = all.high; } if (parts.size() <= 8) { order.clear(); return; }
+    std::function<void(int, int)> add = [&](int first, int count) {
+        const size_t at = boxes.size(); boxes.push_back(around(first, count)); if (count <= 4) return; int axis = 0; const Vec4 d = boxes[at].high - boxes[at].low; for (int a = 1; a < 4; a++) if (d[a] > d[axis]) axis = a;
+        const int half = count / 2; std::nth_element(order.begin() + first, order.begin() + first + half, order.begin() + first + count, [&](int x, int y) { const float p = parts[x].low[axis] + parts[x].high[axis], q = parts[y].low[axis] + parts[y].high[axis]; return p != q ? p < q : x < y; });
+        add(first, half); boxes[at].count = 0; boxes[at].other = (int)boxes.size(); add(first + half, count - half);
+    }; add(0, (int)order.size());
+}
 ConvexSet MakeConvexSet(const Mesh4D& m) {
     ConvexSet set; set.bound = m.radius; Mass(m, set.centroid, set.moment);
     for (auto& p : m.pieces) {
@@ -362,7 +372,7 @@ ConvexSet MakeConvexSet(const Mesh4D& m) {
         q.inner = p.round; if (p.round <= 0) { q.inner = q.reach; for (auto& f : p.planes) q.inner = std::min(q.inner, f.second - Dot(f.first, q.center)); }
         set.bound = std::max(set.bound, q.shape.bound); set.parts.push_back(std::move(q));
     }
-    return set;
+    set.Group(); return set;
 }
 const ConvexSet* GetConvexSet(const std::string& mesh) {
     auto it = sets.find(mesh); if (it != sets.end()) return it->second.get();

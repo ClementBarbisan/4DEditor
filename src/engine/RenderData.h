@@ -66,10 +66,11 @@ void Order(std::vector<Entry>& list);
 Entry MakeEntry(const DrawItem& it, const Surface& s, const Camera4& cam);
 struct Plane { Vec4 n; float d; bool Is(const Plane& o, float radius) const { return Length(n - o.n) * radius + std::fabs(d - o.d) < 2e-5f; } };       // where the slice cuts a mesh, in its own axes
 inline Plane PlaneOf(const DrawItem& it, const Camera4& cam) { const Vec4 ana = cam.basis.Col(3); Plane p; for (int c = 0; c < 4; c++) p.n[c] = Dot(it.world.m.Col(c), ana); p.d = Dot(ana, it.world.t - cam.pos); return p; }
+struct Span { uint32_t first, count, vertex, vertices; }; Span SpanOf(const Mesh4D& mesh, const Plane& p);     // the indices, and the vertices they need, that a slice can meet: all, except for meshes in layers
 size_t CountSlice(const Mesh4D& mesh, const Plane& p);     // how many corners the triangles of Slice have
 // At most that many; quick when only the distance changes, as on the way along W.
 struct CutSizes { uint64_t version = 0; Vec4 n; float low = 0, step = 0; std::vector<uint32_t> most; bool seen = false; size_t For(const Mesh4D& mesh, const Plane& p);
-    bool Ready(const Mesh4D& mesh, const Plane& p) const { return !most.empty() && version == mesh.version && Length(n - p.n) * mesh.radius <= 1e-6f; } };     // For answers at once
+    bool Ready(const Mesh4D& mesh, const Plane& p) const { return mesh.layers || (!most.empty() && version == mesh.version && Length(n - p.n) * mesh.radius <= 1e-6f); } };     // For answers at once
 inline bool InSlice(const DrawItem& it, const Camera4& cam) { return std::fabs(cam.ToView(it.world.t).w) <= it.worldRadius; }
 // That box. False when nothing of the object can be in the picture.
 bool InPicture(const DrawItem& it, const Camera4& cam, const Mat4& proj, SliceBox& box);

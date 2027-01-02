@@ -34,7 +34,7 @@ void ReplaceWord(std::string& t, const std::string& from, const std::string& to)
 
 bool AssetFiles::Within(const std::string& p, const std::string& f) { return p.size() >= f.size() && Low(p.substr(0, f.size())) == Low(f) && (p.size() == f.size() || p[f.size()] == '/'); }
 std::string AssetFiles::FolderFor(const std::string& file) {
-    static const std::pair<const char*, const char*> ends[] = { { ".lua", "scripts" }, { ".cpp", "scripts" }, { ".h", "scripts" }, { ".hlsl", "shaders" }, { ".graph4d", "shaders" }, { ".mat4d", "materials" }, { ".model4d", "models" }, { ".wav", "sounds" }, { ".anim4d", "animations" }, { ".states4d", "animations" }, { ".prefab4d", "prefabs" }, { ".scene4d", "scenes" } };
+    static const std::pair<const char*, const char*> ends[] = { { ".lua", "scripts" }, { ".cpp", "scripts" }, { ".h", "scripts" }, { ".hlsl", "shaders" }, { ".graph4d", "shaders" }, { ".mat4d", "materials" }, { ".model4d", "models" }, { ".wav", "sounds" }, { ".anim4d", "animations" }, { ".states4d", "animations" }, { ".terrain4d", "terrains" }, { ".prefab4d", "prefabs" }, { ".scene4d", "scenes" } };
     const std::string e = Low(fs::u8path(file).extension().u8string()); for (auto& x : ends) if (e == x.first) return x.second; return Assets::IsImage(file) ? "textures" : "";
 }
 std::string AssetFiles::CopyInto(const std::string& file, const std::string& folder, std::string& error) {

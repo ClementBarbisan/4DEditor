@@ -6,6 +6,7 @@
 #include "../engine/Model.h"
 #include "../engine/Scene.h"
 #include "../engine/Script.h"
+#include "../engine/Terrain.h"
 #include <algorithm>
 #include <cstring>
 #include <filesystem>
@@ -24,7 +25,7 @@ bool IsFile(const std::string& p) { std::error_code ec; return fs::exists(fs::u8
 // Which folder of the project holds what, and how other files write the name.
 struct Place { const char* folder; const char* ending; int kind; bool keep; };
 const Place kPlaces[] = { { "scripts", ".lua", Rename::Script, true }, { "materials", ".mat4d", Rename::Material, false }, { "textures", "", Rename::Texture, true }, { "shaders", ".hlsl", Rename::Shader, false }, { "shaders", ".graph4d", Rename::Shader, false },
-    { "models", ".model4d", Rename::Model, false }, { "sounds", ".wav", Rename::Sound, false }, { "animations", ".anim4d", Rename::Animation, false }, { "animations", ".states4d", Rename::States, false }, { "prefabs", ".prefab4d", Rename::Prefab, false } };
+    { "models", ".model4d", Rename::Model, false }, { "sounds", ".wav", Rename::Sound, false }, { "animations", ".anim4d", Rename::Animation, false }, { "animations", ".states4d", Rename::States, false }, { "prefabs", ".prefab4d", Rename::Prefab, false }, { "terrains", ".terrain4d", Rename::Terrain, false } };
 
 // Goes over the fields of a component and changes those that name the asset. Components describe their fields themselves, so this also works for those written in C++ for a project.
 struct Names : Visitor {
@@ -38,7 +39,7 @@ struct Names : Visitor {
     void Color(const char*, Vec4&) override {}
     void Enum(const char*, int&, const char* const*, int) override {}
     void Text(const char*, std::string&) override {}
-    void MeshRef(const char* n, std::string&) override { At(n, Rename::Model); }
+    void MeshRef(const char* n, std::string&) override { At(n, Rename::Model); At(n, Rename::Terrain); }
     void SceneRef(const char* n, std::string&) override { At(n, Rename::Scene); }
     void ScriptRef(const char* n, std::string&) override { At(n, Rename::Script); script = true; shader = false; }
     void MaterialRef(const char* n, std::string&) override { At(n, Rename::Material); }
@@ -71,6 +72,7 @@ bool Unlikely(const std::string& line, size_t at) {
 
 bool Rename::Map(int kind, std::string& v) const {
     if (v.empty() || std::find(kinds.begin(), kinds.end(), kind) == kinds.end()) return false; std::string rest;
+    if (kind == Terrain) { if (!Terrains::Is(v)) return false; std::string n = Terrains::NameOf(v); const bool hit = folder ? Below(n, from) : Same(n, from); if (hit) v = Terrains::MeshOf(folder ? to + n.substr(from.size()) : to); return hit; }
     if (kind == Model) if (const size_t at = v.find('#'); at != std::string::npos) { rest = v.substr(at); v.resize(at); }       // "Car#2" is a part of the model Car
     const bool hit = folder ? Below(v, from) : Same(v, from); if (hit) v = folder ? to + v.substr(from.size()) : to; v += rest; return hit;
 }

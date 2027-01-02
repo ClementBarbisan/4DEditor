@@ -14,6 +14,7 @@
 #include <imgui.h>
 
 GameObject* Editor::AddModel(const std::string& name, GameObject* parent) {
+    if (Terrains::Is(name)) return AddTerrain(Terrains::NameOf(name), parent);
     auto* o = Models::Place(scene, name, parent, true); if (!o) { LOG_ERROR("The model '%s' could not be used", name.c_str()); return nullptr; }
     if (!parent) for (int i = 0; i < 4; i++) { const Vec4 p = camPos + SceneCamera().basis.Col(2) * 7; o->transform.position[i] = std::round(p[i] * 2) / 2; } return o;
 }

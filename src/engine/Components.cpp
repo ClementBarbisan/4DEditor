@@ -2,6 +2,7 @@
 #include "Layers.h"
 #include "Convex4D.h"
 #include "CustomShader.h"
+#include "Terrain.h"
 #include <cstring>
 
 REGISTER_COMPONENT(FullscreenEffect, "Rendering");
@@ -29,7 +30,7 @@ void FullscreenEffect::Reflect(Visitor& v) {
     if (v.Interactive()) Shaders::Sync(properties, shader);
     v.Properties(properties);
 }
-int Collider::For(const std::string& m) { return m == "Terrain" ? Terrain : m == "Tesseract" ? Hyperbox : m != "Hypersphere" && (GetConvexShape(m) || GetConvexSet(m)) ? Convex : Hypersphere; }
+int Collider::For(const std::string& m) { return m == "Terrain" || Terrains::Is(m) ? Terrain : m == "Tesseract" ? Hyperbox : m != "Hypersphere" && (GetConvexShape(m) || GetConvexSet(m)) ? Convex : Hypersphere; }
 void Collider::Reflect(Visitor& v) {
     static const char* shapes[] = { "Hyperbox", "Hypersphere", "Terrain", "Convex (from mesh)", "Plane (infinite)" };
     v.Enum("Shape", shape, shapes, 5);

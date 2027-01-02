@@ -30,6 +30,8 @@ struct Mesh4D {
     std::vector<ConvexPiece> pieces;   // shapes that are not in the table of exact formulas; together they fill the object
     bool hasMass = false; Vec4 centroid, moment;   // of the pieces, for models; see ConvexShape
     bool closed = true;           // false for the terrain sheet
+    bool ground = false;          // a terrain: too large for outlines
+    int layers = 0;               // the tetrahedra and the vertices come in that many equal layers along W, from -0.5 to 0.5: only a few of them are in a slice
     const Mesh4D* rest = nullptr;    // of shapes that move: the resting one, which has the same tetrahedra
     uint64_t version = 0;         // shapes that move get a new, unique number whenever they change; others keep 0
     std::shared_ptr<void> loaded; // what PrepareMesh made of it

@@ -6,6 +6,7 @@
 #include "../engine/Physics4D.h"
 #include "../engine/Script.h"
 #include "../engine/Sound.h"
+#include "../engine/Terrain.h"
 #include "AssetWatch.h"
 #include "GameView.h"
 #include "Code.h"
@@ -38,7 +39,7 @@ public:
     std::string Describe() const;              // one-line state summary for automated runs
 
 private:
-    enum class Tool { Select, Move, Rotate, Scale };
+    enum class Tool { Select, Move, Rotate, Scale, Sculpt };
     enum class Play { Stopped, Playing, Paused };
 
     // Editor.cpp
@@ -92,7 +93,7 @@ private:
     void InspectorPanel();
 
     // MaterialPanel.cpp
-    struct Step { std::string scene, material, text, animation, states; };  // undo: a whole scene, or the text of one material or animation
+    struct Step { std::string scene, material, text, animation, states, terrain; };  // undo: a whole scene, or the text of one material, animation or terrain. terrain: as a mesh is named
     int MaterialUsers(const std::string& name) const; void SetMaterial(GameObject& o, const std::string& name); void SetTexture(GameObject& o, const std::string& texture);
     std::string ImportSound(const std::string& path, const std::string& folder = ""); void PreviewSound(const std::string& name); uint64_t previewVoice = 0; std::string previewedSound;
     std::string ImportImage(const std::string& path, const std::string& folder = ""); void NewMaterialDialog(); ImTextureID MaterialThumbnail(const std::string& name);
@@ -113,6 +114,10 @@ private:
     AssetWatch assetWatch; std::vector<AssetWatch::Item> assetsToConvert; double nextAssetLook = 0; void WatchAssets(); std::string ConvertAsset(const AssetWatch::Item& item);      // files that other programs put into the project
     void RunAssetJobs(); void SettleAssets(); void ForgetAssets(); void DuplicateAsset(const std::string& path); void MoveAsset(const std::string& path, const std::string& folder); void NewAssetFolder(); void OpenDelete(const std::string& path); void DeleteDialog(); void ApplyDelete();
     void CloseDeletedScripts(const std::string& path); void CloseDeletedGraphs(const std::string& path); std::string ImportFolder(const std::string& kind) const; bool ImportFile(const std::string& path, const std::string& folder);
+
+    // TerrainPanel.cpp
+    struct { TerrainBrush brush; bool active = false; uint64_t object = 0; float level = 0; } sculpt; std::string terrainDirty, terrainBefore;
+    GameObject* AddTerrain(const std::string& name, GameObject* parent); GameObject* NewTerrain(int start, int across, GameObject* parent); void OwnTerrain(GameObject& o); void CommitTerrain(); void SwapTerrain(Step& s); void SculptBar(); bool Sculpt(const Camera4& cam, ImVec2 pos, ImVec2 size, bool hovered, float dt);
 
     // RigPanel.cpp
     struct RigView { bool open = false, bones = false, guessed = false, turned = false, mirror = true, dirty = true; std::string name, problem, notes; Model model; std::array<Vec4, Human::Count> joints; float yaw = 0, time = 0; int movement = -1, dragged = -1; } rig;

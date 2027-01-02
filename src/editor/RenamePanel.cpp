@@ -47,12 +47,12 @@ void Editor::ApplyRename() {
     const bool same = current == saved, itself = !scenePath.empty() && r.MapPath(scenePath) == r.newPath; scenePath = r.MapPath(scenePath); projectDir = r.MapPath(projectDir); projectFile = r.newPath;
     RenameOpenScripts(r); RenameOpenGraphs(r); r.Map(Rename::Material, selectedMaterial); r.Map(Rename::States, statesView.name); if (anim.model) r.MapClip(anim.clip); else r.Map(Rename::Animation, anim.clip); previewedSound.clear();
     for (auto* steps : { &undo, &redo }) for (auto& s : *steps) {
-        r.Map(Rename::Material, s.material); r.Map(Rename::Animation, s.animation); r.Map(Rename::States, s.states); if (!s.scene.empty()) { s.scene = r.PatchScene(s.scene, itself); continue; }
+        r.Map(Rename::Material, s.material); r.Map(Rename::Animation, s.animation); r.Map(Rename::States, s.states); r.Map(Rename::Terrain, s.terrain); if (!s.scene.empty()) { s.scene = r.PatchScene(s.scene, itself); continue; }
         if (!s.material.empty()) r.PatchFile("x.mat4d", s.text); else if (!s.states.empty()) r.PatchFile("x.states4d", s.text);
     }
     for (auto& w : outer) {      // what waits behind an open prefab
         const bool equal = w.current == w.saved, self = !w.path.empty() && r.MapPath(w.path) == r.newPath; w.path = r.MapPath(w.path); w.current = r.PatchScene(w.current, self); w.saved = equal ? w.current : r.PatchScene(w.saved, self);
-        for (auto* steps : { &w.undo, &w.redo }) for (auto& s : *steps) { r.Map(Rename::Material, s.material); r.Map(Rename::Animation, s.animation); r.Map(Rename::States, s.states); if (!s.scene.empty()) s.scene = r.PatchScene(s.scene, self); else if (!s.material.empty()) r.PatchFile("x.mat4d", s.text); else if (!s.states.empty()) r.PatchFile("x.states4d", s.text); }
+        for (auto* steps : { &w.undo, &w.redo }) for (auto& s : *steps) { r.Map(Rename::Material, s.material); r.Map(Rename::Animation, s.animation); r.Map(Rename::States, s.states); r.Map(Rename::Terrain, s.terrain); if (!s.scene.empty()) s.scene = r.PatchScene(s.scene, self); else if (!s.material.empty()) r.PatchFile("x.mat4d", s.text); else if (!s.states.empty()) r.PatchFile("x.states4d", s.text); }
     }
     ForgetAssets(); RunOrder::LoadProject();
     const std::string before = saved; Restore(r.PatchScene(current, itself)); current = SceneText(); saved = same ? current : r.PatchScene(before, itself);

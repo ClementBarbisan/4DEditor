@@ -87,6 +87,7 @@
     <ClCompile Include="src\engine\Layers.cpp" />
     <ClCompile Include="src\engine\RunOrder.cpp" />
     <ClCompile Include="src\engine\States.cpp" />
+    <ClCompile Include="src\engine\Terrain.cpp" />
     <ClCompile Include="src\engine\App.cpp" />
     <ClCompile Include="src\engine\Net.cpp" />
     <ClCompile Include="src\engine\NetLink.cpp" />

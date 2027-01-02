@@ -1,6 +1,7 @@
 // Exact collision between convex 4D shapes: polytopes from their cells, curved shapes from formulas.
 #pragma once
 #include "Math4D.h"
+#include <algorithm>
 #include <string>
 #include <utility>
 #include <vector>
@@ -19,7 +20,14 @@ const ConvexShape* GetConvexShape(const std::string& mesh);   // nullptr if the 
 // Objects that are not convex, such as rings, as a set of convex parts with the mass of the whole. nullptr if the mesh has none.
 struct ConvexSet {
     struct Part { ConvexShape shape; float round = 0; Vec4 center; float reach = 0, inner = 0; Vec4 low, high; };   // reach: a ball around center that holds the part, inner: one inside it; low, high: the box around it
-    std::vector<Part> parts; Vec4 centroid, moment; float bound = 0;
+    std::vector<Part> parts; Vec4 centroid, moment, low, high; float bound = 0;      // low, high: the box around all of them
+    // Boxes around groups of parts, so that the few near something are found without looking at each.
+    struct Box { Vec4 low, high; int first = 0, count = 0, other = 0; }; std::vector<Box> boxes; std::vector<int> order; void Group();
+    template <class F> void Near(const F& meets, std::vector<int>& out) const {      // meets(low, high). The parts in their usual order
+        out.clear(); if (boxes.empty()) { for (size_t i = 0; i < parts.size(); i++) if (meets(parts[i].low, parts[i].high)) out.push_back((int)i); return; }
+        int stack[64], n = 0; stack[n++] = 0; while (n) { const int at = stack[--n]; const Box& b = boxes[at]; if (!meets(b.low, b.high)) continue; if (!b.count) { stack[n++] = b.other; stack[n++] = at + 1; continue; } for (int i = b.first; i < b.first + b.count; i++) if (const Part& p = parts[order[i]]; meets(p.low, p.high)) out.push_back(order[i]); }
+        std::sort(out.begin(), out.end());
+    }
 };
 const ConvexSet* GetConvexSet(const std::string& mesh);
 ConvexSet MakeConvexSet(const struct Mesh4D& m);             // of its pieces

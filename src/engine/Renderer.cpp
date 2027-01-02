@@ -381,7 +381,7 @@ void Renderer::KeepCuts(const RenderTarget& t, const std::vector<DrawItem>& item
     std::vector<Want*> order; for (auto& w : wants) if (!w.cut && w.uses >= 2) order.push_back(&w); std::stable_sort(order.begin(), order.end(), [](const Want* a, const Want* b) { return a->uses > b->uses; }); size_t counted = 0;
     bool bound = false; const float noWire[4] = { 0, 1, 1, 1 };
     for (Want* next : order) {
-        Want& w = *next; const Mesh4D& m = *w.it->mesh; const bool bends = m.bend && bendCs; if (bends && m.tets.size() > kBends) continue; if (!bends && (m.version || !cutSizes[&m].Ready(m, w.plane))) { const size_t n = m.tets.size() / 4; if (counted && counted + n > kCount) continue; counted += n; }
+        Want& w = *next; const Mesh4D& m = *w.it->mesh; const bool bends = m.bend && bendCs; if (bends && m.tets.size() > kBends) continue; if (!bends && !m.layers && (m.version || !cutSizes[&m].Ready(m, w.plane))) { const size_t n = m.tets.size() / 4; if (counted && counted + n > kCount) continue; counted += n; }
         const size_t corners = bends ? m.tets.size() * 3 / 2 : m.version ? RenderData::CountSlice(m, w.plane) : cutSizes[&m].For(m, w.plane), need = corners + corners / 50 + 192; KeptCut* best = nullptr;       // rounding may differ a little on the graphics card
         for (auto& k : kept) if (!k->taken && k->view == &t && k->room >= need && k->room < need * 4 && (!best || k->room < best->room)) best = k.get();      // of an earlier picture of the same view
         if (!best) {
@@ -392,7 +392,7 @@ void Renderer::KeepCuts(const RenderTarget& t, const std::vector<DrawItem>& item
         if (!bound) { bound = true; ID3D11Buffer* none = nullptr; UINT zero = 0; ctx->IASetVertexBuffers(0, 1, &none, &zero, &zero); ctx->IASetInputLayout(meshLayout.Get()); ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_LINELIST_ADJ); ctx->VSSetShader(keepVs.Get(), nullptr, 0); ctx->GSSetShader(keepGs.Get(), nullptr, 0); ctx->PSSetShader(nullptr, nullptr, 0); ctx->OMSetRenderTargets(0, nullptr, nullptr); ctx->OMSetDepthStencilState(depthOff.Get(), 0); }
         DrawItem alone; alone.mesh = w.it->mesh; alone.world = w.it->world; alone.rotation = w.it->rotation; alone.scale = w.it->scale; SetObject(alone, cam, noWire, {});
         GpuMesh& g = Upload(m); UINT stride = sizeof(Vertex4), off = 0; ctx->IASetVertexBuffers(0, 1, g.vb.GetAddressOf(), &stride, &off); ctx->IASetIndexBuffer(g.ib.Get(), DXGI_FORMAT_R32_UINT, 0);
-        ctx->SOSetTargets(1, best->vb.GetAddressOf(), &off); ctx->DrawIndexed(g.indexCount, 0, 0);
+        ctx->SOSetTargets(1, best->vb.GetAddressOf(), &off); const auto span = RenderData::SpanOf(m, w.plane); ctx->DrawIndexed(span.count, span.first, 0);
     }
     if (bound) { ID3D11Buffer* none = nullptr; UINT zero = 0; ctx->SOSetTargets(1, &none, &zero); ctx->GSSetShader(nullptr, nullptr, 0); }
     for (size_t i = 0; i < items.size(); i++) if (of[i] >= 0) if ((cutOf[i] = wants[of[i]].cut)) cutOf[i]->used = 0;
@@ -425,7 +425,7 @@ void Renderer::Render(RenderTarget& t, const Camera4& cam, const std::vector<Dra
         UINT stride = sizeof(Vertex4), off = 0;
         ctx->IASetVertexBuffers(0, 1, g.vb.GetAddressOf(), &stride, &off);
         ctx->IASetIndexBuffer(g.ib.Get(), DXGI_FORMAT_R32_UINT, 0);
-        ctx->DrawIndexed(g.indexCount, 0, 0);
+        const auto span = RenderData::SpanOf(*it.mesh, RenderData::PlaneOf(it, cam)); ctx->DrawIndexed(span.count, span.first, 0);
     };
     auto inSlice = [&](const DrawItem& it) { return RenderData::InSlice(it, cam); };
 
@@ -523,13 +523,13 @@ void Renderer::Render(RenderTarget& t, const Camera4& cam, const std::vector<Dra
     Bind(wire, edgeLayout.Get(), D3D11_PRIMITIVE_TOPOLOGY_LINELIST);
     if (opt.mode != ViewMode::Slice) {
         for (auto& it : items) {
-            if (!it.ghost || !it.mesh || it.mesh->name == "Terrain") continue;
+            if (!it.ghost || !it.mesh || it.mesh->ground) continue;
             drawWire(it, 1, it.worldRadius, opt.wireThickness, { -1, 0, 0, opt.mode == ViewMode::Projection ? 0.95f : 0.8f });
         }
     } else if (opt.ghostOpacity > 0.001f) {
         for (auto& it : items) {
             float dw = std::fabs(cam.ToView(it.world.t).w);
-            if (!it.ghost || dw - it.worldRadius > opt.ghostRange || !it.mesh || it.mesh->name == "Terrain") continue;
+            if (!it.ghost || dw - it.worldRadius > opt.ghostRange || !it.mesh || it.mesh->ground) continue;
             drawWire(it, 0, opt.ghostRange, 1, { -1, 0, 0, opt.ghostOpacity });
         }
     }

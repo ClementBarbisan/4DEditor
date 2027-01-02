@@ -61,7 +61,7 @@ Ghost outlines show nearby objects outside the slice: blue towards -W (kata), or
 | Ctrl+P | Play and stop. Esc gives the mouse back while playing |
 | Ctrl+Shift+P | Play from here: the player starts where the Scene view is, on the ground below its camera. **Here** in the toolbar does the same |
 | Ctrl+B, Ctrl+Shift+B | Build a game, rebuild the editor |
-| Q, W, E, R, F | Select, move, rotate, scale, focus. Ctrl while dragging turns snapping on or off |
+| Q, W, E, R, T, F | Select, move, rotate, scale, shape a terrain, focus. Ctrl while dragging turns snapping on or off |
 | Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+D, Del | Copy, cut, paste, duplicate, delete |
 | F2, End, Ctrl+A | Rename, drop to the floor, select all in the Hierarchy |
 | Ctrl+Shift+F | Align with view: puts the selected object, such as a camera, where the Scene view is, looking the same way |
@@ -278,6 +278,16 @@ You can also copy files into the `assets` folder of the project with Explorer or
 
 The originals of models and sounds stay where they are, and builds do not include them. `imported.json` next to `assets` remembers what was converted. When you replace an original with another version, that becomes a new model and the first one stays.
 
+## Terrains
+
+**Create > Terrain to Shape** puts a ground into the scene that you shape with brushes: *Flat*, *Flat, Fine Detail*, *Hills*, or one that the project already has. Press **T**, or the last of the tools in the toolbar, and hold the left mouse button on the ground in the Scene view.
+
+- **Raise** and **Lower** (Shift swaps them), **Smooth** (Ctrl does it with every brush), **Flatten** to the height where you started, **Roughen** for small bumps.
+- **Size** (Ctrl and the mouse wheel) is how far the brush reaches along X and Z, **Strength** how quickly it works.
+- The ground has a height at every W too. **Along W** is how far the brush reaches there: move the view along W with Shift and the mouse wheel, and another landscape lies there. **Every W** shapes all of them alike.
+- Terrains are files in `assets/terrains`. Objects that show the same one change together; **Make Its Own** gives the selected object a copy. The built-in *Terrain* is a formula: **Make It Editable** turns it into a file with the same hills.
+- The Collider is exactly the ground that you see. Scale the object to make it wider or higher, but it cannot be rotated. Undo works for every stroke, and built games contain the terrains.
+
 ## 3D models
 
 Drop an `.fbx`, `.glb`, `.gltf`, `.obj` or `.stl` file onto the window, or use **Import 3D Model** in the Project panel. A 3D model has no size along W, so you choose how it continues there:
@@ -309,7 +319,7 @@ The pieces look like the object does at that moment, fit together without gaps, 
 
 You can also right-click a model in the Project panel and choose **Break into Pieces...**. It makes all objects with that model in the open scene destructible. If there is none, you also get the prefab *Model Breakable*: put that one into scenes, not *Model Pieces*, which is only what remains afterwards. An object breaks only if it has a Destructible: a plain model that you add to a scene later needs *Make Destructible...* too, or a Destructible from **Add Component** with the prefab chosen in *Pieces*. If you did put the pieces themselves into the scene and gave them a Destructible, they hold together until they break, and **Use the Whole Model** in the Inspector puts the model in their place. Only collisions and scripts break things: a ray does not. For a shot, call `hit.object:damage(25, hit.point)` in Lua, or `if (auto* d = hit.object->Get<Destructible>()) d->Damage(scene, 25, hit.point);` in C++.
 
-**Holes in a model, while the game runs:** add a **Carvable** to an object with a 3D model or a convex shape, and a Collider. Nothing has to be baked. Where something fast hits it, or where a script says `object:carve(place, direction, size)` (C++: `Carve`), a rough hole is cut into the model and into its Collider, in all four dimensions, and what was there flies out as debris. It goes right through W, so it is there at every W; with **W Depth** it ends after some units, and the wall is whole beyond that. Use a Destructible for things that break as a whole, and a Carvable for walls and buildings that are shot to pieces bit by bit. Once too little is left to hold a part, it breaks into a few pieces and falls: **Needs To Stand** says how much, by default a fifth of the walls and pillars at some height. Everything counts in 4D: pillars that still stand at another W hold the building, even if you cannot see them. To bring down something large, shoot all around its lowest floor. **Can Fall** switches this off. Parts that fell can be shot at as well. With a NetworkObject all players see the same holes.
+**Holes in a model, while the game runs:** add a **Carvable** to an object with a 3D model or a convex shape, and a Collider. Nothing has to be baked. Where something fast hits it, or where a script says `object:carve(place, direction, size)` (C++: `Carve`), a rough hole is cut into the model and into its Collider, in all four dimensions, and what was there flies out as debris. It goes right through W, so it is there at every W; with **W Depth** it ends after some units, and the wall is whole beyond that. Use a Destructible for things that break as a whole, and a Carvable for walls and buildings that are shot to pieces bit by bit. Once too little is left to hold a part, it breaks into a few pieces and falls: **Needs To Stand** says how much, by default a fifth of the walls and pillars at some height. Everything counts in 4D: pillars that still stand at another W hold the building, even if you cannot see them. To bring down something large, shoot all around its lowest floor. **Can Fall** switches this off. Parts that fell can be shot at as well. The Collider of a model is made of a few large parts, which also fill doorways and rooms. A Carvable prepares one in the background that follows the walls closely, which takes a few seconds for a large model; from the first hole on the object has that one, so that one can look, shoot and walk through. Built for the web, it keeps the large parts and only gets the hole. With a NetworkObject all players see the same holes.
 
 ## Animations
 
@@ -692,10 +702,10 @@ Add `REGISTER_COMPONENT(Bobber, "Scripts");` to `Behaviours.cpp`, rebuild, and i
 
 ## Tests
 
-`4DSpace.exe --selftest [math|mesh|physics|convex|rest|query|player|input|vr|shader|graph|anim|sound|glsl|particles|script|inspector|scene|human|whole|doors|ui|cpp|steps|control|joints|paths|prefabs|spots|break|layers|states|net|net2|net3|hits1..hits4|models1..models3]` runs the checks. The `hits` groups throw every shape at every other one, at thin walls and onto terrain. Redirect the output to a file to read it.
+`4DSpace.exe --selftest [math|mesh|physics|convex|rest|query|player|input|vr|shader|graph|anim|sound|glsl|particles|script|inspector|scene|human|whole|doors|ui|cpp|steps|control|joints|paths|prefabs|spots|break|terrain|layers|states|net|net2|net3|hits1..hits4|models1..models3]` runs the checks. The `hits` groups throw every shape at every other one, at thin walls and onto terrain. Redirect the output to a file to read it.
 `--selftest sounddevice` opens the real sound output and plays silence. Automated runs make no sound; `--sound out.wav` writes down what they would have played.
 Automated runs use the project given with `--project`, the one that the scene belongs to, or the one next to the editor.
-For automated screenshots: `4DSpace.exe --shot out.png --frames 60 [--play] [--select Name] [--input "10:m 700 300;12:d;14:u"]`.
+For automated screenshots: `4DSpace.exe --shot out.png --frames 60 [--play] [--select Name] [--tool sculpt] [--input "10:m 700 300;12:d;14:u"]`.
 To rebuild and restart: `4DSpace.exe --rebuild`; `--code FirstPersonController` opens a component's C++ code in Visual Studio, `--tab Input` the controls.
 To open the Humanoid window: `4DSpace.exe --rig Mannequin=Walk`, to open a prefab: `--prefab Name`.
 To import a model from the command line: `4DSpace.exe --import chair.glb`; `--drop chair.glb` opens the import window instead.

@@ -185,7 +185,7 @@ void Renderer::Render(RenderTarget& t, const Camera4& cam, const Scene& scene, c
     }
     if (front) { VkViewport v{ 0, 0, (float)t.width, (float)t.height, 0, 1 }; vkCmdSetViewport(c, 0, 1, &v); } State s = plain; s.blend = 1; s.write = false;
     if (opt.ghostOpacity > 0.001f && Use("line", "line", s)) for (auto& it : items) {
-        if (!it.mesh || !it.outline || !it.ghost || it.mesh->edges.empty() || it.mesh->name == "Terrain" || std::fabs(cam.ToView(it.world.t).w) - it.worldRadius > opt.ghostRange) continue; const size_t n = it.mesh->edges.size() / 2;
+        if (!it.mesh || !it.outline || !it.ghost || it.mesh->edges.empty() || it.mesh->ground || std::fabs(cam.ToView(it.world.t).w) - it.worldRadius > opt.ghostRange) continue; const size_t n = it.mesh->edges.size() / 2;
         Settle(*it.mesh); auto& l = lines[it.mesh]; if (l.first != Vk::Batch()) l = { Vk::Batch(), Vk::Upload(it.mesh->edges.data(), n * 32, 16) }; if (!l.second.buffer) continue; const float p[4] = { 0, std::max(it.worldRadius * 2, 0.01f), opt.ghostRange, 1 }; SetObject(it, cam, nullptr, p, { -1, 0, 0, opt.ghostOpacity }); Flush(false); vkCmdBindVertexBuffers(c, 0, 1, &l.second.buffer, &l.second.offset); vkCmdDraw(c, 4, (uint32_t)n, 0, 0);
     }
     vkCmdEndRenderPass(c); if (keep) ApplyEffects(t, opt, stencils);

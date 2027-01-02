@@ -10,9 +10,11 @@ namespace Cutting {
 // ---- the inside of a 3D model, as tetrahedra
 using Tet = std::array<uint32_t, 4>;
 struct Corner3 { Vec4 p, core; float reach = 1; };
-struct Filling { std::vector<Corner3> points; std::vector<Tet> tets; };
+struct Filling { std::vector<Corner3> points; std::vector<Tet> tets; std::vector<uint32_t> surface; };
 Filling Fill(const std::vector<Corner3>& corners, const std::vector<uint32_t>& tris);
 Filling Fill(const Model& whole);                   // points at the same place become one, so that the inside is found also where a model has seams
+// Convex parts that follow the surface closely, for collisions: the corners of each. least: which part of the whole may be empty space in one of them.
+std::vector<std::vector<Corner3>> Parts(const Filling& whole, size_t most, double least);
 void Shared(size_t count, const std::function<void(size_t)>& work, bool now = false);        // on several processors, where there are threads. now: a picture is waiting for it
 
 // ---- cutting in 4D

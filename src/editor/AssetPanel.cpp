@@ -20,7 +20,7 @@ namespace fs = std::filesystem;
 static std::string FileName(const std::string& p) { return fs::u8path(p).filename().u8string(); }
 static std::string Count(int n, const char* what) { return std::to_string(n) + " " + what + (n == 1 ? "" : "s"); }
 
-void Editor::ForgetAssets() { Materials::Forget(); Animations::Forget(); StateMachines::Forget(); Shaders::Forget(); Sounds::Refresh(); Models::Forget(); Prefabs::Forget(); renderer->ForgetTextures(); thumbnails.clear(); filePreview.reset(); }
+void Editor::ForgetAssets() { Materials::Forget(); Animations::Forget(); StateMachines::Forget(); Terrains::Forget(); Shaders::Forget(); Sounds::Refresh(); Models::Forget(); Prefabs::Forget(); renderer->ForgetTextures(); thumbnails.clear(); filePreview.reset(); }
 void Editor::SettleAssets() { HideAnimation(); CommitMaterial(); CommitAnimation(); CommitStates(); if (dirty) CommitUndo(); }
 // Jobs wait for the start of a frame, when nothing is being drawn.
 void Editor::RunAssetJobs() { auto jobs = std::move(assetJobs); assetJobs.clear(); for (auto& j : jobs) j(); }
@@ -71,7 +71,7 @@ void Editor::ApplyDelete() {
     auto gone = [&](const std::string& folder, const std::string& name, const char* ending) { return !name.empty() && AssetFiles::Within(assetDir + "/" + folder + "/" + name + ending, path); };
     CloseDeletedScripts(path); CloseDeletedGraphs(path); if (gone("materials", selectedMaterial, ".mat4d")) selectedMaterial.clear(); if (gone("animations", statesView.name, ".states4d")) statesView = {}; if (!anim.model && gone("animations", anim.clip, ".anim4d")) anim = {}; previewedSound.clear();
     std::vector<std::vector<Step>*> all{ &undo, &redo }; for (auto& w : outer) { all.push_back(&w.undo); all.push_back(&w.redo); }
-    for (auto* steps : all) steps->erase(std::remove_if(steps->begin(), steps->end(), [&](Step& s) { return gone("materials", s.material, ".mat4d") || gone("animations", s.animation, ".anim4d") || gone("animations", s.states, ".states4d"); }), steps->end());
+    for (auto* steps : all) steps->erase(std::remove_if(steps->begin(), steps->end(), [&](Step& s) { return gone("materials", s.material, ".mat4d") || gone("animations", s.animation, ".anim4d") || gone("animations", s.states, ".states4d") || gone("terrains", Terrains::NameOf(s.terrain), ".terrain4d"); }), steps->end());
     if (InPrefab() && AssetFiles::Within(scenePath, path)) ClosePrefab(); for (size_t i = outer.size(); i-- > 0;) if (AssetFiles::Within(outer[i].path, path)) { if (i) { outer.erase(outer.begin() + i); } else { outer[i].path.clear(); outer[i].saved.clear(); } }
     while (InPrefab() && AssetFiles::Within(scenePath, path)) ClosePrefab(); if (!scenePath.empty() && AssetFiles::Within(scenePath, path)) { scenePath.clear(); saved.clear(); } if (AssetFiles::Within(projectDir, path)) projectDir = fs::u8path(path).parent_path().generic_u8string(); projectFile.clear(); ForgetAssets(); LOG_INFO("%s is in the recycle bin now", FileName(path).c_str());
 }

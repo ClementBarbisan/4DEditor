@@ -7,6 +7,7 @@
 #include "Log.h"
 #include "Script.h"
 #include <chrono>
+#include "Terrain.h"
 #include <deque>
 #include <functional>
 #include <mutex>
@@ -19,6 +20,7 @@ struct Body {
     bool hollow = false;                       // a Rigidbody whose Collider is missing or off: it moves and falls, but touches nothing
     int shape = Collider::Hyperbox;            // Convex falls back to Hypersphere when the mesh is not convex
     Vec4 pos; Mat4 rot; Vec4 half; float radius = 0, bound = 0;   // pos is the center of mass
+    const TerrainShape* ground = nullptr;       // of a terrain made by hand
     ConvexInstance convex; const ConvexSet* set = nullptr; Vec4 com;           // com: center of mass relative to the object, in its axes
     float invMass = 0; Bivec invInertia;       // per plane, in the body frame
     Vec4 vel; Bivec ang; Vec4 push, moved; Bivec turned;   // moved, turned: the part of the speed that comes from a script, which has already changed the position
@@ -173,8 +175,10 @@ bool BoxBox(const Body& a, const Body& b, Manifold& m) {
     return true;
 }
 
+float HeightOf(const Body& t, float x, float z, float w) { return t.ground ? t.ground->At(x, z, w) : TerrainHeight(x, z, w); }
 // The terrain supports position and scale; rotation is ignored.
 bool TerrainContact(const Body& t, const Body& b, Manifold& m) {
+    auto TerrainHeight = [&](float x, float z, float w) { return HeightOf(t, x, z, w); };
     const Vec4& s = t.half;                     // full scale, see Gather()
     auto sample = [&](const Vec4& p, float r) {
         Vec4 l = p - t.pos;
@@ -223,12 +227,13 @@ Body PartOf(const Body& b, const ConvexSet::Part& q) {
 struct Around { Vec4 middle, half; };
 Around BoxOf(const Body& x, const Body& in) {
     const Mat4 turn = Transpose(in.rot) * x.rot; Vec4 low, high;
-    if (x.shape == Collider::Hyperbox) { high = x.half; low = -high; } else if (x.set && !x.set->parts.empty()) { low = x.set->parts[0].low; high = x.set->parts[0].high; for (auto& q : x.set->parts) for (int i = 0; i < 4; i++) { low[i] = std::min(low[i], q.low[i]); high[i] = std::max(high[i], q.high[i]); } for (int i = 0; i < 4; i++) { low[i] *= x.convex.scale[i]; high[i] *= x.convex.scale[i]; } }
+    if (x.shape == Collider::Hyperbox) { high = x.half; low = -high; } else if (x.set && !x.set->parts.empty()) { low = x.set->low; high = x.set->high; for (int i = 0; i < 4; i++) { low[i] *= x.convex.scale[i]; high[i] *= x.convex.scale[i]; } }
     else return { Transpose(in.rot) * (x.pos - in.convex.origin), Vec4(1, 1, 1, 1) * x.bound };       // its ball
     Around r; const Vec4 m = (low + high) * 0.5f, h = (high - low) * 0.5f; r.middle = Transpose(in.rot) * ((x.shape == Collider::Hyperbox ? x.pos : x.convex.origin) - in.convex.origin) + turn * m;
     for (int i = 0; i < 4; i++) { r.half[i] = x.convex.radius + 1e-3f; for (int k = 0; k < 4; k++) r.half[i] += std::fabs(turn[i][k]) * h[k]; } return r;
 }
-bool Meets(const ConvexSet::Part& q, const Vec4& scale, const Around& o) { for (int i = 0; i < 4; i++) if (q.low[i] * scale[i] > o.middle[i] + o.half[i] || q.high[i] * scale[i] < o.middle[i] - o.half[i]) return false; return true; }
+bool Meets(const Vec4& low, const Vec4& high, const Vec4& scale, const Around& o) { for (int i = 0; i < 4; i++) { const float a = low[i] * scale[i], b = high[i] * scale[i]; if (std::min(a, b) > o.middle[i] + o.half[i] || std::max(a, b) < o.middle[i] - o.half[i]) return false; } return true; }
+bool Meets(const ConvexSet::Part& q, const Vec4& scale, const Around& o) { return Meets(q.low, q.high, scale, o); }
 
 bool Remembered(const Body& a, const Body& b, Manifold& m, ContactMemory& memory, int partA, int partB);
 bool Collide(Body*& a, Body*& b, Manifold& m, ContactMemory* memory = nullptr, int partA = 0, int partB = 0) {
@@ -284,8 +289,8 @@ bool Collide(Body*& a, Body*& b, std::vector<Manifold>& all, ContactMemory* memo
     if (Dot(b->pos - a->pos, b->pos - a->pos) > (a->bound + b->bound) * (a->bound + b->bound)) return false;
     // Most parts are far away. That is found out before anything is prepared, as there can be hundreds.
     auto parts = [](const Body& x, const Body& other) {
-        std::vector<std::pair<Body, int>> r; if (!x.set) { r.push_back({ x, 0 }); return r; } const bool ground = Endless(other), plane = other.shape == Collider::Plane; const Vec4 up = UpOf(other), s = x.convex.scale; const float most = std::max({ s.x, s.y, s.z, s.w }); const Around box = ground ? Around() : BoxOf(other, x); int i = 0;
-        for (auto& q : x.set->parts) { i++; if (plane && Dot(x.convex.origin + x.rot * (q.center * s) - other.pos, up) > q.reach * most + x.convex.radius) continue; if (ground || Meets(q, x.convex.scale, box)) r.push_back({ PartOf(x, q), i }); } return r;
+        std::vector<std::pair<Body, int>> r; if (!x.set) { r.push_back({ x, 0 }); return r; } const bool ground = Endless(other), plane = other.shape == Collider::Plane; const Vec4 up = UpOf(other), s = x.convex.scale; const float most = std::max({ s.x, s.y, s.z, s.w }); if (!ground) { const Around box = BoxOf(other, x); std::vector<int> close; x.set->Near([&](const Vec4& l, const Vec4& h) { return Meets(l, h, s, box); }, close); r.reserve(close.size()); for (int k : close) r.push_back({ PartOf(x, x.set->parts[k]), k + 1 }); return r; } int i = 0;
+        for (auto& q : x.set->parts) { i++; if (plane && Dot(x.convex.origin + x.rot * (q.center * s) - other.pos, up) > q.reach * most + x.convex.radius) continue; r.push_back({ PartOf(x, q), i }); } return r;
     };
     auto pa = parts(*a, *b); if (pa.empty()) return false; auto pb = parts(*b, *a);
     const bool both = a->set && b->set && pa.size() > 1 && pb.size() > 1;
@@ -349,7 +354,7 @@ std::vector<Body> Gather(const Scene& scene, const std::function<bool(GameObject
             if (!cs) set = mr ? GetConvexSet(mr->mesh) : nullptr; if (!cs && !set) b.shape = Collider::Hypersphere;
         }
         const Vec4 aside = carved || b.shape == Collider::Terrain ? Vec4() : Transpose(b.rot) * (w.m * col->center), middle = w.t + b.rot * aside;       // holes that were cut into the mesh are where the mesh is
-        if (b.shape == Collider::Terrain) { b.half = s; b.bound = 1e9f; rb = nullptr; b.rb = nullptr; }
+        if (b.shape == Collider::Terrain) { if (auto* mr = o.Get<MeshRenderer>(); mr && Terrains::Is(mr->mesh)) { b.ground = Terrains::Find(Terrains::NameOf(mr->mesh)); if (!b.ground) return; } b.half = s; b.bound = 1e9f; rb = nullptr; b.rb = nullptr; }
         else if (b.shape == Collider::Plane) { b.bound = 1e9f; rb = nullptr; b.rb = nullptr; }
         else if (set) {
             for (int i = 0; i < 4; i++) s[i] = std::max(0.001f, std::fabs((carved ? 1 : col->size[i]) * s[i]));
@@ -695,6 +700,7 @@ float TerrainSlope() {
     return s;
 }
 bool RayTerrain(const Body& t, const Vec4& from, const Vec4& dir, float maxDistance, float radius, RayHit& hit) {
+    auto TerrainHeight = [&](float x, float z, float w) { return HeightOf(t, x, z, w); };
     Vec4 s = t.half, a = from - t.pos; float t0 = 0, t1 = maxDistance, e = 1e-3f;
     for (int i : { 0, 2, 3 }) {                 // the part above the terrain's footprint
         float h = std::fabs(s[i]) / 2;
@@ -706,7 +712,7 @@ bool RayTerrain(const Body& t, const Vec4& from, const Vec4& dir, float maxDista
         return Normalize(Vec4(-(TerrainHeight(x + e, z, w) - h) * s.y / (e * s.x), 1, -(TerrainHeight(x, z + e, w) - h) * s.y / (e * s.z), -(TerrainHeight(x, z, w + e) - h) * s.y / (e * s.w)));
     };
     auto gap = [&](float d) { Vec4 p = a + dir * d; float g = p.y - TerrainHeight(p.x / s.x, p.z / s.z, p.w / s.w) * s.y; return radius > 0 ? g * normal(p).y - radius : g; };
-    float slope = TerrainSlope() * std::fabs(s.y) / std::max(1e-3f, std::min({ std::fabs(s.x), std::fabs(s.z), std::fabs(s.w) })), d = t0, g = 0, before = t0; bool above = false;
+    float slope = (t.ground ? t.ground->slope : TerrainSlope()) * std::fabs(s.y) / std::max(1e-3f, std::min({ std::fabs(s.x), std::fabs(s.z), std::fabs(s.w) })), d = t0, g = 0, before = t0; bool above = false;
     for (int i = 0; i < 20000 && d <= t1; i++) {
         g = gap(d);
         if (g <= 0 && above) {
@@ -726,7 +732,9 @@ bool RayBody(const Body& b, const Vec4& from, const Vec4& dir, float maxDistance
     }
     if (b.set) {                                // the nearest part, unless the start is inside one
         bool any = false; const Body start = Ball(from, std::max(radius, 1e-4f));
-        for (auto& q : b.set->parts) { Body p = PartOf(b, q); if (Length(p.pos - from) < p.bound + start.radius && Hit(start, p)) return false; RayHit h = hit; if (RayBody(p, from, dir, any ? hit.distance : maxDistance, radius, h)) { hit = h; any = true; } }
+        const Mat4 in = Transpose(b.convex.rot); const Vec4 at = in * (from - b.convex.origin), way = in * dir, s = b.convex.scale; const float wide = std::max(radius, 1e-4f) + b.convex.radius + 1e-3f; std::vector<int> close;
+        b.set->Near([&](const Vec4& l, const Vec4& h) { float t0 = 0, t1 = maxDistance; for (int i = 0; i < 4; i++) { const float x = l[i] * s[i], y = h[i] * s[i], lo = std::min(x, y) - wide, hi = std::max(x, y) + wide; if (std::fabs(way[i]) < 1e-9f) { if (at[i] < lo || at[i] > hi) return false; continue; } float a = (lo - at[i]) / way[i], c = (hi - at[i]) / way[i]; if (a > c) std::swap(a, c); t0 = std::max(t0, a); t1 = std::min(t1, c); if (t0 > t1) return false; } return true; }, close);
+        for (int k : close) { const auto& q = b.set->parts[k]; Body p = PartOf(b, q); if (Length(p.pos - from) < p.bound + start.radius && Hit(start, p)) return false; RayHit h = hit; if (RayBody(p, from, dir, any ? hit.distance : maxDistance, radius, h)) { hit = h; any = true; } }
         return any;
     }
     Vec4 c = b.pos - from; float along = Dot(c, dir), reach = b.bound + radius, away = Dot(c, c) - along * along;
@@ -790,6 +798,10 @@ std::vector<RayHit> RaycastAll(const Scene& scene, const Vec4& from, const Vec4&
         }
     }
     std::sort(r.begin(), r.end(), [](auto& a, auto& b) { return a.distance < b.distance; }); return r;
+}
+bool RaycastTerrain(const GameObject& o, const Vec4& from, const Vec4& dir, float maxDistance, RayHit& hit) {
+    auto* mr = o.Get<MeshRenderer>(); if (!mr) return false; Body b{ const_cast<GameObject*>(&o), nullptr, nullptr }; b.shape = Collider::Terrain; if (Terrains::Is(mr->mesh) && !(b.ground = Terrains::Find(Terrains::NameOf(mr->mesh)))) return false;
+    const Affine4 w = o.World(); b.pos = w.t; for (int i = 0; i < 4; i++) b.half[i] = Length(w.m.Col(i)); if (!RayTerrain(b, from, dir, maxDistance, 0, hit)) return false; hit.object = b.go; return true;
 }
 bool Raycast(const Scene& scene, const Vec4& from, const Vec4& dir, float maxDistance, RayHit& hit, float radius, const QueryFilter& filter) {
     auto all = RaycastAll(scene, from, dir, maxDistance, radius, filter); if (all.empty()) return false;

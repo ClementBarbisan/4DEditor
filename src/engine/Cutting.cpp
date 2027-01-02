@@ -99,7 +99,7 @@ void Cutting::Shared(size_t count, const std::function<void(size_t)>& work, bool
 
 // Tetrahedra that fill the model. Its long edges are divided until each of them is also an edge of these.
 Filling Cutting::Fill(const std::vector<Corner3>& corners, const std::vector<uint32_t>& tris) {
-    Filling f; f.points = corners; std::set<std::pair<uint32_t, uint32_t>> edges; for (size_t i = 0; i < tris.size(); i++) { const uint32_t a = tris[i], b = tris[i - i % 3 + (i + 1) % 3]; if (a != b) edges.insert(std::minmax(a, b)); } std::vector<Tet> all;
+    Filling f; f.points = corners; f.surface = tris; std::set<std::pair<uint32_t, uint32_t>> edges; for (size_t i = 0; i < tris.size(); i++) { const uint32_t a = tris[i], b = tris[i - i % 3 + (i + 1) % 3]; if (a != b) edges.insert(std::minmax(a, b)); } std::vector<Tet> all;
     for (int round = 0;; round++) {
         all = Delaunay(f.points); if (round == 4 || f.points.size() > 12000) break; std::set<std::pair<uint32_t, uint32_t>> there; for (auto& t : all) for (int i = 0; i < 4; i++) for (int k = i + 1; k < 4; k++) there.insert(std::minmax(t[i], t[k]));
         std::vector<std::pair<uint32_t, uint32_t>> lost; for (auto& e : edges) if (!there.count(e) && Length(f.points[e.first].p - f.points[e.second].p) > 0.01f) lost.push_back(e); if (lost.empty()) break;
@@ -118,6 +118,68 @@ Filling Cutting::Fill(const Model& whole) {
     std::vector<Corner3> corners; std::vector<uint32_t> tris, to(whole.points.size()); std::map<std::array<int, 3>, uint32_t> known;
     for (size_t i = 0; i < to.size(); i++) { const Vec4& p = whole.points[i]; auto f = known.emplace(std::array<int, 3>{ (int)std::lround(p.x * 1e5f), (int)std::lround(p.y * 1e5f), (int)std::lround(p.z * 1e5f) }, (uint32_t)corners.size()); if (f.second) corners.push_back({ p, body ? whole.cores[i] : Vec4(), body ? reach[i] : 1 }); to[i] = f.first->second; }
     for (uint32_t i : whole.triangles) tris.push_back(to[i]); return Fill(corners, tris);
+}
+
+// ---------------------------------------------------------------- convex parts
+namespace {
+constexpr int kWays = 42;
+const std::array<Vec4, kWays>& Ways() {        // along the axes and between them first, since many models have straight walls
+    static const auto r = [] { std::array<Vec4, kWays> d; int n = 0; for (int i = 0; i < 27; i++) if (i != 13) d[n++] = Normalize(Vec4((float)(i % 3 - 1), (float)(i / 3 % 3 - 1), (float)(i / 9 - 1), 0)); for (int i = 0; n < kWays; i++) { const float y = 1 - 2 * (i + 0.5f) / (kWays - 26), a = i * 2.39996f, s = std::sqrt(1 - y * y); d[n++] = { s * std::cos(a), y, s * std::sin(a), 0 }; } return d; }(); return r;
+}
+struct Farthest {          // what lies farthest in each of these directions
+    std::array<float, kWays> far; std::array<Vec4, kWays> at; std::array<uint32_t, kWays> id; bool any = false; Farthest() { far.fill(-1e30f); id.fill(0); }
+    void Add(const Vec4& p, uint32_t i = 0) { any = true; auto& w = Ways(); for (int k = 0; k < kWays; k++) { const float d = p.x * w[k].x + p.y * w[k].y + p.z * w[k].z; if (d > far[k] + 1e-6f) { far[k] = d; at[k] = p; id[k] = i; } } }
+    double Volume() const { if (!any) return 0; std::vector<std::array<double, 3>> p; for (auto& v : at) { bool twice = false; for (auto& q : p) twice |= std::fabs(q[0] - v.x) + std::fabs(q[1] - v.y) + std::fabs(q[2] - v.z) < 1e-6; if (!twice) p.push_back({ v.x, v.y, v.z }); } ConvexHull<3> h; return p.size() > 3 && h.Make(p) ? std::fabs(h.Volume(p)) : 0; }
+};
+}
+std::vector<std::vector<Corner3>> Cutting::Parts(const Filling& whole, size_t most, double least) {
+    struct Node { std::vector<Tet> tets; double full = 0, hull = 0, gain = 0; int axis = 0; float place = 0; bool done = false; double Empty() const { return done ? 0 : hull - full; } };
+    std::vector<Corner3> pts = whole.points; std::vector<std::vector<Corner3>> r; if (whole.tets.empty()) return r;
+    auto volume = [&](const Tet& t) { const Vec4& a = pts[t[0]].p; return std::fabs((double)Dot(pts[t[1]].p - a, Cross3(pts[t[2]].p - a, pts[t[3]].p - a))) / 6; };
+    auto look = [&](Node& n) {
+        std::vector<uint32_t> own; { std::vector<char> seen(pts.size()); for (auto& t : n.tets) { n.full += volume(t); for (uint32_t i : t) if (!seen[i]) { seen[i] = 1; own.push_back(i); } } } Farthest f; for (uint32_t i : own) f.Add(pts[i].p, i); n.hull = f.Volume(); if (own.empty() || n.hull <= 0) { n.done = true; return; }
+        struct Try { int axis; float place; double left = 0; }; std::vector<Try> tries; int longest = 0; float wide[3], low[3];
+        for (int a = 0; a < 3; a++) {
+            std::vector<float> v; for (uint32_t i : own) v.push_back(pts[i].p[a]); std::sort(v.begin(), v.end()); low[a] = v.front(); wide[a] = v.back() - v.front(); if (wide[a] > wide[longest]) longest = a; if (wide[a] < 0.02f) continue; for (int k = 1; k < 8; k++) tries.push_back({ a, low[a] + wide[a] * k / 8 });
+            std::vector<std::pair<int, float>> walls; for (size_t i = 0; i < v.size();) { size_t e = i; while (e < v.size() && v[e] - v[i] < 1e-3f) e++; if (v[i] > v.front() + 0.004f && v[i] < v.back() - 0.004f) walls.push_back({ (int)(e - i), v[(i + e) / 2] }); i = e; } std::sort(walls.begin(), walls.end(), [](auto& x, auto& y) { return x.first != y.first ? x.first > y.first : x.second < y.second; }); for (size_t i = 0; i < walls.size() && i < 6; i++) tries.push_back({ a, walls[i].second });      // where many corners are: walls and floors
+        }
+        if (tries.empty()) { n.done = true; return; }
+        Shared(tries.size(), [&](size_t k) { auto& t = tries[k]; Farthest a, b; for (uint32_t i : own) { const float d = pts[i].p[t.axis] - t.place; if (d <= 1e-6f) a.Add(pts[i].p); if (d >= -1e-6f) b.Add(pts[i].p); }
+            for (auto& q : n.tets) for (int i = 0; i < 4; i++) for (int j = i + 1; j < 4; j++) { const float d = pts[q[i]].p[t.axis] - t.place, e = pts[q[j]].p[t.axis] - t.place; if ((d < -1e-6f && e > 1e-6f) || (d > 1e-6f && e < -1e-6f)) { const Vec4 p = Lerp(pts[q[i]].p, pts[q[j]].p, d / (d - e)); a.Add(p); b.Add(p); } } t.left = a.Volume() + b.Volume(); });
+        size_t best = 0; for (size_t i = 1; i < tries.size(); i++) if (tries[i].left < tries[best].left) best = i; n.gain = n.hull - tries[best].left; n.axis = tries[best].axis; n.place = tries[best].place; if (n.gain < (n.hull - n.full) * 0.1) { n.axis = longest; n.place = low[longest] + wide[longest] / 2; }       // no cut helps yet, as with rings: go on in the middle
+    };
+    std::vector<Node> nodes(1); nodes[0].tets = whole.tets; look(nodes[0]); const double all = nodes[0].hull;
+    while (nodes.size() < most) {
+        size_t w = 0; for (size_t i = 1; i < nodes.size(); i++) if (nodes[i].Empty() > nodes[w].Empty()) w = i; if (nodes[w].Empty() < all * least) break;
+        const Node n = std::move(nodes[w]); Node a, b; std::map<std::pair<uint32_t, uint32_t>, uint32_t> made; auto side = [&](uint32_t i) { const float d = pts[i].p[n.axis] - n.place; return std::fabs(d) <= 1e-6f ? 0 : d < 0 ? -1 : 1; };
+        auto between = [&](uint32_t i, uint32_t j) { if (i > j) std::swap(i, j); auto f = made.emplace(std::make_pair(i, j), 0u); if (f.second) { const Corner3 x = pts[i], y = pts[j]; const float d = x.p[n.axis] - n.place, e = y.p[n.axis] - n.place, t = d / (d - e); f.first->second = (uint32_t)pts.size(); pts.push_back({ Lerp(x.p, y.p, t), Lerp(x.core, y.core, t), x.reach + (y.reach - x.reach) * t }); } return f.first->second; };
+        auto put = [&](Node& to, const Tet& t) { if (volume(t) > 1e-13) to.tets.push_back(t); }; auto prism = [&](Node& to, const std::array<uint32_t, 3>& x, const std::array<uint32_t, 3>& y) { put(to, { x[0], x[1], x[2], y[2] }); put(to, { x[0], x[1], y[1], y[2] }); put(to, { x[0], y[0], y[1], y[2] }); };
+        for (auto& t : n.tets) {
+            std::vector<uint32_t> lo, mid, hi; for (uint32_t i : t) (side(i) < 0 ? lo : side(i) > 0 ? hi : mid).push_back(i); if (hi.empty()) { a.tets.push_back(t); continue; } if (lo.empty()) { b.tets.push_back(t); continue; }
+            auto tip = [&](Node& one, Node& rest, uint32_t p, const std::vector<uint32_t>& q) { const std::array<uint32_t, 3> cut{ between(p, q[0]), between(p, q[1]), between(p, q[2]) }; put(one, { p, cut[0], cut[1], cut[2] }); prism(rest, cut, { q[0], q[1], q[2] }); };
+            auto edge = [&](Node& one, Node& rest, uint32_t p, const std::vector<uint32_t>& q, uint32_t m) { const uint32_t x = between(p, q[0]), y = between(p, q[1]); put(one, { p, x, y, m }); put(rest, { x, y, q[1], m }); put(rest, { x, q[0], q[1], m }); };
+            if (mid.size() == 2) { const uint32_t x = between(lo[0], hi[0]); put(a, { lo[0], x, mid[0], mid[1] }); put(b, { hi[0], x, mid[0], mid[1] }); } else if (mid.size() == 1) { if (lo.size() == 1) edge(a, b, lo[0], hi, mid[0]); else edge(b, a, hi[0], lo, mid[0]); }
+            else if (lo.size() == 1) tip(a, b, lo[0], hi); else if (hi.size() == 1) tip(b, a, hi[0], lo); else { const uint32_t p = between(lo[0], hi[0]), q = between(lo[0], hi[1]), s = between(lo[1], hi[0]), u = between(lo[1], hi[1]); prism(a, { lo[0], p, q }, { lo[1], s, u }); prism(b, { hi[0], p, s }, { hi[1], q, u }); }
+        }
+        if (a.tets.empty() || b.tets.empty()) { nodes[w] = n; nodes[w].done = true; continue; } look(a); look(b); nodes[w] = std::move(a); nodes.push_back(std::move(b));
+    }
+    std::vector<Farthest> shapes; for (auto& n : nodes) { Farthest f; for (auto& t : n.tets) for (uint32_t i : t) f.Add(pts[i].p, i); std::vector<Corner3> c; for (int k = 0; k < kWays; k++) { bool twice = false; for (auto& q : c) twice |= Dot(q.p - f.at[k], q.p - f.at[k]) < 1e-8f; if (!twice && f.any) c.push_back(pts[f.id[k]]); } if (c.size() > 3) r.push_back(std::move(c)); shapes.push_back(f); }
+    // Walls that are a single sheet have no inside. What lies outside of all parts becomes a thin plate; neighbours in the same plane share one.
+    struct Plate { std::vector<uint32_t> v; Vec4 n; float area; }; const size_t count = whole.surface.size() / 3; std::vector<char> bare(count); auto normal = [&](const std::vector<uint32_t>& v) { Vec4 n; for (size_t i = 1; i + 1 < v.size(); i++) n += Cross3(pts[v[i]].p - pts[v[0]].p, pts[v[i + 1]].p - pts[v[0]].p); return n * 0.5f; };
+    Shared((count + 63) / 64, [&](size_t block) { auto& w = Ways(); for (size_t i = block * 64; i < std::min(count, block * 64 + 64); i++) { const Vec4 &a = pts[whole.surface[i * 3]].p, &b = pts[whole.surface[i * 3 + 1]].p, &c = pts[whole.surface[i * 3 + 2]].p;
+        for (auto& k : { Vec4(0.34f, 0.33f, 0.33f, 0), Vec4(0.8f, 0.1f, 0.1f, 0), Vec4(0.1f, 0.8f, 0.1f, 0), Vec4(0.1f, 0.1f, 0.8f, 0) }) { const Vec4 q = a * k.x + b * k.y + c * k.z; bool in = false; for (size_t s = 0; s < shapes.size() && !in; s++) { in = shapes[s].any; for (int d = 0; d < kWays && in; d++) in = Dot(q, w[d]) <= shapes[s].far[d] + 0.002f; } if (!in) { bare[i] = 1; break; } } } });
+    std::map<std::array<int, 4>, std::vector<Plate>> planes; for (size_t i = 0; i < count; i++) if (bare[i]) { Plate t; t.v = { whole.surface[i * 3], whole.surface[i * 3 + 1], whole.surface[i * 3 + 2] }; const Vec4 n = normal(t.v); t.area = Length(n); if (t.area < 1e-7f) continue; t.n = n / t.area; Vec4 u = t.n; if (u.x + u.y * 0.37f + u.z * 0.11f < 0) u = -u; planes[{ (int)std::lround(u.x * 50), (int)std::lround(u.y * 50), (int)std::lround(u.z * 50), (int)std::lround(Dot(u, pts[t.v[0]].p) * 500) }].push_back(std::move(t)); }
+    auto round = [&](std::vector<uint32_t> v, const Vec4& n) {          // the convex outline of corners in a plane
+        Vec4 x = Cross3(n, std::fabs(n.x) < 0.7f ? Axis(0) : Axis(1)); x = x / Length(x); const Vec4 y = Cross3(n, x); auto flat = [&](uint32_t i) { return std::make_pair(Dot(pts[i].p, x), Dot(pts[i].p, y)); }; std::sort(v.begin(), v.end(), [&](uint32_t a, uint32_t b) { return std::make_pair(flat(a), a) < std::make_pair(flat(b), b); }); v.erase(std::unique(v.begin(), v.end()), v.end());
+        std::vector<uint32_t> h(v.size() * 2 + 1); int k = 0; auto left = [&](uint32_t a, uint32_t b, uint32_t c) { const auto p = flat(a), q = flat(b), r = flat(c); return (q.first - p.first) * (r.second - p.second) - (q.second - p.second) * (r.first - p.first) > 1e-9f; };
+        for (size_t i = 0; i < v.size(); i++) { while (k > 1 && !left(h[k - 2], h[k - 1], v[i])) k--; h[k++] = v[i]; } for (int i = (int)v.size() - 2, t = k + 1; i >= 0; i--) { while (k >= t && !left(h[k - 2], h[k - 1], v[i])) k--; h[k++] = v[i]; } h.resize(std::max(k - 1, 0)); return h;
+    };
+    std::vector<std::vector<Plate>*> groups; for (auto& g : planes) groups.push_back(&g.second);
+    Shared(groups.size(), [&](size_t g) { auto& p = *groups[g]; if (p.size() > 1500) return; for (bool more = true; more;) { more = false; for (size_t i = 0; i < p.size(); i++) for (size_t j = i + 1; j < p.size(); j++) {
+        int both = 0; for (uint32_t a : p[i].v) for (uint32_t b : p[j].v) both += a == b; if (both < 2) continue; auto v = p[i].v; v.insert(v.end(), p[j].v.begin(), p[j].v.end()); v = round(std::move(v), p[i].n); if (v.size() < 3 || v.size() > 12) continue; const float area = Length(normal(v)); if (area > (p[i].area + p[j].area) * 1.02f) continue;
+        p[i].v = std::move(v); p[i].area = area; p[j] = std::move(p.back()); p.pop_back(); j = i; more = true; } } });
+    std::vector<Plate*> plates; for (auto* g : groups) for (auto& p : *g) plates.push_back(&p); std::stable_sort(plates.begin(), plates.end(), [](auto* a, auto* b) { return a->area > b->area; }); if (plates.size() > most / 2) plates.resize(most / 2);
+    for (auto* p : plates) { std::vector<Corner3> c; for (uint32_t i : p->v) for (float side : { -0.0015f, 0.0015f }) { Corner3 x = pts[i]; x.p += p->n * side; c.push_back(x); } r.push_back(std::move(c)); } return r;
 }
 
 // ---------------------------------------------------------------- cutting in 4D
