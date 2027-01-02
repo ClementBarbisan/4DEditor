@@ -16,7 +16,7 @@ void Destructible::Reflect(Visitor& v) {
 }
 static const char* const kMessage = "4d/break";
 void Destructible::Start(Scene& s) {
-    broken = false; std::string text, error; if (Json j; !pieces.empty() && Assets::SafeName(pieces) && ReadTextFile(Assets::Root() + "/prefabs/" + pieces + ".prefab4d", text) && Json::Parse(text, j, error)) { std::function<void(const Json&)> prepare = [&](const Json& x) { if (auto* m = x.Find("Mesh"); m && GetMesh(m->str)) { GetConvexSet(m->str); GetConvexShape(m->str); } for (auto& v : x.arr) prepare(v); for (auto& v : x.obj) if (v.second.type == Json::Array || v.second.type == Json::Object) prepare(v.second); }; prepare(j); }      // now, not in the moment when it breaks
+    broken = false; std::string text, error; if (Json j; !pieces.empty() && Assets::SafeName(pieces) && ReadTextFile(Assets::Root() + "/prefabs/" + pieces + ".prefab4d", text) && Json::Parse(text, j, error)) { std::function<void(const Json&)> prepare = [&](const Json& x) { if (auto* m = x.Find("Mesh"); m && GetMesh(m->str)) { auto* shape = const_cast<Mesh4D*>(GetMesh(m->str)); if (PrepareMesh && !shape->loaded) shape->loaded = PrepareMesh(*shape); GetConvexSet(m->str); GetConvexShape(m->str); } for (auto& v : x.arr) prepare(v); for (auto& v : x.obj) if (v.second.type == Json::Array || v.second.type == Json::Object) prepare(v.second); }; prepare(j); }      // now, not in the moment when it breaks
     Net::On(s, kMessage, this, [this, &s](int, const Json& a) {
         if (!s.net || broken || a.arr.size() < 6 || a.arr[0].StringOr("") != std::to_string(s.net->NetIdOf(*owner))) return;
         Vec4 at; for (int i = 0; i < 4; i++) at[i] = (float)a.arr[i + 1].FloatOr(0); Shatter(s, at, (float)a.arr[5].FloatOr(0)); });

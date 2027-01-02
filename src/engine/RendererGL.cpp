@@ -152,13 +152,13 @@ void Renderer::Render(RenderTarget& t, const Camera4& cam, const Scene& scene, c
     glDisable(GL_CULL_FACE); glDisable(GL_SCISSOR_TEST); glDisable(GL_STENCIL_TEST); glDisable(GL_BLEND); glColorMask(1, 1, 1, 1); glDepthMask(GL_TRUE); glStencilMask(0xFF); glDepthRangef(0, 1); glBlendEquation(GL_FUNC_ADD); bound[0] = shadowMap;
     if (useShadow && !opt.keepShadows) {
         glBindFramebuffer(GL_FRAMEBUFFER, shadowFbo); glViewport(0, 0, kShadowSize, kShadowSize); glClearDepthf(1); glClear(GL_DEPTH_BUFFER_BIT); glEnable(GL_DEPTH_TEST); glDepthFunc(GL_LEQUAL); glEnable(GL_POLYGON_OFFSET_FILL); glPolygonOffset(1.5f, 0);
-        if (Use("shadow", "nothing")) for (size_t i = 0; i < items.size(); i++) if (CastsShadow(items[i], cam)) { auto& s = Cut(i, items[i], cam); if (!s.count) continue; SetObject(items[i], cam, nullptr, noWire, {}); glBindVertexArray(s.vao); glDrawArrays(GL_TRIANGLES, 0, s.count); }
+        if (Use("shadow", "nothing")) for (size_t i = 0; i < items.size(); i++) if (CastsShadow(items[i], cam)) { auto& s = Cut(items[i].cut, items[i], cam); if (!s.count) continue; SetObject(items[i], cam, nullptr, noWire, {}); glBindVertexArray(s.vao); glDrawArrays(GL_TRIANGLES, 0, s.count); }
         glDisable(GL_POLYGON_OFFSET_FILL);
     }
     glBindFramebuffer(GL_FRAMEBUFFER, t.fbo); glViewport(0, 0, t.width, t.height); glClearColor(opt.background.x, opt.background.y, opt.background.z, opt.background.w); glClearDepthf(1); glClearStencil(0); glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
     if (opt.sky && Use("full", "sky")) { glDisable(GL_DEPTH_TEST); glDepthMask(GL_FALSE); glBindVertexArray(empty); glDrawArrays(GL_TRIANGLES, 0, 3); }
     std::vector<Entry> list; std::vector<int> stencils;
-    for (auto& it : items) { if (!it.material || (!it.particles && !InSlice(it, cam)) || cam.ToView(it.world.t).z < -it.worldRadius) { stats.culled++; continue; } list.push_back(MakeEntry(it, Visible(it), cam)); }
+    for (auto& it : items) { if (!it.material || (!it.particles && !InSlice(it, cam)) || cam.ToView(it.world.t).z < -it.worldRadius) { stats.culled++; continue; } if (SliceBox b; it.mesh && !it.particles && !InPicture(it, cam, f.proj, b)) { stats.culled++; continue; } list.push_back(MakeEntry(it, Visible(it), cam)); }
     Order(list); glEnable(GL_DEPTH_TEST);
     for (auto& e : list) {
         const Surface& m = *e.s; const bool hidden = m.stencil == Surface::StencilWriteInvisible, writes = hidden || m.stencil == Surface::StencilWrite, behind = m.depth == Surface::OnlyBehind;
@@ -169,13 +169,13 @@ void Renderer::Render(RenderTarget& t, const Camera4& cam, const Scene& scene, c
         SetObject(*e.it, cam, &m, noWire, {}); if (!m.shader.empty()) BindProperties(m.shader, m.shaderProperties, true); stats.drawn++;
         if (e.it->particles) { DrawParticles(*e.it, cam, m); continue; }
         auto* p = Use("mesh", m.shader.empty() ? Clipped(m) ? "clipped" : "solid" : m.shader + (Clipped(m) ? "|clipped" : "")); if (!p) continue;
-        auto& s = Cut(e.it - items.data(), *e.it, cam); if (!s.count) continue; BindTextures(*p, m.pixelated); glBindVertexArray(s.vao); glDrawArrays(GL_TRIANGLES, 0, s.count); stats.tetrahedra += s.count / 3;
+        auto& s = Cut(e.it->cut, *e.it, cam); if (!s.count) continue; BindTextures(*p, m.pixelated); glBindVertexArray(s.vao); glDrawArrays(GL_TRIANGLES, 0, s.count); stats.tetrahedra += s.count / 3;
     }
     for (auto i = lines.begin(); i != lines.end();) if (i->second.version && ++i->second.unused > 600) { glDeleteVertexArrays(1, &i->second.vao); glDeleteBuffers(1, &i->second.vbo); i = lines.erase(i); } else ++i;     // of models that moved and are gone
     glColorMask(1, 1, 1, 1); glDisable(GL_STENCIL_TEST); glDepthRangef(0, 1); glDepthFunc(GL_LEQUAL); glDepthMask(GL_FALSE); glEnable(GL_BLEND); glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     if (opt.ghostOpacity > 0.001f && Use("line", "line")) for (auto& it : items) {
         if (!it.mesh || !it.outline || !it.ghost || it.mesh->edges.empty() || it.mesh->name == "Terrain" || std::fabs(cam.ToView(it.world.t).w) - it.worldRadius > opt.ghostRange) continue;
-        auto& l = lines[it.mesh]; if (!l.vao) { glGenVertexArrays(1, &l.vao); glGenBuffers(1, &l.vbo); glBindVertexArray(l.vao); glBindBuffer(GL_ARRAY_BUFFER, l.vbo); glBufferData(GL_ARRAY_BUFFER, it.mesh->edges.size() * 16, it.mesh->edges.data(), GL_STATIC_DRAW); for (int i = 0; i < 2; i++) { glEnableVertexAttribArray(i); glVertexAttribPointer(i, 4, GL_FLOAT, GL_FALSE, 32, (void*)(size_t)(i * 16)); glVertexAttribDivisor(i, 1); } l.count = (int)it.mesh->edges.size() / 2; l.version = it.mesh->version; }
+        Settle(*it.mesh); auto& l = lines[it.mesh]; if (!l.vao) { glGenVertexArrays(1, &l.vao); glGenBuffers(1, &l.vbo); glBindVertexArray(l.vao); glBindBuffer(GL_ARRAY_BUFFER, l.vbo); glBufferData(GL_ARRAY_BUFFER, it.mesh->edges.size() * 16, it.mesh->edges.data(), GL_STATIC_DRAW); for (int i = 0; i < 2; i++) { glEnableVertexAttribArray(i); glVertexAttribPointer(i, 4, GL_FLOAT, GL_FALSE, 32, (void*)(size_t)(i * 16)); glVertexAttribDivisor(i, 1); } l.count = (int)it.mesh->edges.size() / 2; l.version = it.mesh->version; }
         else if (l.version != it.mesh->version) { glBindBuffer(GL_ARRAY_BUFFER, l.vbo); glBufferData(GL_ARRAY_BUFFER, it.mesh->edges.size() * 16, it.mesh->edges.data(), GL_DYNAMIC_DRAW); l.count = (int)it.mesh->edges.size() / 2; l.version = it.mesh->version; } l.unused = 0;
         const float p[4] = { 0, std::max(it.worldRadius * 2, 0.01f), opt.ghostRange, 1 }; SetObject(it, cam, nullptr, p, { -1, 0, 0, opt.ghostOpacity }); glBindVertexArray(l.vao); glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, l.count);
     }

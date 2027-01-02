@@ -2,6 +2,7 @@
 #include "Assets.h"
 #include "Components.h"
 #include "Log.h"
+#include "Physics4D.h"
 #include "VR.h"
 #include <algorithm>
 #include <cmath>
@@ -96,10 +97,12 @@ namespace {
 struct Channel {
     uint64_t id = 0, object = 0; const Scene* scene = nullptr; std::shared_ptr<const SoundClip> clip; SoundParams p; double pos = 0;
     float left = 0, right = 0, open = 1, low[4] = {}, fade = 1, fadeStep = 0; bool fresh = true, stopping = false, held = false; float runs = 1; Audio::Heard heard; float loud = 0;
+    float hidden = 0, hides = 0; bool unsure = false; int rest = 0;       // behind walls: as heard now, and where that goes
 };
+constexpr int kLookEvery = 6;        // frames between two looks for walls
 constexpr int kBlock = 256; constexpr size_t kAudible = 48, kMost = 256;
 struct Mixer {
-    std::set<const Scene*> held; std::mutex lock; std::vector<Channel> all; uint64_t next = 1; Audio::Listener listener; const Scene* audience = nullptr; float volume = 1, limiter = 0, peak = 0, running = 1; bool paused = false;
+    std::set<const Scene*> held; std::mutex lock; std::vector<Channel> all; uint64_t next = 1; Audio::Listener listener; const Scene* audience = nullptr; float volume = 1, groups[SoundGroups] = { 1, 1, 1, 1 }, limiter = 0, peak = 0, running = 1; bool paused = false;
     Channel* Find(uint64_t id) { for (auto& c : all) if (c.id == id) return &c; return nullptr; }
     void Stop(Channel& c, float fade) { if (c.held && c.runs <= 0) { c.held = false; c.stopping = true; c.fade = 0; c.fadeStep = -1; return; } c.held = false; if (c.fresh) { c.stopping = true; c.fade = 0; c.fadeStep = -1; return; } const float step = -1 / (std::max(fade, 0.01f) * Sounds::kRate); c.fadeStep = c.stopping ? std::min(c.fadeStep, step) : step; c.stopping = true; }      // never at once, which would click
 };
@@ -107,16 +110,21 @@ Mixer& M() { static Mixer* m = new Mixer; return *m; }         // stays until th
 using Lock = std::lock_guard<std::mutex>;
 }
 
-Audio::Heard Audio::Hear(const Listener& l, const SoundParams& p) {
+const char* const kSoundGroups[SoundGroups] = { "Effects", "Music", "Voices", "Interface" };
+int FindSoundGroup(const std::string& n) { for (int i = 0; i < SoundGroups; i++) { const std::string g = kSoundGroups[i]; if (g.size() == n.size() && std::equal(g.begin(), g.end(), n.begin(), [](char a, char b) { return tolower((unsigned char)a) == tolower((unsigned char)b); })) return i; } return -1; }
+static int GroupOf(int g) { return g >= 0 && g < SoundGroups ? g : EffectSounds; }
+
+Audio::Heard Audio::Hear(const Listener& l, const SoundParams& p, float hidden) {
     Heard h; if (!p.spatial) return h; const Vec4 d = Transpose(l.basis) * (p.position - l.pos); const float n = std::max(p.nearDistance, 0.01f), f = std::max(p.farDistance, n + 0.01f), far4 = Length(d);
     // The distance counts all four directions, but left and right exist only within the listener's slice.
-    const float gain = far4 <= n ? 1 : n / far4 * std::clamp((f - far4) / (f - n), 0.0f, 1.0f), flat = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z), side = d.x / std::max(flat, n) * 0.85f, a = (side + 1) * kPi / 4;
-    h.left = gain * std::cos(a) * std::sqrt(2.0f); h.right = gain * std::sin(a) * std::sqrt(2.0f); const float w = std::fabs(d.w); h.muffled = std::clamp(p.muffling, 0.0f, 1.0f) * w / (w + 2); return h;
+    const float kept = std::clamp(hidden, 0.0f, 1.0f) * std::clamp(p.walls, 0.0f, 1.0f);        // a wall takes the high tones first
+    const float gain = (1 - kept) * (far4 <= n ? 1 : n / far4 * std::clamp((f - far4) / (f - n), 0.0f, 1.0f)), flat = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z), side = d.x / std::max(flat, n) * 0.85f, a = (side + 1) * kPi / 4;
+    h.left = gain * std::cos(a) * std::sqrt(2.0f); h.right = gain * std::sin(a) * std::sqrt(2.0f); const float w = std::fabs(d.w); h.muffled = std::clamp(p.muffling, 0.0f, 1.0f) * w / (w + 2); h.muffled = 1 - (1 - h.muffled) * (1 - 0.7f * kept); return h;
 }
 uint64_t Audio::Play(std::shared_ptr<const SoundClip> clip, const SoundParams& p, const Scene* scene, uint64_t object, float fadeIn) {
     if (!clip || clip->data.empty()) return 0; auto& m = M(); Lock hold(m.lock);
     if (m.all.size() >= kMost) { size_t drop = 0; for (size_t i = 0; i < m.all.size(); i++) if (m.all[i].p.loop < m.all[drop].p.loop) drop = i; m.all.erase(m.all.begin() + drop); }
-    Channel c; c.id = m.next++; c.object = object; c.scene = scene; c.clip = std::move(clip); c.p = p; if (fadeIn > 0) { c.fade = 0; c.fadeStep = 1 / (fadeIn * Sounds::kRate); } m.all.push_back(std::move(c)); return m.all.back().id;
+    Channel c; c.id = m.next++; c.object = object; c.scene = scene; c.clip = std::move(clip); c.p = p; c.unsure = scene && p.spatial && p.walls > 0; if (fadeIn > 0) { c.fade = 0; c.fadeStep = 1 / (fadeIn * Sounds::kRate); } m.all.push_back(std::move(c)); return m.all.back().id;
 }
 bool Audio::IsPlaying(uint64_t id) { auto& m = M(); Lock h(m.lock); auto* c = m.Find(id); return c && !c->stopping; }
 bool Audio::Get(uint64_t id, SoundParams& p) { auto& m = M(); Lock h(m.lock); auto* c = m.Find(id); if (!c) return false; p = c->p; return true; }
@@ -125,7 +133,7 @@ float Audio::Position(uint64_t id) { auto& m = M(); Lock h(m.lock); auto* c = m.
 void Audio::Stop(uint64_t id, float fade) { auto& m = M(); Lock h(m.lock); if (auto* c = m.Find(id)) m.Stop(*c, fade); }
 void Audio::StopObject(const Scene* s, uint64_t o, float fade) { auto& m = M(); Lock h(m.lock); for (auto& c : m.all) if (c.scene == s && c.object == o) m.Stop(c, fade); }
 void Audio::StopScene(const Scene* s, bool loops, float fade) { auto& m = M(); Lock h(m.lock); for (auto& c : m.all) if (c.scene == s && (c.p.loop || !loops)) m.Stop(c, fade); }
-void Audio::StopAll() { auto& m = M(); Lock h(m.lock); m.volume = 1; if (m.paused) m.all.erase(std::remove_if(m.all.begin(), m.all.end(), [](auto& c) { return c.scene; }), m.all.end()); for (auto& c : m.all) m.Stop(c, 0); }
+void Audio::StopAll() { auto& m = M(); Lock h(m.lock); m.volume = 1; std::fill(m.groups, m.groups + SoundGroups, 1.0f); if (m.paused) m.all.erase(std::remove_if(m.all.begin(), m.all.end(), [](auto& c) { return c.scene; }), m.all.end()); for (auto& c : m.all) m.Stop(c, 0); }
 std::vector<Audio::Voice> Audio::Voices(const Scene* s) { std::vector<Voice> r; auto& m = M(); Lock h(m.lock); for (auto& c : m.all) if (c.scene == s && !c.stopping) r.push_back({ c.id, c.object, c.p.loop }); return r; }
 void Audio::Hold(const Scene* s, bool on) {
     auto& m = M(); Lock h(m.lock); if (on == (m.held.count(s) > 0)) return; if (on) m.held.insert(s); else m.held.erase(s);
@@ -135,6 +143,17 @@ void Audio::SetListener(const Listener& l) { auto& m = M(); Lock h(m.lock); m.li
 void Audio::SetPaused(bool p) { auto& m = M(); Lock h(m.lock); m.paused = p; }
 void Audio::SetVolume(float v) { auto& m = M(); Lock h(m.lock); m.volume = std::clamp(v, 0.0f, 4.0f); }
 float Audio::Volume() { auto& m = M(); Lock h(m.lock); return m.volume; }
+void Audio::SetGroupVolume(int g, float v) { auto& m = M(); Lock h(m.lock); m.groups[GroupOf(g)] = std::clamp(v, 0.0f, 4.0f); }
+float Audio::GroupVolume(int g) { auto& m = M(); Lock h(m.lock); return m.groups[GroupOf(g)]; }
+std::vector<Audio::Unsure> Audio::LookFor(const Scene* s, Listener& l) {
+    std::vector<Unsure> r; auto& m = M(); Lock h(m.lock); l = m.listener; if (m.audience && m.audience != s) return r; bool due = false;
+    for (auto& c : m.all) if (c.scene == s && !c.stopping && c.p.spatial && c.p.walls > 0) due |= c.unsure || --c.rest <= 0;
+    if (due) for (auto& c : m.all) if (c.scene == s && !c.stopping && c.p.spatial && c.p.walls > 0) {        // all at once, as preparing the walls is the larger part of the work
+        c.rest = kLookEvery; if (Length(c.p.position - m.listener.pos) < c.p.farDistance) r.push_back({ c.id, c.object, c.p.position }); else c.unsure = false;
+    }
+    return r;
+}
+void Audio::Hide(uint64_t id, float hidden) { auto& m = M(); Lock h(m.lock); if (auto* c = m.Find(id)) { c->hides = std::clamp(hidden, 0.0f, 1.0f); if (c->unsure) c->hidden = c->hides; c->unsure = false; } }
 float Audio::Peak() { auto& m = M(); Lock h(m.lock); float p = m.peak; m.peak = 0; return p; }
 
 // Adds up to kBlock samples of one sound. false: it is over.
@@ -165,9 +184,9 @@ void Audio::Mix(float* out, int frames) {
     for (; frames > 0; out += kBlock * 2, frames -= kBlock) {
         const int n = std::min(frames, kBlock); float running[kBlock]; const float rate = 1 / (0.01f * Sounds::kRate); const bool silent = m.paused && m.running <= 0;
         for (int i = 0; i < n; i++) running[i] = m.running = std::clamp(m.running + (m.paused ? -rate : rate), 0.0f, 1.0f);
-        loud.clear(); for (auto& c : m.all) { c.heard = Hear(m.listener, c.p); if (c.scene && m.audience && c.scene != m.audience) c.heard = { 0, 0, 0 }; c.loud = std::max({ c.heard.left * c.p.volume, c.heard.right * c.p.volume, c.left, c.right }) * std::max(c.fade, 0.01f); loud.push_back(c.loud); }
+        loud.clear(); for (auto& c : m.all) { c.hidden += (c.hides - c.hidden) * (1 - std::exp(-(float)n / (0.08f * Sounds::kRate))); c.heard = Hear(m.listener, c.p, c.hidden); const float group = m.groups[GroupOf(c.p.group)]; c.heard.left *= group; c.heard.right *= group; if (c.scene && m.audience && c.scene != m.audience) c.heard = { 0, 0, 0 }; c.loud = std::max({ c.heard.left * c.p.volume, c.heard.right * c.p.volume, c.left, c.right }) * std::max(c.fade, 0.01f); loud.push_back(c.loud); }
         float least = 0; if (loud.size() > kAudible) { std::nth_element(loud.begin(), loud.begin() + kAudible, loud.end(), std::greater<float>()); least = loud[kAudible]; }     // only the loudest are worth the work
-        for (size_t i = 0; i < m.all.size();) { auto& c = m.all[i]; if ((c.scene && silent) || (c.held && c.runs <= 0) || Render(c, out, running, n, c.loud >= least && c.loud > 0.0001f)) i++; else m.all.erase(m.all.begin() + i); }
+        for (size_t i = 0; i < m.all.size();) { auto& c = m.all[i]; if ((c.scene && silent) || (c.unsure && !c.stopping && (!m.audience || c.scene == m.audience)) || (c.held && c.runs <= 0) || Render(c, out, running, n, c.loud >= least && c.loud > 0.0001f)) i++; else m.all.erase(m.all.begin() + i); }
         for (int i = 0; i < n; i++) {          // many sounds together are turned down instead of cut off
             float* s = out + i * 2; s[0] *= m.volume; s[1] *= m.volume; m.limiter = std::max({ std::fabs(s[0]), std::fabs(s[1]), m.limiter * 0.99995f }); if (m.limiter > 0.95f) { s[0] *= 0.95f / m.limiter; s[1] *= 0.95f / m.limiter; } m.peak = std::max({ m.peak, std::fabs(s[0]), std::fabs(s[1]) });
         }
@@ -178,12 +197,12 @@ void Audio::Mix(float* out, int frames) {
 
 REGISTER_COMPONENT(AudioSource, "Sound");
 void AudioSource::Reflect(Visitor& v) {
-    v.SoundRef("Sound", sound);
+    v.SoundRef("Sound", sound); v.Enum("Group", group, kSoundGroups, SoundGroups);
     v.Float("Volume", volume, 0.01f, 0, 4); v.Float("Pitch", pitch, 0.01f, 0.05f, 8);
     v.Bool("Loop", loop); v.Bool("Play On Start", playOnStart); v.Bool("Play On Collision", playOnCollision); v.Bool("In The World", spatial);
-    if (spatial || !v.Interactive()) { v.Float("Near Distance", nearDistance, 0.05f, 0.01f, 1000); v.Float("Far Distance", farDistance, 0.2f, 0.02f, 10000); v.Float("W Muffling", muffling, 0.01f, 0, 1); }
+    if (spatial || !v.Interactive()) { v.Float("Near Distance", nearDistance, 0.05f, 0.01f, 1000); v.Float("Far Distance", farDistance, 0.2f, 0.02f, 10000); v.Float("W Muffling", muffling, 0.01f, 0, 1); v.Float("Wall Blocking", walls, 0.01f, 0, 1); }
 }
-SoundParams AudioSource::Params() const { SoundParams p; p.volume = volume; p.pitch = pitch; p.nearDistance = nearDistance; p.farDistance = farDistance; p.muffling = muffling; p.loop = loop; p.spatial = spatial; p.position = owner->WorldPosition(); return p; }
+SoundParams AudioSource::Params() const { SoundParams p; p.volume = volume; p.pitch = pitch; p.nearDistance = nearDistance; p.farDistance = farDistance; p.muffling = muffling; p.walls = walls; p.group = group; p.loop = loop; p.spatial = spatial; p.position = owner->WorldPosition(); return p; }
 bool AudioSource::Play(Scene& s, float fadeIn) {
     Audio::Stop(voice); voice = 0; playing = sound; if (sound.empty()) return false; auto clip = Sounds::Find(sound); if (!clip) { LOG_ERROR("%s cannot play the sound '%s', which is missing or damaged", owner->name.c_str(), sound.c_str()); return false; }
     voice = Audio::Play(clip, Params(), &s, owner->id, fadeIn); return true;
@@ -192,14 +211,24 @@ void AudioSource::Start(Scene& s) { if (playOnStart) Play(s); else if (!sound.em
 void AudioSource::Update(Scene& s, float) { if (!voice || !Audio::IsPlaying(voice)) return; if (sound != playing) Play(s); else Audio::Set(voice, Params()); }
 void AudioSource::OnCollision(Scene& s, GameObject&) { if (!playOnCollision || (lastHit >= 0 && s.time - lastHit < 0.08f)) return; lastHit = s.time; Play(s); }
 
+// Which part of a sound is behind walls: from it to the ears and to six places around them, so that it changes softly at an edge, also at one along W.
+static void LookForWalls(Scene& s, const GameObject* ears) {
+    Audio::Listener l; const auto all = Audio::LookFor(&s, l); if (all.empty()) return;
+    const GameObject* me = ears; for (auto* o = ears; o; o = o->parent) if (o->Get<Rigidbody>()) me = o;       // the player does not stand in their own way
+    float reach = 1; for (auto& u : all) reach = std::max(reach, Length(u.position - l.pos) + 1); CollisionSpace space(s); space.Around(l.pos, reach);
+    Vec4 ends[7]; int n = 0; ends[n++] = l.pos; for (int axis : { 0, 1, 3 }) for (float side : { -0.4f, 0.4f }) { const Vec4 to = l.pos + l.basis * Axis(axis) * side; ends[n++] = space.Blocked(l.pos, to, me) ? l.pos : to; }      // not through the wall one stands at
+    for (auto& u : all) { const auto* from = u.object ? s.Find(u.object) : nullptr; int hidden = 0; for (auto& to : ends) hidden += space.Blocked(u.position, to, me, from, &l.pos); Audio::Hide(u.id, hidden / 7.0f); }
+}
 void PlaySounds(Scene& s) {
+    const GameObject* ears = nullptr;
     if (auto* a = Audio::Audience(); !a || a == &s) if (auto* c = FindGameCamera(s)) {
         Audio::Listener l{ c->owner->WorldPosition(), c->owner->WorldRotation() };
         if (VR::IsActive()) if (auto h = VR::HeadInScene(s); h.tracked) l = { h.pos, h.rot };
-        Audio::SetListener(l);
+        Audio::SetListener(l); ears = c->owner;
     }
     for (auto& v : Audio::Voices(&s)) if (v.object) {
         auto* o = s.Find(v.object); bool live = o && o->IsActiveInHierarchy(); if (live) for (auto& c : o->components) if (auto* a = dynamic_cast<AudioSource*>(c.get()); a && a->voice == v.id) live = a->enabled;
         if (live) { SoundParams p; if (Audio::Get(v.id, p) && p.spatial) { p.position = o->WorldPosition(); Audio::Set(v.id, p); } } else if (v.loop) Audio::Stop(v.id, 0.05f);      // what plays once may finish after its object is gone
     }
+    LookForWalls(s, ears);
 }

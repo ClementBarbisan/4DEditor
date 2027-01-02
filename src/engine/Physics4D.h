@@ -33,6 +33,8 @@ public:
     void Around(const Vec4& center, float reach);          // the next questions are about places within reach of this one only, which is much faster
     bool Clear(const Vec4& p, float radius) const;         // whether a ball fits there
     bool Free(const Vec4& from, const Vec4& to, float radius) const;       // whether it can move there in a straight line
+    // Whether something is between two places. What contains one of them does not count, nor the two objects with everything below them. `inside`: asks for this place instead of `to`.
+    bool Blocked(const Vec4& from, const Vec4& to, const GameObject* a = nullptr, const GameObject* b = nullptr, const Vec4* inside = nullptr) const;
     bool Below(const Vec4& from, const Vec4& down, float distance, RayHit& hit) const;
 private:
     struct Data; std::unique_ptr<Data> d;

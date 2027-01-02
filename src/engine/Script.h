@@ -12,6 +12,7 @@ struct LuaScript : Component {
     std::vector<ScriptProperty> properties;    // values edited in the inspector
     const char* TypeName() const override;
     void Reflect(Visitor& v) override { v.ScriptRef("Script", script); v.Properties(properties); }
+    void Awake(Scene&) override; void OnEnable(Scene&) override; void OnDisable(Scene&) override;
     void Start(Scene&) override;
     void Update(Scene&, float dt) override;
     void OnCollision(Scene&, GameObject& other) override;
@@ -25,13 +26,13 @@ struct LuaScript : Component {
     // Matches `properties` with what the script declares now, keeping values that still fit.
     void SyncProperties();
     void ApplyProperties();                    // hands `properties` to the running script
-    void Restart() { Release(); started = false; }
+    void Restart() { Release(); started = awoken = switchedOn = false; orderSeen = 0; }
 
     std::shared_ptr<ScriptRuntime> runtime; int env = 0; bool failed = false;
     struct Timer { float left; int function; }; std::vector<Timer> timers;
     bool Call(int args);                       // runs the function on the Lua stack; an error is logged and stops this script
 private:
-    void Release();
+    void Release(); bool Ready(Scene&, bool early);      // early: only if the script has something to do before its start
     bool CallWithObject(Scene&, const char* function, GameObject& other);
 };
 

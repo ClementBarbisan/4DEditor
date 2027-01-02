@@ -34,7 +34,7 @@ A folder `assets` next to the editor is a project too, but git leaves it out.
 | Panel | Purpose |
 |---|---|
 | Scene | Fly around, pick objects, move/rotate/scale with a 4-axis gizmo. An arrow changes one axis, the small square between two arrows changes both (XY, XZ, YZ, XW, YW or ZW), and the white square in the middle moves along the screen or scales everything. The strip below it is the **W ruler**: drag the marker or the scale to move the visible slice, drag a bar to move its object along W. |
-| Game | What the game camera sees. Press Play, then click the view to take control. Esc releases the mouse. **Stats** in its corner shows or hides the frame rate, the slowest frame of the last half second, and the time per frame of the processor (scripts, physics, drawing, the editor) and of the graphics card. *Editor* is what a finished game does not have. The rate cannot be higher than that of your screen. |
+| Game | What the game camera sees. Press Play, then click the view to take control. Esc releases the mouse. **Stats** in its corner shows or hides the frame rate, the slowest frame of the last half second, and the time per frame of the processor (scripts, physics, drawing, the editor) and of the graphics card. *Editor* is what a finished game does not have. The rate cannot be higher than that of your screen. Objects outside of the picture or completely behind others are not drawn; *Behind others* tells how many the latter are. |
 | Script | Write Lua scripts and HLSL shaders, with error checking as you type and a clickable reference. |
 | Shader Graph | Build shaders by connecting nodes. |
 | Animation | A timeline of keys for any object, and a preview of the animations of 3D models. |
@@ -46,7 +46,7 @@ A folder `assets` next to the editor is a project too, but git leaves it out.
 | Console | Messages and errors. Double-click an error of a script or of the C++ code to open the line it came from. |
 
 Scene view: click it, then move with the **arrow keys**: Up/Down forward and back, Left/Right sideways, Page Up/Page Down up and down, Ctrl+Up/Down along W, Shift faster. *Speed* above the view sets how fast. Or hold the right mouse button and use the WASD keys to fly, Q/E for down/up, Z/C to move along W, Alt + mouse to turn into W.
-Shift + wheel nudges the slice along W. On the **W ruler** every object has a bar that shows how far it reaches along W, bright while it is in the slice. Dragging one moves all selected objects; Ctrl switches snapping. Dragging an end resizes the object along W while the other end stays; Alt moves both ends, and with the lock at *Scale* all axes keep their proportions. For an object that is **Seen Whole** the ends change *from W* and *to W* instead. The wheel zooms, Shift + wheel scrolls, and the upper edge changes the height. Shift+click adds an object to the selection, Ctrl+click adds or removes it. Tools are on Q W E R, F focuses. Letter keys go by position, so on AZERTY
+Shift + wheel nudges the slice along W. On the **W ruler** every object has a bar that shows how far it reaches along W, bright while it is in the slice. Dragging one moves all selected objects; Ctrl switches snapping. Dragging an end resizes the object along W while the other end stays; Alt moves both ends, and with the lock at *Scale* all axes keep their proportions. For an object that is **Seen Whole** the ends change *from W* and *to W* instead. To give several objects one bar, select them, right-click one of their bars and choose **Merge Lanes**: the bar then selects, moves and resizes all of them as if they were one. **Split Lane** and **Take Out** undo that. The wheel zooms, Shift + wheel scrolls, and the upper edge changes the height. Shift+click adds an object to the selection, Ctrl+click adds or removes it. Tools are on Q W E R, F focuses. Letter keys go by position, so on AZERTY
 use the keys in the same places; the hints on screen show the labels of your own keyboard.
 
 View modes: **3D Slice** (what an inhabitant sees), **4D Projection** (wireframes with perspective along W), or both.
@@ -228,7 +228,7 @@ input.w_mode("steps", 0.5)                           -- glide, steps or off
 - Raycasts go on beyond the edges. `object` and `point` are those of the real thing, so holes, sparks and damage work as usual; `distance` is how far away it looks.
 - A floor larger than Size, such as a terrain, is not repeated but stays around the viewer. It has to be flat as far as one can see, or its hills would jump when somebody crosses an edge. A Size that is a whole number keeps grid patterns in line.
 - Keep solid objects away from the edges: things touch only what is on their own side. Overlap queries, paths, sounds and point lights do not reach across either.
-- **View Distance** is how far repetitions are drawn. Each costs as much as the original, so lower it if the game gets slow, and raise **Fog Density** of the scene so that nobody sees where they end.
+- **View Distance** is how far repetitions are drawn. Each shape is cut once and then only drawn again for every repetition, so they cost little; it is more when the view is turned into W. Raise **Fog Density** of the scene so that nobody sees where they end. Outlines of things off the slice are shown up to 25 units away.
 - A barrier is only a thin see-through box without a Collider at an edge. One per direction is enough, since it is repeated too.
 
 ### Stencils: windows into other worlds
@@ -309,7 +309,7 @@ The pieces look like the object does at that moment, fit together without gaps, 
 
 You can also right-click a model in the Project panel and choose **Break into Pieces...**. It makes all objects with that model in the open scene destructible. If there is none, you also get the prefab *Model Breakable*: put that one into scenes, not *Model Pieces*, which is only what remains afterwards. An object breaks only if it has a Destructible: a plain model that you add to a scene later needs *Make Destructible...* too, or a Destructible from **Add Component** with the prefab chosen in *Pieces*. If you did put the pieces themselves into the scene and gave them a Destructible, they hold together until they break, and **Use the Whole Model** in the Inspector puts the model in their place. Only collisions and scripts break things: a ray does not. For a shot, call `hit.object:damage(25, hit.point)` in Lua, or `if (auto* d = hit.object->Get<Destructible>()) d->Damage(scene, 25, hit.point);` in C++.
 
-**Holes in a model, while the game runs:** add a **Carvable** to an object with a 3D model or a convex shape, and a Collider. Nothing has to be baked. Where something fast hits it, or where a script says `object:carve(place, direction, size)` (C++: `Carve`), a rough hole is cut into the model and into its Collider, in all four dimensions, and what was there flies out as debris. So a hole in a wall is not there at another W. Use a Destructible for things that break as a whole, and a Carvable for walls and buildings that are shot to pieces bit by bit. Parts that lose their support do not fall. With a NetworkObject all players see the same holes.
+**Holes in a model, while the game runs:** add a **Carvable** to an object with a 3D model or a convex shape, and a Collider. Nothing has to be baked. Where something fast hits it, or where a script says `object:carve(place, direction, size)` (C++: `Carve`), a rough hole is cut into the model and into its Collider, in all four dimensions, and what was there flies out as debris. It goes right through W, so it is there at every W; with **W Depth** it ends after some units, and the wall is whole beyond that. Use a Destructible for things that break as a whole, and a Carvable for walls and buildings that are shot to pieces bit by bit. Once too little is left to hold a part, it breaks into a few pieces and falls: **Needs To Stand** says how much, by default a fifth of the walls and pillars at some height. Everything counts in 4D: pillars that still stand at another W hold the building, even if you cannot see them. To bring down something large, shoot all around its lowest floor. **Can Fall** switches this off. Parts that fell can be shot at as well. With a NetworkObject all players see the same holes.
 
 ## Animations
 
@@ -400,16 +400,22 @@ An **AudioSource** plays a sound at its object. **Create > Sound** makes an obje
 
 | AudioSource field | Meaning |
 |---|---|
+| Group | Effects, Music, Voices or Interface. Each has a volume of its own. |
 | Volume, Pitch, Loop | Can be changed while it plays, also by animations. |
 | Play On Start, Play On Collision | When it begins. Scripts can start it at any time. |
 | In The World | Off: the same in both ears wherever the player is, for music. |
 | Near, Far Distance | Full volume up to the first, silent from the second. All four directions count. |
 | W Muffling | Sounds from another W position are dull, like through a wall. 0 turns that off. |
+| Wall Blocking | How much solid things between the sound and you keep back: 0 nothing, 1 all. What comes through is dull. |
 
 You hear with the ears of the game camera, or of the headset in VR. W has no left or right side, until you turn into W. Loops end with their object; sounds that play once finish.
 
+Everything with a Collider blocks sounds, apart from triggers, things that physics moves, and the sound's own object. Sound goes in a straight line through all four directions, so a wall that ends along W can be passed by there,
+and a door that opens lets it out. Sounds that are not *In The World* are never blocked.
+
 Scripts: `sound.play("Bell")`, `sound.play("Bell", { at = vec4(0, 1, 0, 0), volume = 0.8, pitch = 1.2 })`, `self:play_sound("Bell")` moves with the object,
-`self:play_sound()` plays its AudioSource, `self:stop_sound(0.5)`. `play` returns the sound: `music.volume = 0.5`, `music:stop(2)`. `sound.volume(0.5)` changes everything.
+`self:play_sound()` plays its AudioSource, `self:stop_sound(0.5)`. `play` returns the sound: `music.volume = 0.5`, `music:stop(2)`. `sound.volume(0.5)` changes everything,
+`sound.volume("music", 0.5)` one group.
 
 In a browser sound begins when the player presses Play, because browsers do not allow it earlier.
 
@@ -512,7 +518,9 @@ Select an object, choose **Add Component > New Lua Script**, and give it a name.
 ```lua
 properties = { speed = 45 }        -- shown in the Inspector
 
-function start() end               -- once, when the game starts
+function awake() end               -- once, before the start of any script, even if this one is switched off
+function on_enable() end           -- each time it is switched on. on_disable() is the opposite
+function start() end               -- once, before the first update
 
 function update(dt)                -- every frame
     self:rotate("XW", properties.speed * dt)
@@ -523,6 +531,8 @@ function on_collision(other)       -- needs a Collider on both objects
     game.score = game.score + 1
 end
 ```
+
+**Window > Script Order** decides which scripts go first: lower numbers run earlier, and everything that is not listed has 0. It is kept in `assets/order.json` and is part of built games.
 
 Rest the mouse on the name of a field in the Inspector for a tip. For your own values it is the comment that you wrote next to them: behind the value or right above it, in `properties`, next to the variable of a C++ script, or behind a `property` of a shader. Fields of the engine show what the [reference](docs/Reference.md) says.
 
@@ -610,7 +620,7 @@ Everything on the screen is an object with a component of the group UI. **Create
 - While the game is stopped, the **Game** tab shows the interface. Click a part to select it, drag it to move it, and drag its corner to change its size. Alt moves in small steps.
 - The **Anchor** says which corner or side it keeps to, so it fits every screen. The screen is always 1080 units high. Objects below another one in the Hierarchy are placed inside of it.
 - Texts show values of the game: `Lives: {lives}`. A bar shows one through its **Game Value**. Scripts change them: `game.lives = 3`.
-- A button fires its **Event**, calls `on_click()` in the scripts on its object, and can open a scene by itself. Sliders and switches change a value of the game; a slider for `volume` changes the loudness without a script.
+- A button fires its **Event**, calls `on_click()` in the scripts on its object, and can open a scene by itself. Sliders and switches change a value of the game; a slider for `volume` changes the loudness without a script, one for `music_volume`, `effects_volume`, `voices_volume` or `interface_volume` that of one group.
 - While there is something to click, the player stands still and a pointer appears. Arrow keys and Enter, gamepads and VR sticks work as well. In VR the interface floats in front of the player: point at it with a controller and pull the trigger, or use the stick and A.
 - To open or close a menu, switch its object on or off: `scene.find("Window").active = true`. The ready-made menu does so with Tab, the Back button of a gamepad, or Y in VR.
 
@@ -672,7 +682,7 @@ Add `REGISTER_COMPONENT(Bobber, "Scripts");` to `Behaviours.cpp`, rebuild, and i
 ## Limits
 
 - The Convex collider is exact for every convex shape. Rings and imported models are divided into convex parts, which come close to the real shape.
-- Fast objects do not pass through walls, but may pass a trigger without it noticing. Terrain cannot be rotated.
+- Fast objects do not pass through walls, but may pass a trigger without it noticing. Terrain cannot be rotated. An infinite plane (**Create > Infinite Plane**, or *Plane* as the **Shape** of a Collider) can, and nothing is too fast for it; it is only a Collider, so it is invisible.
 - Shadows come from the directional light only, and only from objects in the visible slice.
 - The editor itself always uses Direct3D 11. Vulkan and the others are for built games.
 - Quest builds have been checked as files and with a simulated headset on a PC, not yet on a real Quest. That includes hand tracking, passthrough and room scanning.

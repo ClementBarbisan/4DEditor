@@ -112,6 +112,44 @@ void SliceTet(V2G t[4], float4x4 proj, inout TriangleStream<G2P> s) {
         [unroll] for (int k = 0; k < 3; k++) s.Append(Cut(t[pos[k]], t[neg[0]], proj));
     }
 }
+// Only the cut itself, in the mesh's own axes. It is kept and then drawn as often as needed by FlatVS, which does not cut anything.
+// Moves the vertices of a model with its bones: the same as ModelRig::Apply.
+struct BendCorner { float4 p, n, core; int4 joint; float4 part; }; struct BendStation { float w, s, a, dw, ds, da; };      // core.w: how far along W
+StructuredBuffer<BendCorner> bendCorners : register(t0); StructuredBuffer<uint2> bendFrom : register(t1); StructuredBuffer<BendStation> bendStations : register(t2);
+StructuredBuffer<float4> bendJoints : register(t3); StructuredBuffer<float4> bendCenters : register(t4); StructuredBuffer<float4> bendUvs : register(t5);
+RWByteAddressBuffer bendOut : register(u0); cbuffer BendBuffer : register(b0) { uint bendCount, bendPer, bendOne, bendBody; uint bendEdges; uint3 bendNone; }
+[numthreads(64, 1, 1)] void BendCS(uint3 id : SV_DispatchThreadID) {
+    const uint i = id.x; if (i >= bendCount) return; const uint2 f = bendFrom[i]; const BendStation s = bendStations[f.x]; const BendCorner c = bendCorners[f.y]; const uint list = bendOne ? 0 : f.x;
+    float4 row[3] = { float4(0, 0, 0, 0), float4(0, 0, 0, 0), float4(0, 0, 0, 0) }; bool any = false; const bool whole = c.part[0] >= 0.9999;
+    for (int k = 0; k < (whole ? 1 : 4); k++) if (c.part[k] > 0) { any = true; const uint j = (list * bendPer + c.joint[k]) * 3; const float much = whole ? 1 : c.part[k]; for (int r = 0; r < 3; r++) row[r] += bendJoints[j + r] * much; }
+    if (!any) { row[0] = float4(1, 0, 0, 0); row[1] = float4(0, 1, 0, 0); row[2] = float4(0, 0, 1, 0); }
+    const float3 middle = bendCenters[list].xyz, p = float3(dot(row[0], float4(c.p.xyz, 1)), dot(row[1], float4(c.p.xyz, 1)), dot(row[2], float4(c.p.xyz, 1))) - middle;
+    const float3 core = bendBody ? float3(dot(row[0], float4(c.core.xyz, 1)), dot(row[1], float4(c.core.xyz, 1)), dot(row[2], float4(c.core.xyz, 1))) - middle : float3(0, 0, 0);
+    const float3 q = core + (p - core) * s.s; const float4 at = float4(q + middle, s.w * c.core.w);
+    if (bendEdges) { bendOut.Store4(i * 16, asuint(at)); return; }
+    float4 n = c.n; if (n.w == 0) {
+        const float3 a = float3(row[0].x, row[1].x, row[2].x), b = float3(row[0].y, row[1].y, row[2].y), d = float3(row[0].z, row[1].z, row[2].z); float3 m = cross(b, d) * n.x + cross(d, a) * n.y + cross(a, b) * n.z; const float l = length(m); m = l > 1e-20 ? m / l : m;
+        n = float4(m * (s.dw * c.core.w), -dot(m, (p - core) * s.ds)); const float l2 = dot(n, n); n = l2 < 1e-12 ? float4(m, 0) : n / sqrt(l2);
+    }
+    bendOut.Store4(i * 48, asuint(at)); bendOut.Store4(i * 48 + 16, asuint(n)); bendOut.Store4(i * 48 + 32, asuint(bendUvs[i]));
+}
+cbuffer Box : register(b3) { float4 bLow, bHigh; }
+float4 BoxVS(uint id : SV_VertexID) : SV_Position {       // the box around an object, to ask whether anything of it can be seen
+    static const uint corner[36] = { 0,1,2, 2,1,3, 4,6,5, 5,6,7, 0,4,1, 1,4,5, 2,3,6, 6,3,7, 0,2,4, 4,2,6, 1,5,3, 3,5,7 }; const uint c = corner[id];
+    return mul(gProj, float4(c & 1 ? bHigh.x : bLow.x, c & 2 ? bHigh.y : bLow.y, c & 4 ? bHigh.z : bLow.z, 1));
+}
+struct Kept { float4 p : POSITION; float4 n : NORMAL; float4 t : TEXCOORD0; };
+struct ToKeep { float4 p : POSITION; float4 n : NORMAL; float4 t : TEXCOORD0; float w : TEXCOORD1; };
+ToKeep KeepVS(VSIn i) { ToKeep o; o.p = i.p; o.n = i.n; o.t = i.t; o.w = (mul(oView, i.p) + oOffset).w; return o; }
+Kept KeepCut(ToKeep a, ToKeep b) { float t = a.w / (a.w - b.w); Kept o; o.p = lerp(a.p, b.p, t); o.n = lerp(a.n, b.n, t); o.t = lerp(a.t, b.t, t); return o; }
+[maxvertexcount(4)] void KeepGS(lineadj ToKeep t[4], inout TriangleStream<Kept> s) {
+    int pos[4] = { 0, 0, 0, 0 }, neg[4] = { 0, 0, 0, 0 }, np = 0, nn = 0;
+    [unroll] for (int i = 0; i < 4; i++) { if (t[i].w >= 0) pos[np++] = i; else neg[nn++] = i; }
+    if (np == 0 || nn == 0) return;
+    if (np == 2) { s.Append(KeepCut(t[pos[0]], t[neg[0]])); s.Append(KeepCut(t[pos[0]], t[neg[1]])); s.Append(KeepCut(t[pos[1]], t[neg[0]])); s.Append(KeepCut(t[pos[1]], t[neg[1]])); }
+    else if (np == 1) { [unroll] for (int k = 0; k < 3; k++) s.Append(KeepCut(t[pos[0]], t[neg[k]])); }
+    else { [unroll] for (int k = 0; k < 3; k++) s.Append(KeepCut(t[pos[k]], t[neg[0]])); }
+}
 [maxvertexcount(4)] void SliceGS(lineadj V2G t[4], inout TriangleStream<G2P> s) { SliceTet(t, gProj, s); }
 [maxvertexcount(4)] void ShadowGS(lineadj V2G t[4], inout TriangleStream<G2P> s) { SliceTet(t, gShadow, s); }
 

@@ -1,5 +1,10 @@
 #include "Cutting.h"
 #include "Hull.h"
+#include <condition_variable>
+#include <deque>
+#include <functional>
+#include <memory>
+#include <mutex>
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -67,11 +72,28 @@ struct Winding {
     }
 };
 }
-void Cutting::Shared(size_t count, const std::function<void(size_t)>& work) {
+#ifndef __EMSCRIPTEN__
+namespace {
+// Helpers that wait for work, as starting threads each time would take longer than most of the work does.
+struct Helpers {
+    struct Job { const std::function<void(size_t)>* work; size_t count; bool now; std::atomic<size_t> next{ 0 }, done{ 0 }; };
+    std::mutex lock; std::condition_variable call, ready; std::deque<std::shared_ptr<Job>> jobs; int crew = 0; std::atomic<int> urgent{ 0 };
+    // Helpers leave work that can wait when a picture is waiting for other work.
+    void Work(Job& j, bool own) { size_t n = 0; for (size_t i; (own || j.now || !urgent) && (i = j.next++) < j.count; n++) (*j.work)(i); if (n && (j.done += n) == j.count) { std::lock_guard<std::mutex> l(lock); ready.notify_all(); } }
+    void Wait() { for (;;) { std::shared_ptr<Job> j; { std::unique_lock<std::mutex> l(lock); call.wait(l, [&] { while (!jobs.empty() && jobs.front()->next >= jobs.front()->count) jobs.pop_front(); return !jobs.empty(); }); j = jobs.front(); } Work(*j, false); } }
+    void Do(size_t count, const std::function<void(size_t)>& work, bool now) {
+        auto j = std::make_shared<Job>(); j->work = &work; j->count = count; j->now = now; if (now) urgent++;
+        { std::lock_guard<std::mutex> l(lock); for (const int want = (int)std::min(std::thread::hardware_concurrency(), 8u) - 1; crew < want; crew++) std::thread([this] { Wait(); }).detach(); if (now) jobs.push_front(j); else jobs.push_back(j); }
+        call.notify_all(); Work(*j, true); if (now) urgent--; std::unique_lock<std::mutex> l(lock); ready.wait(l, [&] { return j->done == j->count; });        // whoever asks helps too, so it goes on even when all others are busy
+    }
+};
+}
+#endif
+void Cutting::Shared(size_t count, const std::function<void(size_t)>& work, bool now) {
 #ifdef __EMSCRIPTEN__
     for (size_t i = 0; i < count; i++) work(i);
 #else
-    std::atomic<size_t> next{ 0 }; auto run = [&] { for (size_t i; (i = next++) < count;) work(i); }; std::vector<std::thread> crew; for (unsigned i = 1; i < std::min(std::thread::hardware_concurrency(), 8u); i++) crew.emplace_back(run); run(); for (auto& t : crew) t.join();
+    if (count < 2) { if (count) work(0); return; } static Helpers* helpers = new Helpers; helpers->Do(count, work, now);       // never deleted: they wait until the program ends
 #endif
 }
 

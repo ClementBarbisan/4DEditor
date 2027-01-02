@@ -442,6 +442,10 @@ void Editor::InspectorPanel() {
             ImGui::PushTextWrapPos(0); ImGui::TextColored(ImVec4(1, 0.8f, 0.4f, 1), "'%s' below this object has a solid Collider. Things can go through this one, but still bump into that one.", solid->name.c_str()); ImGui::PopTextWrapPos();
             if (ImGui::SmallButton("Show It")) pending = [this, id = solid->id] { Select(id); };
         }
+        if (auto* col = dynamic_cast<Collider*>(&c); open && col && col->shape == Collider::Plane) {
+            ImGui::PushTextWrapPos(0); ImGui::TextDisabled("Goes on forever, along W too. Everything below it is solid. Turn the object to tilt it; Size and Radius do not count.");
+            if (auto* rb = o->Get<Rigidbody>(); rb && rb->enabled) ImGui::TextColored(ImVec4(1, 0.8f, 0.4f, 1), "A plane never falls or gets pushed: its Rigidbody does nothing."); ImGui::PopTextWrapPos();
+        }
         if (auto* col = dynamic_cast<Collider*>(&c); open && col && col->shape == Collider::Convex) {
             auto* mr = o->Get<MeshRenderer>();
             if (!mr) ImGui::TextColored(ImVec4(1, 0.8f, 0.4f, 1), "Add a MeshRenderer: its mesh defines the shape.");

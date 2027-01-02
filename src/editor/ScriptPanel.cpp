@@ -35,7 +35,7 @@ fs::path PathOf(const std::string& name) { return fs::u8path(FileOf(name)); }
 std::vector<std::string> AllFiles() { auto r = Scripts::List(); for (auto& n : Shaders::List()) r.push_back(Shaders::FileName(n)); return r; }   // graphs included
 
 const char* const kKeywords[] = { "and", "break", "do", "else", "elseif", "end", "false", "for", "function", "goto", "if", "in", "local", "nil", "not", "or", "repeat", "return", "then", "true", "until", "while" };
-const char* const kEngine[] = { "self", "scene", "input", "physics", "event", "sound", "ui", "game", "vec4", "hud", "after", "log", "print", "properties", "math", "string", "table", "start", "update", "on_collision", "on_collision_end", "on_trigger", "on_trigger_end", "on_animation_end", "on_state", "on_input", "on_arrive", "on_no_path", "on_joint_break" };
+const char* const kEngine[] = { "self", "scene", "input", "physics", "event", "sound", "ui", "game", "vec4", "hud", "after", "log", "print", "properties", "math", "string", "table", "awake", "on_enable", "on_disable", "start", "update", "on_collision", "on_collision_end", "on_trigger", "on_trigger_end", "on_animation_end", "on_state", "on_input", "on_arrive", "on_no_path", "on_joint_break" };
 const char* const kHlslWords[] = { "bool", "break", "color", "const", "continue", "do", "else", "false", "float", "float2", "float3", "float3x3", "float4", "float4x4", "for", "if", "in", "inout", "int", "int2", "int3", "int4", "out", "property", "range", "return", "static", "struct", "texture", "Texture2D", "true", "uint", "vector", "void", "while" };
 const char* const kHlslEngine[] = { "SurfaceInfo", "ScreenInfo", "surface", "fullscreen", "time", "Noise", "Fbm", "Hash", "SampleSurface", "ScreenColor", "ScreenDepth", "ScreenStencil", "ScreenWorld", "ScreenRay", "ToLinear", "ToScreen", "SkyColor", "gScreen", "gCamPos" };
 template <size_t N> bool In(const char* const (&list)[N], const std::string& w) { for (auto* k : list) if (w == k) return true; return false; }
@@ -65,6 +65,9 @@ const Hint kShaderReference[] = {
     { "Both", "lerp(a, b, k)", "Mixes two values. All other HLSL functions work as well: sin, frac, saturate, smoothstep, dot, length..." },
 };
 const Hint kReference[] = {
+    { "Events", "function awake()\nend\n", "Runs once as soon as the object is there, before the start of any script, also if this script is switched off." },
+    { "Events", "function on_enable()\nend\n", "Runs each time the script or its object is switched on, the first time right after awake." },
+    { "Events", "function on_disable()\nend\n", "Runs each time the script or its object is switched off or destroyed, and when the scene ends." },
     { "Events", "function start()\nend\n", "Runs once when the game starts." },
     { "Events", "function update(dt)\nend\n", "Runs every frame. dt is the time since the last frame, in seconds." },
     { "Events", "function on_collision(other)\nend\n", "Something started touching this object. Both need a Collider." },
@@ -188,11 +191,12 @@ const Hint kReference[] = {
     { "This object", "self:stop_animation()", "Everything stays as it is at that moment. With a name: only that animation." },
     { "This object", "self:is_playing_animation(\"Walk\")", "Whether this animation plays now; without a name: any." },
     { "This object", "self:animations()", "The names of all animations that this object can play." },
-    { "Sounds", "sound.play(\"Bell\")", "Plays a sound of the project, the same in both ears. Options: volume, pitch, loop, fade (seconds), at (a place or an object), near, far, muffling." },
-    { "Sounds", "sound.play(\"Bell\", { at = vec4(0, 1, 0, 0), volume = 0.8, pitch = 1.2 })", "Plays it at a place in the world: quieter with distance in all four directions, and muffled along W." },
+    { "Sounds", "sound.play(\"Bell\")", "Plays a sound of the project, the same in both ears. Options: volume, pitch, loop, fade (seconds), group (effects, music, voices or interface), at (a place or an object), near, far, muffling, walls." },
+    { "Sounds", "sound.play(\"Bell\", { at = vec4(0, 1, 0, 0), volume = 0.8, pitch = 1.2 })", "Plays it at a place in the world: quieter with distance in all four directions, muffled along W, and blocked by walls." },
     { "Sounds", "self:play_sound(\"Bell\")", "Plays a sound that moves with the object. Without a name: the sound of its AudioSource. Takes the same options." },
     { "Sounds", "self:stop_sound(0.5)", "Stops all sounds of the object, here fading out for half a second." },
     { "Sounds", "local music = sound.play(\"Music\", { loop = true })\nmusic.volume = 0.5\nmusic:stop(2)", "What play returns can be changed later: volume, pitch, position. music.time is where it is, music:is_playing() whether it still plays." },
+    { "Sounds", "sound.volume(\"music\", 0.5)", "The volume of one group: effects, music, voices or interface. Without a number: what it is now." },
     { "Sounds", "sound.volume(0.5)", "The volume of everything; without a number: what it is now. sound.stop_all() stops every sound, sound.list() names them." },
     { "This object", "self:remove(\"Light\")", "Removes a component. self:components() lists them; a second one of a kind is called \"Light 2\"." },
     { "This object", "self.parent = other", "Puts the object below another one; nil moves it to the top. It stays where it is." },

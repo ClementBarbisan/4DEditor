@@ -13,7 +13,7 @@ struct Corner3 { Vec4 p, core; float reach = 1; };
 struct Filling { std::vector<Corner3> points; std::vector<Tet> tets; };
 Filling Fill(const std::vector<Corner3>& corners, const std::vector<uint32_t>& tris);
 Filling Fill(const Model& whole);                   // points at the same place become one, so that the inside is found also where a model has seams
-void Shared(size_t count, const std::function<void(size_t)>& work);        // on several processors, where there are threads
+void Shared(size_t count, const std::function<void(size_t)>& work, bool now = false);        // on several processors, where there are threads. now: a picture is waiting for it
 
 // ---- cutting in 4D
 struct Bit { Vertex4 c[4]; int look; };             // a tetrahedron of the surface

@@ -52,6 +52,7 @@ std::vector<DrawItem> RenderData::Collect(const Scene& scene, const Camera4* vie
         d.worldRadius = m->radius * std::max({ d.scale.x, d.scale.y, d.scale.z, d.scale.w });
         items.push_back(d);
     });
+    for (size_t i = 0; i < items.size(); i++) items[i].cut = i;
     return items;
 }
 
@@ -62,16 +63,16 @@ std::vector<DrawItem> RenderData::Seen(const Scene& scene, const Camera4& cam, c
     const EndlessSpace* space = EndlessSpace::Of(scene); if (!space) return Collect(scene, &cam);
     // The viewer is always in the middle of the repetitions, whichever one it is in, so that it never sees them end.
     const Vec4 here = space->Cell(cam.pos); int reach[3] = {}; for (int i = 0; i < 3; i++) if (space->Repeats(i)) reach[i] = std::min((int)std::ceil(space->viewDistance / space->size[i]), 12);
-    const Camera4& mid = opt.shadowCamera ? *opt.shadowCamera : cam; const Vec4 lit = cam.ToView(mid.pos + mid.basis.Col(2) * 19.2f); const float shadows = 46, wide = cam.tanX > 0 ? cam.tanX + std::fabs(cam.shiftX) : std::tan(cam.fovY / 2) * aspect, slant = std::sqrt(1 + wide * wide); std::vector<DrawItem> all;
+    const Camera4& mid = opt.shadowCamera ? *opt.shadowCamera : cam; const Vec4 lit = cam.ToView(mid.pos + mid.basis.Col(2) * 19.2f); const float shadows = 46, wide = cam.tanX > 0 ? cam.tanX + std::fabs(cam.shiftX) : std::tan(cam.fovY / 2) * aspect, slant = std::sqrt(1 + wide * wide); std::vector<DrawItem> all; const Vec4 ana = cam.basis.Col(3);
     for (int w = space->Repeats(3) ? -1 : 0; w <= (space->Repeats(3) ? 1 : 0); w++) {
         const Vec4 byW = space->Offset({ 0, 0, 0, here.w + w }); Camera4 viewer = cam; viewer.pos -= byW; auto items = Collect(scene, &viewer);
         for (auto& it : items) {
-            const bool real = byW.w == 0, big = it.mesh && it.worldRadius > 2 && space->Larger(Extent(it));
+            it.cut = it.cut * 3 + w + 1; const bool real = byW.w == 0, big = it.mesh && it.worldRadius > 2 && space->Larger(Extent(it));
             if (big) { if (w) continue; it.world.t += space->Offset(here); if (Dot(here, here) > 0) it.outline = false; all.push_back(it); continue; }
             for (int x = -reach[0]; x <= reach[0]; x++) for (int y = -reach[1]; y <= reach[1]; y++) for (int z = -reach[2]; z <= reach[2]; z++) {
                 const Vec4 cell(here.x + x, here.y + y, here.z + z, 0); const bool own = real && cell.x == 0 && cell.y == 0 && cell.z == 0;
                 DrawItem d = it; d.world.t += space->Offset(cell) + byW; 
-                const Vec4 v = cam.ToView(d.world.t); const float away = Length(Vec4(v.x, v.y, v.z, 0)) - d.worldRadius; d.ghost = away < 25; if (own) { all.push_back(d); continue; } d.id = 0; if (away > space->viewDistance ) continue; const bool cut = std::fabs(v.w) <= d.worldRadius; if (!cut && (!d.ghost || !d.outline)) continue;
+                const Vec4 v = cam.ToView(d.world.t); const float away = Length(Vec4(v.x, v.y, v.z, 0)) - d.worldRadius; d.ghost = away < 25; if (own) { all.push_back(d); continue; } d.id = 0; if (std::fabs(Dot(ana, space->Offset({ (float)x, (float)y, (float)z, 0 }))) > 1e-5f) d.cut += items.size() * 3 * (size_t)((x + reach[0]) + (y + reach[1]) * 25 + (z + reach[2]) * 625 + 1); if (away > space->viewDistance ) continue; const bool cut = std::fabs(v.w) <= d.worldRadius; if (!cut && (!d.ghost || !d.outline)) continue;
                 d.castShadow = d.castShadow && cut && opt.shadows && Length(Vec4(v.x - lit.x, v.y - lit.y, v.z - lit.z, 0)) < shadows + d.worldRadius;       // the corners of the picture of the shadows, see Frame
                 if (!d.castShadow && (v.z < -d.worldRadius || std::fabs(v.x) > v.z * wide + d.worldRadius * slant)) continue;
                 all.push_back(std::move(d));
@@ -196,11 +197,40 @@ RenderData::Entry RenderData::MakeEntry(const DrawItem& it, const Surface& m, co
     return { &it, &m, m.SeeThrough() ? 2 : mask ? 0 : 1, m.SeeThrough() ? Length(Vec4(v.x, v.y, v.z, 0)) : 0 };
 }
 // The material's own number, then stencil masks, then solid objects, then see-through ones from far to near.
+bool RenderData::InPicture(const DrawItem& it, const Camera4& cam, const Mat4& proj, SliceBox& box) {
+    if (!it.mesh) { box.atEye = true; return true; } const Vec4 c = cam.ToView(it.world.t); Vec4 side[4], p[16]; const float more = it.mesh->radius * 1e-3f + 1e-4f;
+    for (int a = 0; a < 4; a++) side[a] = cam.DirToView(it.world.m.Col(a)) * (it.mesh->halfExtent[a] * 1.001f + more);
+    for (int i = 0; i < 16; i++) { p[i] = c; for (int a = 0; a < 4; a++) p[i] += side[a] * (i >> a & 1 ? 1.0f : -1.0f); }
+    box.low = Vec4(1, 1, 1, 1) * 1e30f; box.high = box.low * -1.0f; bool any = false; auto add = [&](const Vec4& v) { any = true; for (int k = 0; k < 3; k++) { box.low[k] = std::min(box.low[k], v[k]); box.high[k] = std::max(box.high[k], v[k]); } };
+    for (int i = 0; i < 16; i++) for (int a = 0; a < 4; a++) if (const int j = i | 1 << a; j != i && (p[i].w <= 0) != (p[j].w <= 0)) add(p[i] + (p[j] - p[i]) * (p[i].w / (p[i].w - p[j].w)));
+    if (!any) return false;
+    // For the picture: |proj x + shift z| <= z, at the corner that is most likely to be inside.
+    if (box.high.z < cam.nearZ || box.low.z > cam.farZ) return false; box.atEye = box.low.z < cam.nearZ * 1.1f + 1e-3f;
+    for (int k = 0; k < 2; k++) for (float s : { -1.0f, 1.0f }) {       // s (proj x + shift z) <= z
+        const float a = s * proj[k][k], b = s * proj[k][2] - 1; const float least = std::min(a * box.low[k], a * box.high[k]) + std::min(b * std::max(box.low.z, 0.0f), b * box.high.z); if (least > 1e-4f) return false;
+    }
+    return true;
+}
 void RenderData::Order(std::vector<Entry>& list) {
     std::stable_sort(list.begin(), list.end(), [](auto& a, auto& b) { return a.s->renderOrder != b.s->renderOrder ? a.s->renderOrder < b.s->renderOrder : a.rank != b.rank ? a.rank < b.rank : a.distance > b.distance; });
 }
+size_t RenderData::CountSlice(const Mesh4D& mesh, const Plane& p) {
+    Settle(mesh); static std::vector<uint8_t> in; const size_t n = mesh.verts.size(); in.resize(n); const Vertex4* v = mesh.verts.data(); for (size_t i = 0; i < n; i++) in[i] = v[i].p.x * p.n.x + v[i].p.y * p.n.y + v[i].p.z * p.n.z + v[i].p.w * p.n.w + p.d >= 0;
+    static const uint8_t corners[5] = { 0, 3, 6, 3, 0 }; const uint32_t* q = mesh.tets.data(); size_t r = 0; for (size_t i = 0, m = mesh.tets.size(); i < m; i += 4) r += corners[in[q[i]] + in[q[i + 1]] + in[q[i + 2]] + in[q[i + 3]]]; return r;
+}
+size_t RenderData::CutSizes::For(const Mesh4D& mesh, const Plane& p) {
+    if (!seen || version != mesh.version || Length(n - p.n) * mesh.radius > 1e-6f) { seen = true; version = mesh.version; n = p.n; most.clear(); return CountSlice(mesh, p); }       // the first time in this direction
+    constexpr int kSteps = 256;
+    if (most.empty()) {
+        static std::vector<float> side; side.resize(mesh.verts.size()); float least = 1e30f, high = -1e30f; for (size_t i = 0; i < side.size(); i++) { side[i] = Dot(mesh.verts[i].p, n); least = std::min(least, side[i]); high = std::max(high, side[i]); }
+        low = least; step = std::max((high - least) / kSteps, 1e-6f); std::vector<int> change(kSteps + 1); auto at = [&](float v) { return std::clamp((int)((v - low) / step), 0, kSteps - 1); }; const uint32_t* q = mesh.tets.data(); const float soft = step * 0.01f;
+        for (size_t i = 0, m = mesh.tets.size(); i < m; i += 4) { const float a = side[q[i]], b = side[q[i + 1]], c = side[q[i + 2]], d = side[q[i + 3]]; change[at(std::min({ a, b, c, d }) - soft)] += 6; change[at(std::max({ a, b, c, d }) + soft) + 1] -= 6; }
+        most.resize(kSteps); int sum = 0; for (int i = 0; i < kSteps; i++) most[i] = sum += change[i];
+    }
+    return most[std::clamp((int)((-p.d - low) / step), 0, kSteps - 1)];
+}
 void RenderData::Slice(const Mesh4D& mesh, const Vec4& normal, float offset, std::vector<Vertex4>& out) {
-    static std::vector<float> side; const size_t n = mesh.verts.size(); out.clear(); side.resize(n); const Vertex4* v = mesh.verts.data();
+    Settle(mesh); static std::vector<float> side; const size_t n = mesh.verts.size(); out.clear(); side.resize(n); const Vertex4* v = mesh.verts.data();
     for (size_t i = 0; i < n; i++) side[i] = v[i].p.x * normal.x + v[i].p.y * normal.y + v[i].p.z * normal.z + v[i].p.w * normal.w + offset;
     auto cut = [&](uint32_t a, uint32_t b) { float t = side[a] / (side[a] - side[b]); out.push_back({ Lerp(v[a].p, v[b].p, t), Lerp(v[a].n, v[b].n, t), Lerp(v[a].t, v[b].t, t) }); };
     const uint32_t* q = mesh.tets.data(); const float* s = side.data();

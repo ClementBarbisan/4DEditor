@@ -5,6 +5,7 @@
 #include "ModelBreak.h"
 #include "AssetFiles.h"
 #include "../engine/Layers.h"
+#include "../engine/RunOrder.h"
 #include "../engine/Actions.h"
 #include "../engine/Animation.h"
 #include "../engine/Humanoid.h"
@@ -50,7 +51,7 @@ void Editor::Init(Renderer* r, const std::string& projectRoot, const std::string
     std::error_code ec;
     fs::create_directories(P(assetDir + "/scenes"), ec); fs::create_directories(P(assetDir + "/prefabs"), ec); fs::create_directories(P(assetDir + "/scripts"), ec);
     fs::create_directories(P(assetDir + "/materials"), ec); fs::create_directories(P(assetDir + "/textures"), ec); fs::create_directories(P(assetDir + "/models"), ec); fs::create_directories(P(assetDir + "/animations"), ec); fs::create_directories(P(assetDir + "/sounds"), ec); fs::create_directories(P(assetDir + "/shaders"), ec); projectDir = assetDir;
-    Code::RemoveOld(); Assets::SetRoot(assetDir); Prefabs::Forget(); recovering = !st.automated || st.recovery; Actions::LoadProject(); Layers::LoadProject(); Results::SetFolder(root + "/Results"); Saves::SetFolder(root + "/Saves");
+    Code::RemoveOld(); Assets::SetRoot(assetDir); Prefabs::Forget(); recovering = !st.automated || st.recovery; Actions::LoadProject(); Layers::LoadProject(); RunOrder::LoadProject(); Results::SetFolder(root + "/Results"); Saves::SetFolder(root + "/Saves");
     InitCpp(st.automated);
     std::string first = st.scene.empty() ? assetDir + "/scenes/Sample.scene4d" : U8(fs::absolute(P(st.scene), ec).lexically_normal());
     if (st.scene.empty() && !fs::exists(P(first), ec)) { first = assetDir + "/scenes/Main.scene4d"; if (!fs::exists(P(first), ec)) { auto all = SceneFiles(); first = all.empty() ? "" : all[0]; } }
@@ -149,7 +150,7 @@ void Editor::Frame(float dt) {
     if (focusDelay > 0 && --focusDelay == 0) ImGui::SetWindowFocus(focusTab.c_str());
     if (settle > 0 && --settle == 0) { ImGui::SetWindowFocus("Project"); if (focusTab.empty()) focusTab = "Scene"; focusDelay = 1; }     // back to where it was in the next frame
     projects.Popup(); if (!projects.chosen.empty()) { std::string next = std::move(projects.chosen); projects.chosen.clear(); if (next != root) { nextProject = next; RequestExit(); } }
-    CheckBuild(); TickCpp(); Code::Tick(); InputWindow(); LayersWindow(); BuildDialog(); UnsavedDialog(); NewScriptDialog(); NewMaterialDialog(); RenameDialog(); DeleteDialog(); ModelDialog(); BreakDialog(); RigDialog(dt); RecoveryDialog();
+    CheckBuild(); TickCpp(); Code::Tick(); InputWindow(); LayersWindow(); OrderWindow(); BuildDialog(); UnsavedDialog(); NewScriptDialog(); NewMaterialDialog(); RenameDialog(); DeleteDialog(); ModelDialog(); BreakDialog(); RigDialog(dt); RecoveryDialog();
     if (openAbout) { ImGui::OpenPopup("About 4DSpace"); openAbout = false; }
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     if (ImGui::BeginPopupModal("About 4DSpace", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
@@ -285,6 +286,7 @@ void Editor::CreateMenu(GameObject* parent) {
     if (ImGui::BeginMenu("Particles")) { for (int i = 0; i < ParticlePresets::count; i++) if (ImGui::MenuItem(ParticlePresets::names[i])) SpawnParticles(i, parent); ImGui::EndMenu(); }
     if (ImGui::MenuItem("Sound")) { auto* o = Spawn("Sound", parent); o->Add<AudioSource>(); done(o); }
     if (ImGui::BeginMenu("UI")) { UIMenu(parent, done); ImGui::EndMenu(); }
+    if (ImGui::MenuItem("Infinite Plane")) { auto* o = Spawn("Infinite Plane", parent); o->transform.position = {}; o->Add<Collider>()->shape = Collider::Plane; done(o); } ImGui::SetItemTooltip("An invisible ground or wall without an end, in every direction and along W");
     if (ImGui::MenuItem("Endless Space")) { auto* o = Spawn("Endless Space", parent); o->transform.position = {}; o->Add<EndlessSpace>(); done(o); } ImGui::SetItemTooltip("Repeats the scene on all sides. Who leaves on one side comes back in on the opposite one");
     if (ImGui::MenuItem("Fullscreen Effect")) { auto* o = Spawn("Fullscreen Effect", parent); o->Add<FullscreenEffect>(); done(o); }
     if (ImGui::MenuItem("Camera")) { auto* o = Spawn("Camera", parent); o->SetWorldRotation(SceneCamera().basis); if (!scene.FindWithTag(kMainCamera) && !FindGameCamera(scene)) o->tag = kMainCamera; o->Add<Camera>(); done(o); }
@@ -346,7 +348,7 @@ void Editor::MenuBar() {
         static const char* const panels[][2] = { { "Scene", "Scene" }, { "Game", "Game" }, { "Script", "Script Editor" }, { "Shader Graph", "Shader Graph" }, { "Particles", "Particle Editor" }, { "Animation", "Animation" }, { "States", "Animation States" }, { nullptr, nullptr },
             { "Hierarchy", "Hierarchy" }, { "Inspector", "Inspector" }, { "4D Preview", "4D Preview" }, { "Project", "Project" }, { "Console", "Console" }, { nullptr, nullptr } };
         for (auto& p : panels) if (!p[0]) ImGui::Separator(); else if (ImGui::MenuItem(p[1])) { focusTab = p[0]; focusDelay = 2; }
-        if (ImGui::MenuItem("Input", nullptr, inputOpen)) inputOpen = !inputOpen; if (ImGui::MenuItem("Collision Layers", nullptr, layersOpen)) layersOpen = !layersOpen; ImGui::Separator();
+        if (ImGui::MenuItem("Input", nullptr, inputOpen)) inputOpen = !inputOpen; if (ImGui::MenuItem("Collision Layers", nullptr, layersOpen)) layersOpen = !layersOpen; if (ImGui::MenuItem("Script Order", nullptr, orderOpen)) orderOpen = !orderOpen; ImGui::Separator();
         if (ImGui::MenuItem("Reset Layout")) resetLayout = true; ImGui::EndMenu(); }
     if (ImGui::BeginMenu("Help")) { if (ImGui::MenuItem("About")) openAbout = true; ImGui::EndMenu(); }
     ImGui::EndMainMenuBar();
@@ -823,6 +825,7 @@ void Editor::StartPlay(bool here) {
     if (playInVR && !VRSession::Start(renderer->Device(), renderer->Context(), vrSimulated, vrProblem)) LOG_ERROR("VR could not start: %s", vrProblem.c_str());
 }
 void Editor::StopPlay() {
+    auto end = [&] { for (auto& g : guests) g->scene.End(); scene.End(); }; if (std::string problem; !CppScripts::Loaded()) end(); else if (!CppScripts::Guarded(end, problem)) LOG_ERROR("%s", problem.c_str());
     scene.gameInput = false; Input::CaptureMouse(false); VRSession::Stop(); scene.tellEmpty = false; scene.arrived = nullptr;
     Audio::StopAll(); Audio::SetAudience(nullptr); guests.clear(); wire.reset(); scene.net.reset(); testFocus = 0; Restore(editSnapshot); selection = editSelection; physics.Reset(); play = Play::Stopped; focusTab = "Scene"; focusDelay = 1; Actions::Restore(); Layers::Restore(); Materials::Restore(); App::Reset(); if (cpp.waiting) SwapCpp();
 }
@@ -1048,7 +1051,7 @@ bool Editor::BuildGame(const BuildSettings& b, const std::string& folder, bool r
     }
 
     if (!missing.empty()) return fail(missing);
-    files.push_back({ "input.json", Actions::Project().Save().Dump() }); files.push_back({ "layers.json", Layers::Project().Save() });
+    files.push_back({ "input.json", Actions::Project().Save().Dump() }); files.push_back({ "layers.json", Layers::Project().Save() }); files.push_back({ "order.json", RunOrder::Project().Save() });
     for (auto& n : Models::List()) { std::string text; if (!ReadTextFile(Models::PathOf(n), text)) return fail("could not read the model " + n); files.push_back({ "models/" + n + ".model4d", std::move(text) }); }
     for (auto& n : Animations::List()) { auto* c = Animations::Find(n); if (!c) { warnings += "\nWarning: the animation '" + n + "' is damaged and was left out."; continue; } files.push_back({ "animations/" + n + ".anim4d", c->Save() }); }
     for (auto& n : StateMachines::List()) { auto* m = StateMachines::Find(n); if (!m) { warnings += "\nWarning: the animation states '" + n + "' are damaged and were left out."; continue; } files.push_back({ "animations/" + n + ".states4d", m->Save() }); }

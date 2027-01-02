@@ -52,7 +52,7 @@ void Editor::PrepareGame(const BuildSettings& b, std::function<void(bool, const 
     cpp.game = [then, player](bool ok) { then(ok, ok ? player : "the C++ scripts could not be compiled. See the Console."); };
 }
 bool Editor::RunGuarded(const std::function<void()>& f) {
-    if (!CppScripts::Loaded()) { f(); return true; } std::string problem; if (CppScripts::Guarded(f, problem)) return true; LogPrefix.clear();
+    if (!CppScripts::Loaded()) { f(); return true; } std::string problem; if (CppScripts::Guarded(f, problem)) return true; LogPrefix.clear(); scene.awake = false; for (auto& g : guests) g->scene.awake = false;      // no more of these scripts, not even OnDisable
     LOG_ERROR("%s", problem.c_str()); LOG_ERROR("The game was stopped because of this C++ script. The editor and your scene are safe."); if (!CppScripts::Guarded([&] { StopPlay(); }, problem)) play = Play::Stopped; focusTab = "Console"; focusDelay = 1; return false;
 }
 

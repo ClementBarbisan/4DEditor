@@ -140,7 +140,7 @@ Mesh4D Model::Build(int only, ModelRig* rig) const {
     const auto runs = Stations();
     // For models that move: the corner and station that each vertex and outline came from.
     std::map<const Station*, uint32_t> stationOf; auto follow = [&](std::vector<ModelRig::From>& to, const Station& s, uint32_t corner) { auto f = stationOf.emplace(&s, (uint32_t)rig->stations.size()); if (f.second) rig->stations.push_back(s); to.push_back({ f.first->second, corner }); };
-    if (rig) { *rig = {}; rig->thickness = thickness; rig->body = body; rig->surface = (uint32_t)corners.size(); for (auto& c : corners) rig->corners.push_back({ points[c.point], c.n, weights[c.point], core(c.point), reach(c.point) }); }
+    if (rig) { rig->stations.clear(); rig->corners.clear(); rig->verts.clear(); rig->edges.clear(); rig->thickness = thickness; rig->body = body; rig->surface = (uint32_t)corners.size(); for (auto& c : corners) rig->corners.push_back({ points[c.point], c.n, weights[c.point], core(c.point), reach(c.point) }); }
     for (auto& r : runs) {
         const uint32_t base = (uint32_t)m.verts.size(), n = (uint32_t)corners.size();
         for (auto& s : r) for (auto& c : corners) { Vertex4 v; v.p = At(s, points[c.point], core(c.point), reach(c.point)); v.n = NormalAt(s, points[c.point], c.n, core(c.point), reach(c.point)); v.t = c.uv; m.verts.push_back(v); if (rig) follow(rig->verts, s, uint32_t(&c - corners.data())); }
@@ -195,8 +195,33 @@ Mesh4D Model::Build(int only, ModelRig* rig) const {
     return m;
 }
 
+static uint64_t bendVersions = 0;
+void ModelBend::Now(Mesh4D& m) const { const uint64_t version = m.version; const float radius = m.radius; const Vec4 half = m.halfExtent; rig->Apply(joints, m); m.version = version; m.radius = radius; m.halfExtent = half; }
+bool ModelRig::Later(std::vector<std::vector<Affine4>>& joints, Mesh4D& out) const {
+    auto self = weak_from_this().lock(); if (!self || !out.rest || joints.empty() || joints[0].empty()) return false; const size_t count = joints[0].size();
+    if (!extent || extent->low.size() != count + 1) {
+        auto e = std::make_shared<Extent>(); e->low.assign(count + 1, Vec4(1, 1, 1, 1) * 1e30f); e->high.assign(count + 1, Vec4(1, 1, 1, 1) * -1e30f); e->sum.resize(count + 1); for (auto& s : stations) e->turned |= s.a != 0 || s.da != 0;       // the last one: what never moves
+        for (size_t i = 0; i < corners.size(); i++) {
+            auto& c = corners[i]; bool any = false; auto add = [&](size_t j, float part) {
+                any = true; for (int k = 0; k < 3; k++) { e->low[j][k] = std::min({ e->low[j][k], c.p[k], body ? c.core[k] : c.p[k] }); e->high[j][k] = std::max({ e->high[j][k], c.p[k], body ? c.core[k] : c.p[k] }); } if (i < surface) e->sum[j] += Vec4(c.p.x, c.p.y, c.p.z, 1) * part; };
+            if (c.weight.part[0] >= 0.9999f) add(c.weight.joint[0], 1); else for (int k = 0; k < 4; k++) if (c.weight.part[k] > 0) add(c.weight.joint[k], c.weight.part[k]); if (!any) add(count, 1); if (i < surface) e->all += c.p;
+        }
+        for (auto& v : verts) e->ana = std::max(e->ana, std::fabs(stations[v.station].w * corners[v.corner].reach)); extent = e;
+    }
+    if (extent->turned) return false; auto b = std::make_shared<ModelBend>(); b->rig = self; const bool one = joints.size() < stations.size(); const size_t lists = one ? 1 : stations.size(); Vec4 low = Vec4(1, 1, 1, 1) * 1e30f, high = low * -1.0f;
+    for (size_t k = 0; k < lists; k++) {
+        Vec4 sum; for (size_t j = 0; j <= count; j++) {
+            const Affine4 m = j < count ? joints[k][j] : Affine4(); const Vec4& s = extent->sum[j]; for (int i = 0; i < 3; i++) sum[i] += m.m[i][0] * s.x + m.m[i][1] * s.y + m.m[i][2] * s.z + m.t[i] * s.w; if (extent->low[j].x > extent->high[j].x) continue;
+            const Vec4 mid = (extent->low[j] + extent->high[j]) * 0.5f, half = (extent->high[j] - extent->low[j]) * 0.5f;
+            for (int i = 0; i < 3; i++) { const float at = m.m[i][0] * mid.x + m.m[i][1] * mid.y + m.m[i][2] * mid.z + m.t[i], far = std::fabs(m.m[i][0]) * half.x + std::fabs(m.m[i][1]) * half.y + std::fabs(m.m[i][2]) * half.z; low[i] = std::min(low[i], at - far); high[i] = std::max(high[i], at + far); }
+        }
+        Vec4 c = (sum - extent->all) / (float)std::max(surface, 1u); c.w = 0; b->centers.push_back(c); for (int i = 0; i < 3; i++) { low[i] = std::min(low[i], c[i]); high[i] = std::max(high[i], c[i]); }        // shrinks towards this, or towards the cores
+    }
+    Vec4 half; for (int i = 0; i < 3; i++) half[i] = std::max(std::fabs(low[i]), std::fabs(high[i])); half.w = extent->ana; out.halfExtent = half; out.radius = Length(half); out.version = ++bendVersions; b->joints = joints; out.bend = b; return true;
+}
+
 void ModelRig::Apply(const std::vector<std::vector<Affine4>>& joints, Mesh4D& out) const {
-    static uint64_t versions = 0; out.version = ++versions; const size_t n = corners.size(); const bool one = joints.size() < stations.size();
+    out.bend = nullptr; out.version = ++bendVersions; const size_t n = corners.size(); const bool one = joints.size() < stations.size();
     std::vector<Vec4> p(one ? n : n * stations.size()), normal(p.size()), center(one ? 1 : stations.size()), core(body ? p.size() : 0);
     for (size_t k = 0; k < center.size(); k++) {
         // Bones move the 3D points. The ends along W shrink towards the middle of the model, wherever that went.
@@ -271,7 +296,7 @@ bool Model::Load(const Json& j, std::string& error) {
 // ---------------------------------------------------------------- the models of the project
 
 namespace {
-std::map<std::string, std::unique_ptr<Model>> models; std::map<std::string, const Mesh4D*> meshes; std::map<std::string, std::unique_ptr<ModelRig>> rigs; std::vector<std::unique_ptr<Mesh4D>> built;     // meshes stay: the graphics card's copies are found by their address
+std::map<std::string, std::unique_ptr<Model>> models; std::map<std::string, const Mesh4D*> meshes; std::map<std::string, std::shared_ptr<ModelRig>> rigs; std::vector<std::unique_ptr<Mesh4D>> built;     // meshes stay: the graphics card's copies are found by their address
 std::string root;
 void CheckRoot() { if (root != Assets::Root()) { root = Assets::Root(); Models::Forget(); } }
 std::string Plain(const std::string& n) { return n.substr(0, n.find('#')); }
@@ -286,7 +311,7 @@ const Model* Models::Find(const std::string& full) {
 const Mesh4D* Models::Mesh(const std::string& name) {
     CheckRoot(); auto i = meshes.find(name); if (i != meshes.end()) return i->second; const Mesh4D*& r = meshes[name] = nullptr; const Model* m = Find(name); if (!m) return nullptr;
     const size_t hash = name.find('#'); const int part = hash == std::string::npos ? -1 : atoi(name.c_str() + hash + 1) - 1; if (hash != std::string::npos && (part < 0 || part >= (int)m->materials.size())) return nullptr;
-    auto rig = m->Moves() ? std::make_unique<ModelRig>() : nullptr; auto made = std::make_unique<Mesh4D>(m->Build(part, rig.get())); if (made->tets.empty()) return nullptr; if (rig) rigs[name] = std::move(rig); built.push_back(std::move(made)); built.back()->name = name; return r = built.back().get();
+    auto rig = m->Moves() ? std::make_shared<ModelRig>() : nullptr; auto made = std::make_unique<Mesh4D>(m->Build(part, rig.get())); if (made->tets.empty()) return nullptr; if (rig) rigs[name] = std::move(rig); built.push_back(std::move(made)); built.back()->name = name; return r = built.back().get();
 }
 const ModelRig* Models::Rig(const std::string& name) { if (!Mesh(name)) return nullptr; auto i = rigs.find(name); return i == rigs.end() ? nullptr : i->second.get(); }
 void Models::Forget() { for (auto& m : meshes) ForgetConvex(m.first); Human::Forget(); models.clear(); meshes.clear(); rigs.clear(); }

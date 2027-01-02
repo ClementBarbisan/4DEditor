@@ -31,8 +31,8 @@ void FullscreenEffect::Reflect(Visitor& v) {
 }
 int Collider::For(const std::string& m) { return m == "Terrain" ? Terrain : m == "Tesseract" ? Hyperbox : m != "Hypersphere" && (GetConvexShape(m) || GetConvexSet(m)) ? Convex : Hypersphere; }
 void Collider::Reflect(Visitor& v) {
-    static const char* shapes[] = { "Hyperbox", "Hypersphere", "Terrain", "Convex (from mesh)" };
-    v.Enum("Shape", shape, shapes, 4);
+    static const char* shapes[] = { "Hyperbox", "Hypersphere", "Terrain", "Convex (from mesh)", "Plane (infinite)" };
+    v.Enum("Shape", shape, shapes, 5);
     v.Vector("Center", center, 0.01f);
     v.Vector("Size", size);
     v.Float("Radius", radius, 0.01f, 0.001f, 1000);

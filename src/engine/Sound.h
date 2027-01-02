@@ -22,15 +22,21 @@ std::string WriteWav(const SoundClip& c, bool compress);                // compr
 std::string WriteRecording(const std::vector<float>& stereo);           // of the mixer's output
 }
 
+// Every sound belongs to one of these groups, each with a volume of its own.
+enum SoundGroup { EffectSounds, MusicSounds, VoiceSounds, InterfaceSounds, SoundGroups };
+extern const char* const kSoundGroups[SoundGroups];                     // Effects, Music, Voices, Interface
+int FindSoundGroup(const std::string& name);                            // -1: there is none. Small letters are fine
+
 struct SoundParams {
     float volume = 1, pitch = 1, nearDistance = 2, farDistance = 40, muffling = 1; bool loop = false, spatial = false;
+    float walls = 0.8f; int group = EffectSounds;                       // walls: how much of it solid things between it and the listener keep back
     Vec4 position;                                                      // of a spatial sound, in the scene
 };
 
 namespace Audio {
 struct Listener { Vec4 pos; Mat4 basis; };                              // columns: right, up, forward, ana
 struct Heard { float left = 1, right = 1, muffled = 0; };               // muffled: 0 clear, 1 far away along W
-Heard Hear(const Listener& l, const SoundParams& p);                    // without the volume
+Heard Hear(const Listener& l, const SoundParams& p, float hidden = 0);  // without the volume. hidden: which part of the way is behind walls, 0 to 1
 
 // `scene` and `object` say to whom a sound belongs. Sounds without a scene (previews in the editor) go on while the game is paused.
 uint64_t Play(std::shared_ptr<const SoundClip> clip, const SoundParams& p, const Scene* scene = nullptr, uint64_t object = 0, float fadeIn = 0);
@@ -45,6 +51,9 @@ const Scene* Audience(); void SetAudience(const Scene* s);                      
 void Hold(const Scene* scene, bool on);                                  // a paused game: what is playing waits. Sounds that begin afterwards are heard, such as those of a menu
 void SetListener(const Listener& l); void SetPaused(bool paused);
 void SetVolume(float v); float Volume();                                // of everything
+void SetGroupVolume(int group, float v); float GroupVolume(int group);   // multiplied by that
+// Which sounds of the scene have to be looked for behind walls now, and who listens. Until Hide was called for a new one it waits, so that it does not begin too loud.
+struct Unsure { uint64_t id, object; Vec4 position; }; std::vector<Unsure> LookFor(const Scene* scene, Listener& l); void Hide(uint64_t id, float hidden);
 
 void Mix(float* stereo, int frames);                                    // called by the output, from its own thread on some platforms
 float Peak();                                                           // the loudest sample since the last call
@@ -57,7 +66,7 @@ const char* OutputState();
 }
 
 struct AudioSource : Component {
-    std::string sound; float volume = 1, pitch = 1, nearDistance = 2, farDistance = 40, muffling = 1; bool loop = false, playOnStart = true, playOnCollision = false, spatial = true;
+    std::string sound; float volume = 1, pitch = 1, nearDistance = 2, farDistance = 40, muffling = 1, walls = 0.8f; int group = EffectSounds; bool loop = false, playOnStart = true, playOnCollision = false, spatial = true;
     uint64_t voice = 0; std::string playing; float lastHit = -1;        // while the game runs
     const char* TypeName() const override;
     void Reflect(Visitor& v) override;

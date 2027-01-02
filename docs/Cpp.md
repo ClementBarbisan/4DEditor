@@ -43,6 +43,37 @@ SCRIPT(Coin)
 
 `SCRIPT(Coin)` makes it a component with that name. `owner` is the object it is on. Every component has it, and so has a transform: `collider->owner`, `hit.object->transform.owner`.
 
+### When each part runs
+
+| Function | When |
+|---|---|
+| `Awake(Scene&)` | Once, as soon as the object is there and active, even if the script itself is switched off. Every `Awake` of a scene runs before the first `OnEnable` and `Start` |
+| `OnEnable(Scene&)` | Each time it begins to run: after `Awake`, and when the script or its object was switched on again |
+| `Start(Scene&)` | Once, before its first `Update` |
+| `Update(Scene&, float dt)` | Every frame |
+| `OnDisable(Scene&)` | Each time it stops: switched off, removed or destroyed, or the scene ends or changes |
+
+Find and prepare your own things in `Awake`, and use those of other scripts in `Start`: by then all of them are ready.
+
+`scene.SpawnPrefab` runs `Awake` and `OnEnable` of the copy before it returns. `Start` follows in the next frame, so it sees the values that you set right after spawning. An object that other players share gets its number only after `Awake`, so use `Net` from `Start` on.
+
+Switching on and off is noticed once per frame: `OnDisable` runs at the end of the frame, `OnEnable` at the beginning of the next one. Switching off and on again within one frame calls neither. `OnDisable` does not run when the window of a built game is closed.
+
+```cpp
+#include "4DSpace.h"
+
+struct Lantern : Behaviour {
+    Light* lamp = nullptr;
+
+    void Awake(Scene& scene) override { lamp = Get<Light>(); }
+    void OnEnable(Scene& scene) override { if (lamp) lamp->enabled = true; }
+    void OnDisable(Scene& scene) override { if (lamp) lamp->enabled = false; }
+};
+SCRIPT(Lantern)
+```
+
+**Which script goes first:** open **Window > Script Order**, press **Add Script**, type a part of its name, and give it a number. Lower numbers go first, and everything that is not listed has 0. So -10 runs before all others, and 10 after them. It counts for all functions of the table, in C++ and Lua together, and is kept in `assets/order.json`. With equal numbers the order of the Hierarchy decides, then that of the Inspector.
+
 ## Fields
 
 Everything in `Reflect` appears in the Inspector, is saved with the scene and can be undone. Other variables are for the running game only.
@@ -147,7 +178,9 @@ Lua has the same things with small letters:
 | `scene.Find`, `FindAll`, `FindWithTag`, `FindAllWithTag` | `scene.find`, `find_all`, `find_with_tag`, `find_all_with_tag` |
 | `scene.FindWith<Rigidbody>()`, `FindAllWith<Rigidbody>()` | `scene.find_with_component("Rigidbody")`, `find_all_with_component` |
 | `mainCamera` | `main_camera` |
+| `Awake`, `OnEnable`, `OnDisable`, `Start`, `Update` | `awake`, `on_enable`, `on_disable`, `start`, `update` |
 | `OnCollision`, `OnCollisionEnd` | `on_collision`, `on_collision_end` |
+| `EndlessSpace::Of(s)` with `size`, `viewDistance`; null without one | the component `EndlessSpace` of its object |
 | `OnTrigger`, `OnTriggerEnd` | `on_trigger`, `on_trigger_end` |
 
 Some names were different before. They still work, and the compiler says what they are called now: `Position()` and `SetPosition` (`WorldPosition()`, `SetWorldPosition`), `Playing()`, `Stopped()`, `Going()`, `Finished()`, `Quitting()`, `Fullscreen()`, `VR::Active()` and `ActiveInHierarchy()` (all with `Is` in front), `OnCollisionExit` (`OnCollisionEnd`), `ReleaseFromBone` (`DetachFromBone`).
@@ -443,7 +476,7 @@ struct HoleGun : Behaviour {
 SCRIPT(HoleGun)
 ```
 
-The last number is how wide the hole is; without it the component decides. Without a direction the hole is made around the place. It appears a few frames later, because it is cut beside the game. `scene.On(*object, "carve", this, ...)` hears about it.
+The last number is how wide the hole is; without it the component decides. Without a direction the hole is made around the place. It appears a few frames later, because it is cut beside the game. `scene.On(*object, "carve", this, ...)` hears about it, and `"collapse"` about parts that fall because too little holds them any more at any W (`needs`). `depthW` is how far a hole goes along W; 0 is right through. `falls = false` keeps them in the air.
 
 ### Animation states
 
@@ -471,6 +504,7 @@ SCRIPT(Fighter)
 | `object->Get<UIText>()->text = "Hello"` | Changes a part of the [interface](../README.md#menus-and-other-interface) |
 | `Get<AudioSource>()->Play(scene)` | Plays the sound of an AudioSource |
 | `Audio::Play(Sounds::Find("Bell"), SoundParams(), &scene)` | Plays any sound of the project once. With `spatial = true` and a `position` in the `SoundParams` it comes from there |
+| `Audio::SetGroupVolume(MusicSounds, 0.5f)` | The volume of one group: `EffectSounds`, `MusicSounds`, `VoiceSounds` or `InterfaceSounds`. A sound belongs to the `group` in its `SoundParams`, and `walls` there says how much of it walls keep back |
 | `scene.LoadScene("Level 2")` | Goes to another scene |
 | `LOG_INFO("%d", n)`, `LOG_WARN(...)`, `LOG_ERROR(...)` | Writes to the Console |
 | `scene.labels.push_back({ place, "text", Vec4(1, 1, 1, 1) })` | Text at a place in the scene, for this frame |

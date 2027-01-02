@@ -85,6 +85,7 @@
     <ClCompile Include="src\engine\Saves.cpp" />
     <ClCompile Include="src\engine\Navigation.cpp" />
     <ClCompile Include="src\engine\Layers.cpp" />
+    <ClCompile Include="src\engine\RunOrder.cpp" />
     <ClCompile Include="src\engine\States.cpp" />
     <ClCompile Include="src\engine\App.cpp" />
     <ClCompile Include="src\engine\Net.cpp" />

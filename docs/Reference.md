@@ -180,15 +180,19 @@ Different defaults of its look: **Color** 1, 1, 1, **Blend** Additive.
 
 ### Carvable
 
-*Physics.* Lets holes be knocked into the object while the game runs, just where it is hit. Nothing has to be baked: the 3D model itself, or a convex shape such as the Tesseract, is cut in all four dimensions, and its Collider with it. Not for figures that move. What is no longer held by anything stays where it is. It fires the event `carve` with the place. With a NetworkObject all players get the same holes.
+*Physics.* Lets holes be knocked into the object while the game runs, just where it is hit. Nothing has to be baked: the 3D model itself, or a convex shape such as the Tesseract, is cut in all four dimensions, and its Collider with it. Not for figures that move. Parts that nothing holds any more break into a few pieces and fall. A pillar that still stands at any W can hold them, also where you do not see it. Parts that fell, and what still stands, can get holes too. Once there are holes, Raycast meets the surface itself and no longer the Collider, so shots go through openings. It fires the event `carve` with the place of a hole, and `collapse` with the place of what falls. With a NetworkObject all players get the same holes.
 
 | Field | Value | Default | Meaning |
 |---|---|---|---|
 | **Hole Size** | Number, 0.05 to 100 | 1 | How wide a hole is, in units. |
+| **W Depth** | Number, 0 to 1000 | 0 | How far a hole goes along W, in units. 0: right through the object, so that it is there at every W. Otherwise at least as far as it is wide, and what is beyond that still stands and holds the rest. |
 | **Break Speed** | Number, 0 to 1000 | 8 | A hit at least this fast makes a hole, in units per second. 0: only scripts do. |
 | **Debris** | Whole number, 0 to 12 | 4 | Into how many pieces the part that was there breaks. 0: it is just gone. |
 | **Force** | Number, 0 to 1000 | 3 | How fast the debris flies. 0: it only falls. |
 | **Debris Seconds** | Number, 0 to 3600 | 8 | About how long the debris stays. 0: forever. |
+| **Can Fall** | On or off | On | Parts that nothing holds up any more fall. Only for objects without a moving Rigidbody, in a scene with gravity. An object that hovers stands on its lowest part. |
+| **Needs To Stand** | Number, 0 to 1 | 0.2 | Which part of its walls and pillars has to be left, at every height, to hold what is above. The W where the most is left counts. With 0.2 a building falls when at some height less than a fifth is left at every W, so one of four equal pillars still holds it, also at a W that you do not see. 0: it only falls when nothing connects it any more. |
+| **Fallen Seconds** | Number, 0 to 3600 | 20 | About how long the parts that fell stay. 0: forever. |
 | **Inside** | Color | 0.45, 0.42, 0.4 | The color of the walls of the holes. |
 | **Most Holes** | Whole number, 1 to 1000 | 64 | After that many holes there are no more. Each one adds to the work of the physics. |
 
@@ -198,9 +202,9 @@ Different defaults of its look: **Color** 1, 1, 1, **Blend** Additive.
 
 | Field | Value | Default | Meaning |
 |---|---|---|---|
-| **Shape** | Choice: Hyperbox / Hypersphere / Terrain / Convex (from mesh) | Hyperbox | *Hyperbox*, *Hypersphere*, *Terrain* (the ground mesh, which never moves) or *Convex*: the shape of the object's mesh. Models may consist of several convex pieces. |
+| **Shape** | Choice: Hyperbox / Hypersphere / Terrain / Convex (from mesh) / Plane (infinite) | Hyperbox | *Hyperbox*, *Hypersphere*, *Terrain* (the ground mesh, which never moves), *Convex*: the shape of the object's mesh, or *Plane*: without an end in every direction, along W too. Everything below the plane is solid; turn the object to tilt it or to make a wall. It is not pushed and does not fall. Models may consist of several convex pieces. |
 | **Center** | vec4 | 0, 0, 0, 0 | Where its middle is, seen from the object and along its axes, multiplied by its scale. An object with a Rigidbody also has its weight there. Not for *Terrain*. The outline in the Scene view shows where it is. |
-| **Size** | vec4 | 1, 1, 1, 1 | Multiplied by the scale of the object. For all shapes except *Hypersphere*. |
+| **Size** | vec4 | 1, 1, 1, 1 | Multiplied by the scale of the object. For *Hyperbox* and *Convex*. |
 | **Radius** | Number, 0.001 to 1000 | 0.5 | For *Hypersphere*. Multiplied by the largest scale. |
 | **Friction** | Number, 0 to 2 | 0.5 | 0: slides like ice. Both objects count; if one has 0, there is none. |
 | **Bounciness** | Number, 0 to 1 | 0.1 | 0: stays down, 1: bounces back as fast as it came. The higher value of both objects counts. |
@@ -319,6 +323,7 @@ Different defaults of its look: **Color** 1, 1, 1, **Blend** Additive.
 | Field | Value | Default | Meaning |
 |---|---|---|---|
 | **Sound** | Sound | none | A sound of the project. |
+| **Group** | Choice: Effects / Music / Voices / Interface | Effects | Each group has a volume of its own, for the settings of a game. |
 | **Volume** | Number, 0 to 4 | 1 | 1: as recorded. |
 | **Pitch** | Number, 0.05 to 8 | 1 | 2: an octave higher and twice as fast. |
 | **Loop** | On or off | Off | Repeats without end. |
@@ -328,6 +333,7 @@ Different defaults of its look: **Color** 1, 1, 1, **Blend** Additive.
 | **Near Distance** | Number, 0.01 to 1000 | 2 | Full volume up to here. |
 | **Far Distance** | Number, 0.02 to 10000 | 40 | Silent from here on. All four directions count. |
 | **W Muffling** | Number, 0 to 1 | 1 | How dull it sounds from another W position. 0: not at all. |
+| **Wall Blocking** | Number, 0 to 1 | 0.8 | How much of it is kept back by solid things between it and the listener. 0: nothing, 1: all. Things that physics moves let it through. |
 
 ### UIBar
 
@@ -441,7 +447,7 @@ Different defaults of its look: **Color** 1, 1, 1, **Blend** Additive.
 
 ### UISlider
 
-*UI.* Changes a number. The one named `volume` is the loudness of the game, without any script.
+*UI.* Changes a number. The one named `volume` is the loudness of the game, without any script, and `music_volume`, `effects_volume`, `voices_volume` and `interface_volume` those of the groups of sounds.
 
 | Field | Value | Default | Meaning |
 |---|---|---|---|
@@ -692,7 +698,10 @@ The usual Lua functions and `math`, `string`, `table`, `coroutine` and `utf8` ar
 
 | Code | What it does |
 |---|---|
-| `function start()` | Runs once, when the object starts. |
+| `function awake()` | Runs once, as soon as the object is there, also if the script is switched off. Every `awake` runs before the first `start`, and copies made by `scene.spawn_prefab` run it at once. |
+| `function on_enable()` | Each time the script begins to run: after `awake`, and when it or its object was switched on again. |
+| `function on_disable()` | Each time it stops: switched off, removed or destroyed, or the scene ends. |
+| `function start()` | Runs once, before the first `update`. |
 | `function update(dt)` | Runs in every frame. `dt` is the time since the last one, in seconds. |
 | `function on_collision(other)` | `other` started touching this object. Both need a Collider. |
 | `function on_collision_end(other)` | `other` stopped touching it. |
@@ -796,15 +805,16 @@ The usual Lua functions and `math`, `string`, `table`, `coroutine` and `utf8` ar
 
 | Code | What it does |
 |---|---|
-| `sound.play(name, options)` | Plays a sound and returns it. Options: `volume`, `pitch`, `loop`, `fade` in seconds, `at` (a place or object), `near`, `far`, `muffling`. Without `at` it is the same in both ears. |
+| `sound.play(name, options)` | Plays a sound and returns it. Options: `volume`, `pitch`, `loop`, `fade` in seconds, `group` (`"effects"`, `"music"`, `"voices"` or `"interface"`), `at` (a place or object), `near`, `far`, `muffling`, `walls`. Without `at` it is the same in both ears. |
 | `sound.stop_all(fade)` | Stops all sounds of the scene. |
 | `sound.volume(value)` | Sets the volume of everything. Returns what it is now. |
+| `sound.volume(group, value)` | Sets the volume of one group: `"effects"`, `"music"`, `"voices"` or `"interface"`. Returns what it is now. |
 | `sound.list()` | List of the names of all sounds. |
 | `object:play_sound(name, options)` | Plays a sound that moves with the object. Without a name: the one of its AudioSource. Options as above, without `at`. |
 | `object:stop_sound(fade)` | Stops all sounds of the object. |
 | `playing:stop(fade)` | Stops a sound that `play` returned. |
 | `playing:is_playing()` | Whether it still plays. |
-| `playing.volume, playing.pitch, playing.position` | Can be read and changed while it plays. |
+| `playing.volume, playing.pitch, playing.position, playing.group, playing.walls` | Can be read and changed while it plays. |
 | `playing.time` | Where it is, in seconds. Read only. |
 
 ### Input

@@ -321,14 +321,15 @@ int ObjSetAnimationValue(lua_State* L) {      // (name [, value]); without a val
 
 // ---------------------------------------------------------------- sounds
 struct SoundHandle { uint64_t id; };
+int GroupArg(lua_State* L, int i) { const int g = FindSoundGroup(luaL_checkstring(L, i)); if (g < 0) luaL_error(L, "there is no group of sounds named '%s'; there are effects, music, voices and interface", lua_tostring(L, i)); return g; }
 void ReadSoundOptions(lua_State* L, int i, SoundParams& p, float& fade, uint64_t* object) {     // object: null if the sound belongs to one already
     if (lua_isnoneornil(L, i)) return; luaL_checktype(L, i, LUA_TTABLE); const int top = lua_gettop(L);
     for (lua_pushnil(L); lua_next(L, i); lua_settop(L, top + 1)) {
         const std::string k = lua_type(L, top + 1) == LUA_TSTRING ? lua_tostring(L, top + 1) : "?"; const int v = top + 2; auto num = [&](float low, float high) { const float f = (float)luaL_checknumber(L, v); return f >= low ? std::min(f, high) : low; };
         if (k == "volume") p.volume = num(0, 4); else if (k == "pitch") p.pitch = num(0.05f, 8); else if (k == "loop") p.loop = lua_toboolean(L, v); else if (k == "fade") fade = num(0, 1000);
-        else if (k == "near") p.nearDistance = num(0.01f, 1e6f); else if (k == "far") p.farDistance = num(0.02f, 1e6f); else if (k == "muffling") p.muffling = num(0, 1);
+        else if (k == "near") p.nearDistance = num(0.01f, 1e6f); else if (k == "far") p.farDistance = num(0.02f, 1e6f); else if (k == "muffling") p.muffling = num(0, 1); else if (k == "walls") p.walls = num(0, 1); else if (k == "group") p.group = GroupArg(L, v);
         else if (k == "at" && object) { p.spatial = true; if (luaL_testudata(L, v, "object")) { auto& o = Object(L, v); *object = o.id; p.position = o.WorldPosition(); } else p.position = ToVec(L, v); }
-        else luaL_error(L, "unknown option '%s'; sounds know volume, pitch, loop, fade, near, far, muffling%s", k.c_str(), object ? " and at" : "");
+        else luaL_error(L, "unknown option '%s'; sounds know volume, pitch, loop, fade, group, near, far, muffling, walls%s", k.c_str(), object ? " and at" : "");
     }
     lua_settop(L, top);
 }
@@ -338,11 +339,14 @@ std::shared_ptr<const SoundClip> SoundArg(lua_State* L, int i) {
 }
 int PushSound(lua_State* L, uint64_t id) { auto* h = (SoundHandle*)lua_newuserdatauv(L, sizeof(SoundHandle), 0); h->id = id; luaL_setmetatable(L, "sound"); return 1; }
 SoundHandle& SoundOf(lua_State* L) { return *(SoundHandle*)luaL_checkudata(L, 1, "sound"); }
-int SoundPlay(lua_State* L) {       // sound.play("Bell" [, { volume=, pitch=, loop=, fade=, at=, near=, far=, muffling= }])
+int SoundPlay(lua_State* L) {       // sound.play("Bell" [, { volume=, pitch=, loop=, fade=, group=, at=, near=, far=, muffling=, walls= }])
     SoundParams p; float fade = 0; uint64_t object = 0; ReadSoundOptions(L, 2, p, fade, &object); Scene& s = SceneOf(L); uint64_t id = 0; { id = Audio::Play(SoundArg(L, 1), p, &s, object, fade); } return PushSound(L, id);
 }
 int SoundStopAll(lua_State* L) { const float f = (float)luaL_optnumber(L, 1, 0); Audio::StopScene(&SceneOf(L), false, f); return 0; }
-int SoundVolume(lua_State* L) { if (!lua_isnoneornil(L, 1)) Audio::SetVolume((float)luaL_checknumber(L, 1)); lua_pushnumber(L, Audio::Volume()); return 1; }
+int SoundVolume(lua_State* L) {      // ([group] [, value])
+    if (lua_type(L, 1) == LUA_TSTRING) { const int g = GroupArg(L, 1); if (!lua_isnoneornil(L, 2)) Audio::SetGroupVolume(g, (float)luaL_checknumber(L, 2)); lua_pushnumber(L, Audio::GroupVolume(g)); return 1; }
+    if (!lua_isnoneornil(L, 1)) Audio::SetVolume((float)luaL_checknumber(L, 1)); lua_pushnumber(L, Audio::Volume()); return 1;
+}
 int SoundList(lua_State* L) { lua_newtable(L); int n = 0; for (auto& x : Sounds::List()) { lua_pushstring(L, x.c_str()); lua_rawseti(L, -2, ++n); } return 1; }
 int UiOpen(lua_State* L) { lua_pushboolean(L, UI::Open(SceneOf(L))); return 1; }
 int UiPointing(lua_State* L) { lua_pushboolean(L, UI::IsPointing(SceneOf(L))); return 1; }
@@ -351,11 +355,11 @@ int HandleStop(lua_State* L) { Audio::Stop(SoundOf(L).id, (float)luaL_optnumber(
 int HandlePlaying(lua_State* L) { lua_pushboolean(L, Audio::IsPlaying(SoundOf(L).id)); return 1; }
 int SoundIndex(lua_State* L) {
     const uint64_t id = SoundOf(L).id; const std::string k = luaL_checkstring(L, 2); if (k == "stop") { lua_pushcfunction(L, HandleStop); return 1; } if (k == "is_playing") { lua_pushcfunction(L, HandlePlaying); return 1; }
-    SoundParams p; Audio::Get(id, p); if (k == "volume") lua_pushnumber(L, p.volume); else if (k == "pitch") lua_pushnumber(L, p.pitch); else if (k == "position") Push(L, p.position); else if (k == "time") lua_pushnumber(L, Audio::Position(id)); else return luaL_error(L, "sounds have no field '%s'", k.c_str()); return 1;
+    SoundParams p; Audio::Get(id, p); if (k == "volume") lua_pushnumber(L, p.volume); else if (k == "pitch") lua_pushnumber(L, p.pitch); else if (k == "walls") lua_pushnumber(L, p.walls); else if (k == "group") { std::string g = kSoundGroups[std::clamp(p.group, 0, SoundGroups - 1)]; g[0] = (char)tolower(g[0]); lua_pushstring(L, g.c_str()); } else if (k == "position") Push(L, p.position); else if (k == "time") lua_pushnumber(L, Audio::Position(id)); else return luaL_error(L, "sounds have no field '%s'", k.c_str()); return 1;
 }
 int SoundNewIndex(lua_State* L) {   // sounds that are over ignore it
     const uint64_t id = SoundOf(L).id; const std::string k = luaL_checkstring(L, 2); SoundParams p; const bool live = Audio::Get(id, p);
-    if (k == "volume") p.volume = std::clamp((float)luaL_checknumber(L, 3), 0.0f, 4.0f); else if (k == "pitch") p.pitch = std::clamp((float)luaL_checknumber(L, 3), 0.05f, 8.0f); else if (k == "position") { p.position = ToVec(L, 3); p.spatial = true; } else return luaL_error(L, "cannot set '%s' on a sound", k.c_str());
+    if (k == "volume") p.volume = std::clamp((float)luaL_checknumber(L, 3), 0.0f, 4.0f); else if (k == "pitch") p.pitch = std::clamp((float)luaL_checknumber(L, 3), 0.05f, 8.0f); else if (k == "walls") p.walls = std::clamp((float)luaL_checknumber(L, 3), 0.0f, 1.0f); else if (k == "group") p.group = GroupArg(L, 3); else if (k == "position") { p.position = ToVec(L, 3); p.spatial = true; } else return luaL_error(L, "cannot set '%s' on a sound", k.c_str());
     if (live) Audio::Set(id, p); return 0;
 }
 int ObjPlaySound(lua_State* L) {    // object:play_sound() plays its AudioSource; object:play_sound("Bell" [, options]) any sound, at the object
@@ -689,12 +693,12 @@ int SceneSpawnPrefab(lua_State* L) {
         o->SetWorldRotation(FromAngles(ToPlanes(L, 3)));
     };
     if (!lua_isnoneornil(L, 3) && !luaL_testudata(L, 3, "object")) luaL_checktype(L, 3, LUA_TTABLE);
-    if (luaL_testudata(L, 1, "object")) { auto& from = Object(L, 1); auto* o = SceneOf(L).SpawnPrefab(from, lua_isnoneornil(L, 2) ? from.WorldPosition() : ToVec(L, 2)); turn(o); Push(L, o); return 1; }
+    if (luaL_testudata(L, 1, "object")) { auto& from = Object(L, 1); const Vec4 at = lua_isnoneornil(L, 2) ? from.WorldPosition() : ToVec(L, 2); auto* o = lua_isnoneornil(L, 3) ? SceneOf(L).SpawnPrefab(from, at) : SceneOf(L).SpawnPrefab(from, at, luaL_testudata(L, 3, "object") ? Object(L, 3).WorldRotation() : FromAngles(ToPlanes(L, 3))); Push(L, o); return 1; }
     if (lua_istable(L, 1)) { lua_getfield(L, 1, "prefab"); lua_replace(L, 1); } if (lua_type(L, 1) == LUA_TSTRING && !*lua_tostring(L, 1)) return luaL_error(L, "no prefab is chosen");
     std::string n = luaL_checkstring(L, 1), text, err; Json j;
     if (n.find("..") != std::string::npos || !ReadTextFile(Assets::Root() + "/prefabs/" + n + ".prefab4d", text)) return luaL_error(L, "there is no prefab named '%s'", n.c_str());
     if (!Json::Parse(text, j, err)) return luaL_error(L, "prefab '%s' is damaged", n.c_str());
-    GameObject* o = SceneOf(L).Instantiate(j); if (!lua_isnoneornil(L, 2)) o->transform.position = ToVec(L, 2); turn(o);
+    GameObject* o = SceneOf(L).Instantiate(j); if (!lua_isnoneornil(L, 2)) o->transform.position = ToVec(L, 2); turn(o); SceneOf(L).Wake(*o);
     Push(L, o); return 1;
 }
 int ReadKey(lua_State* L) { const char* n = luaL_checkstring(L, 1); Key k = Input::FromName(n); if (k == Key::Count) luaL_error(L, "unknown key or action '%s'", n); return (int)k; }
@@ -1013,19 +1017,23 @@ static bool PushFunction(LuaScript& c, const char* name) {
     if (lua_isfunction(L, -1)) return true;
     lua_pop(L, 1); return false;
 }
-void LuaScript::Start(Scene& s) {
-    if (script.empty()) return;
+bool LuaScript::Ready(Scene& s, bool early) {
+    if (env || failed || script.empty()) return env && !failed;
     std::string source, error;
-    if (!SafeName(script) || !ReadTextFile(PathOf(script), source)) { failed = true; LOG_ERROR("Script '%s' on '%s' was not found", script.c_str(), owner->name.c_str()); return; }
+    if (early && (!SafeName(script) || !ReadTextFile(PathOf(script), source) || (source.find("awake") == std::string::npos && source.find("on_enable") == std::string::npos))) return false;      // the others begin with their start, or report there what is wrong
+    if (!SafeName(script) || !ReadTextFile(PathOf(script), source)) { failed = true; LOG_ERROR("Script '%s' on '%s' was not found", script.c_str(), owner->name.c_str()); return false; }
     SyncProperties();
     if (!s.scripts) s.scripts = std::make_shared<ScriptRuntime>(&s);
     runtime = s.scripts; lua_State* L = runtime->L;
     LuaScript* before = runtime->current; runtime->current = this;      // events may be connected at the top of the file
     bool loaded = LoadChunk(*runtime, source, script, owner, error); runtime->current = before;
-    if (!loaded) { failed = true; LOG_ERROR("%s\n(on object '%s')", error.c_str(), owner->name.c_str()); return; }
-    env = luaL_ref(L, LUA_REGISTRYINDEX); ApplyProperties();
-    if (PushFunction(*this, "start")) Run(*this, 0);
+    if (!loaded) { failed = true; LOG_ERROR("%s\n(on object '%s')", error.c_str(), owner->name.c_str()); return false; }
+    env = luaL_ref(L, LUA_REGISTRYINDEX); ApplyProperties(); return true;
 }
+void LuaScript::Awake(Scene& s) { if (Ready(s, true) && PushFunction(*this, "awake")) Run(*this, 0); }
+void LuaScript::OnEnable(Scene& s) { if (Ready(s, true) && PushFunction(*this, "on_enable")) Run(*this, 0); }
+void LuaScript::OnDisable(Scene&) { if (PushFunction(*this, "on_disable")) Run(*this, 0); }
+void LuaScript::Start(Scene& s) { if (Ready(s, false) && PushFunction(*this, "start")) Run(*this, 0); }
 void LuaScript::Update(Scene&, float dt) {
     if (!env || failed) return;
     lua_State* L = runtime->L;

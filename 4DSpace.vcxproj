@@ -43,7 +43,7 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
-    <ClCompile Include="src\SelfTest.cpp" />
+    <ClCompile Include="src\SelfTest.cpp"><AdditionalOptions>/bigobj %(AdditionalOptions)</AdditionalOptions></ClCompile>
     <ClCompile Include="src\editor\Editor.cpp" />
     <ClCompile Include="src\editor\GameView.cpp" />
     <ClCompile Include="src\editor\ControlsView.cpp" />
@@ -66,6 +66,7 @@
     <ClCompile Include="src\editor\Recovery.cpp" />
     <ClCompile Include="src\editor\StatesPanel.cpp" />
     <ClCompile Include="src\editor\LayersPanel.cpp" />
+    <ClCompile Include="src\editor\OrderPanel.cpp" />
     <ClCompile Include="src\editor\ModelPanel.cpp" />
     <ClCompile Include="src\editor\AnimationPanel.cpp" />
     <ClCompile Include="src\editor\SoundImport.cpp" />
@@ -126,6 +127,7 @@
     <ClCompile Include="src\engine\Saves.cpp" />
     <ClCompile Include="src\engine\Navigation.cpp" />
     <ClCompile Include="src\engine\Layers.cpp" />
+    <ClCompile Include="src\engine\RunOrder.cpp" />
     <ClCompile Include="src\engine\States.cpp" />
     <ClCompile Include="src\engine\Prefabs.cpp" />
     <ClCompile Include="src\engine\App.cpp" />

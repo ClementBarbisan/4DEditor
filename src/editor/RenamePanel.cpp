@@ -1,5 +1,6 @@
 // Renaming files of the project: the window, and bringing up to date what the editor has open. Rename.cpp changes the files.
 #include "Editor.h"
+#include "../engine/RunOrder.h"
 #include "../engine/Assets.h"
 #include "../engine/CustomShader.h"
 #include "../engine/Json.h"
@@ -53,7 +54,7 @@ void Editor::ApplyRename() {
         const bool equal = w.current == w.saved, self = !w.path.empty() && r.MapPath(w.path) == r.newPath; w.path = r.MapPath(w.path); w.current = r.PatchScene(w.current, self); w.saved = equal ? w.current : r.PatchScene(w.saved, self);
         for (auto* steps : { &w.undo, &w.redo }) for (auto& s : *steps) { r.Map(Rename::Material, s.material); r.Map(Rename::Animation, s.animation); r.Map(Rename::States, s.states); if (!s.scene.empty()) s.scene = r.PatchScene(s.scene, self); else if (!s.material.empty()) r.PatchFile("x.mat4d", s.text); else if (!s.states.empty()) r.PatchFile("x.states4d", s.text); }
     }
-    ForgetAssets();
+    ForgetAssets(); RunOrder::LoadProject();
     const std::string before = saved; Restore(r.PatchScene(current, itself)); current = SceneText(); saved = same ? current : r.PatchScene(before, itself);
     int places = 0, lines = 0; for (auto& u : r.users) places += u.second; for (auto& m : r.mentions) lines += m.change;
     std::string more; if (places) more = ", and in " + std::to_string(places) + " place" + (places == 1 ? " that uses it" : "s that use it"); if (lines) more += ", and in " + std::to_string(lines) + " line" + (lines == 1 ? "" : "s") + " of scripts";

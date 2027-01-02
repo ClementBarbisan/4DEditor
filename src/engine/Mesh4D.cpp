@@ -356,6 +356,36 @@ const std::vector<std::string>& MeshNames() {
     static std::vector<std::string> names = [] { std::vector<std::string> n; for (auto& e : Library()) n.push_back(e.name); return n; }();
     return names;
 }
+std::function<std::shared_ptr<void>(const Mesh4D&)> PrepareMesh;
+bool MeetsTet(const Vec4& a, const Vec4& b, const Vec4& c, const Vec4& d, const Vec4& from, const Vec4& way, float start, float& at, Vec4* normal) {
+    const Vec4 e[3] = { b - a, c - a, d - a }; auto sub = [&](int i, int j, int k) { return e[0][i] * (e[1][j] * e[2][k] - e[1][k] * e[2][j]) - e[0][j] * (e[1][i] * e[2][k] - e[1][k] * e[2][i]) + e[0][k] * (e[1][i] * e[2][j] - e[1][j] * e[2][i]); }; const Vec4 n{ sub(1, 2, 3), -sub(0, 2, 3), sub(0, 1, 3), -sub(0, 1, 2) };
+    const float down = Dot(n, way); if (std::fabs(down) < 1e-12f) return false; const float l = Dot(n, a - from) / down; if (l < start) return false; const Vec4 q = from + way * l - a; int skip = 0; for (int i = 1; i < 4; i++) if (std::fabs(n[i]) > std::fabs(n[skip])) skip = i;
+    int ax[3], m = 0; for (int i = 0; i < 4; i++) if (i != skip) ax[m++] = i; auto det = [&](const Vec4& x, const Vec4& y, const Vec4& z) { return (double)x[ax[0]] * (y[ax[1]] * z[ax[2]] - y[ax[2]] * z[ax[1]]) - (double)x[ax[1]] * (y[ax[0]] * z[ax[2]] - y[ax[2]] * z[ax[0]]) + (double)x[ax[2]] * (y[ax[0]] * z[ax[1]] - y[ax[1]] * z[ax[0]]); };
+    const double all = det(e[0], e[1], e[2]); if (std::fabs(all) < 1e-15) return false; const double u = det(q, e[1], e[2]) / all, v = det(e[0], q, e[2]) / all, w = det(e[0], e[1], q) / all; if (u < -1e-5 || v < -1e-5 || w < -1e-5 || u + v + w > 1 + 1e-5) return false; at = l; if (normal) *normal = n; return true;
+}
+constexpr uint32_t kLeaf = 4;
+std::shared_ptr<const MeshTree> MakeTree(const Mesh4D& m) {
+    auto t = std::make_shared<MeshTree>(); const uint32_t count = (uint32_t)(m.tets.size() / 4); if (!count) return t; Vec4 low(1e30f, 1e30f, 1e30f, 1e30f), high = low * -1; for (auto& v : m.verts) for (int i = 0; i < 4; i++) { low[i] = std::min(low[i], v.p[i]); high[i] = std::max(high[i], v.p[i]); }
+    std::vector<std::pair<uint64_t, uint32_t>> keys(count); for (uint32_t k = 0; k < count; k++) {       // along a curve that goes from neighbour to neighbour
+        const Vec4 c = (m.verts[m.tets[k * 4]].p + m.verts[m.tets[k * 4 + 1]].p + m.verts[m.tets[k * 4 + 2]].p + m.verts[m.tets[k * 4 + 3]].p) * 0.25f; uint64_t key = 0; uint32_t q[4]; for (int i = 0; i < 4; i++) q[i] = (uint32_t)std::clamp((c[i] - low[i]) / std::max(high[i] - low[i], 1e-9f) * 4095, 0.0f, 4095.0f); for (int b = 11; b >= 0; b--) for (int i = 0; i < 4; i++) key = key << 1 | (q[i] >> b & 1); keys[k] = { key, k }; }
+    std::sort(keys.begin(), keys.end()); t->order.reserve(count); for (auto& k : keys) t->order.push_back(k.second); const float more = Length(high - low) * 1e-5f; const Vec4 rim(more, more, more, more);
+    t->levels.emplace_back((count + kLeaf - 1) / kLeaf); for (uint32_t k = 0; k < count; k++) { auto& b = t->levels[0][k / kLeaf]; if (k % kLeaf == 0) b = { high + rim, low - rim }; for (int c = 0; c < 4; c++) { const Vec4& p = m.verts[m.tets[t->order[k] * 4 + c]].p; for (int i = 0; i < 4; i++) { b.low[i] = std::min(b.low[i], p[i] - more); b.high[i] = std::max(b.high[i], p[i] + more); } } }
+    while (t->levels.back().size() > 1) { auto& from = t->levels.back(); std::vector<MeshTree::Box> up((from.size() + 1) / 2); for (size_t k = 0; k < up.size(); k++) { up[k] = from[k * 2]; if (k * 2 + 1 < from.size()) for (int i = 0; i < 4; i++) { up[k].low[i] = std::min(up[k].low[i], from[k * 2 + 1].low[i]); up[k].high[i] = std::max(up[k].high[i], from[k * 2 + 1].high[i]); } } t->levels.push_back(std::move(up)); }
+    return t;
+}
+bool MeetsMesh(const Mesh4D& m, const Vec4& from, const Vec4& way, float& nearest, Vec4& normal) {
+    if (!m.tree || m.tree->levels.empty()) return false; auto& t = *m.tree; bool any = false; struct Step { int level; uint32_t k; float at; }; Step stack[64]; int n = 0;
+    auto enters = [&](const MeshTree::Box& b, float& at) { float a = 0, z = nearest; for (int i = 0; i < 4; i++) { if (std::fabs(way[i]) < 1e-12f) { if (from[i] < b.low[i] || from[i] > b.high[i]) return false; continue; } float x = (b.low[i] - from[i]) / way[i], y = (b.high[i] - from[i]) / way[i]; if (x > y) std::swap(x, y); a = std::max(a, x); z = std::min(z, y); } at = a; return a <= z; };
+    float at; if (enters(t.levels.back()[0], at)) stack[n++] = { (int)t.levels.size() - 1, 0, at };
+    while (n) {
+        const Step s = stack[--n]; if (s.at > nearest) continue;
+        if (!s.level) { for (uint32_t k = s.k * kLeaf; k < std::min<uint32_t>((s.k + 1) * kLeaf, (uint32_t)t.order.size()); k++) { const uint32_t* c = &m.tets[t.order[k] * 4]; float l; Vec4 x; if (MeetsTet(m.verts[c[0]].p, m.verts[c[1]].p, m.verts[c[2]].p, m.verts[c[3]].p, from, way, 0, l, &x) && l < nearest) { nearest = l; normal = x; any = true; } } continue; }
+        auto& below = t.levels[s.level - 1]; Step in[2]; int c = 0; for (uint32_t k = s.k * 2; k < std::min<uint32_t>(s.k * 2 + 2, (uint32_t)below.size()); k++) if (enters(below[k], at)) in[c++] = { s.level - 1, k, at };
+        if (c == 2 && in[0].at < in[1].at) std::swap(in[0], in[1]); for (int i = 0; i < c; i++) stack[n++] = in[i];       // the nearer one first
+    }
+    return any;
+}
+bool BendOnCard = false;
 const Mesh4D* GetMesh(const std::string& name) {
     for (auto& e : Library()) if (name == e.name) {
         if (!e.mesh) e.mesh = std::make_unique<Mesh4D>(e.make());
@@ -378,7 +408,7 @@ static float RayTriangle(const Vec4& d, const Vec4& a, const Vec4& b, const Vec4
 }
 
 float RaycastSlice(const Mesh4D& mesh, const Affine4& toView, const Vec4& dir) {
-    std::vector<Vec4> v(mesh.verts.size());
+    Settle(mesh); std::vector<Vec4> v(mesh.verts.size());
     for (size_t i = 0; i < v.size(); i++) v[i] = toView.Point(mesh.verts[i].p);
     float best = -1;
     for (size_t t = 0; t < mesh.tets.size(); t += 4) {

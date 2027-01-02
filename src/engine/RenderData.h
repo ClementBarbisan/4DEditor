@@ -12,7 +12,7 @@ struct DrawItem {
     const Mesh4D* mesh = nullptr;
     Affine4 world; Mat4 rotation; Vec4 scale;
     const Drawable* material = nullptr; bool castShadow = true;
-    float worldRadius = 0;
+    float worldRadius = 0; size_t cut = 0;         // items with the same number are cut alike: repetitions of an EndlessSpace
     const ParticleSystem* particles = nullptr;     // drawn instead of `mesh`, which is then empty
     bool ghost = true;                             // false: too far away for an outline while off the slice
     bool outline = true; Vec4 tint{ 1, 1, 1, 1 }; float age = 0, random = 0;
@@ -23,6 +23,7 @@ enum class ViewMode { Slice, Projection, Both };   // cross-section, 4D wirefram
 
 struct RenderOptions {
     ViewMode mode = ViewMode::Slice;
+    bool occlusion = true;            // leaves out what is behind other objects
     bool grid = false, shadows = true, sky = true, lamp = false;      // lamp: some light where the scene has no directional one, to look at a prefab
     float ghostOpacity = 0, ghostRange = 4;        // outlines of off-slice objects
     float wireThickness = 1.6f;
@@ -32,7 +33,7 @@ struct RenderOptions {
     Vec4 background{ 0.09f, 0.10f, 0.12f, 1 };     // used without sky
     const Camera4* shadowCamera = nullptr; bool keepShadows = false;   // VR: both eyes share the shadows, drawn around this camera with the first one
 };
-struct RenderStats { int drawn = 0, culled = 0; int tetrahedra = 0; };
+struct RenderStats { int drawn = 0, culled = 0, hidden = 0, tetrahedra = 0; };
 
 // The contents of the shaders' constant buffers, see Shaders.h.
 struct FrameData {
@@ -58,10 +59,20 @@ ObjectData Object(const DrawItem& it, const Camera4& cam, const Surface* look, b
 void Sprites(const DrawItem& it, const Camera4& cam, const Surface& look, std::vector<SpriteData>& out);
 // A project shader's values in the order of its declaration; textures get the names of its images.
 void Properties(const ShaderInfo& info, const std::vector<ScriptProperty>& values, bool linear, PropertyData& data, std::vector<std::string>& textures);
-struct Entry { const DrawItem* it; const Surface* s; int rank; float distance; };
+// The box, along the axes of the view, around what the slice shows of an object. atEye: it reaches the eye, so that there is no box to look at.
+struct SliceBox { Vec4 low, high; bool atEye = false; };
+struct Entry { const DrawItem* it; const Surface* s; int rank; float distance; SliceBox box{}; };
 void Order(std::vector<Entry>& list);
 Entry MakeEntry(const DrawItem& it, const Surface& s, const Camera4& cam);
+struct Plane { Vec4 n; float d; bool Is(const Plane& o, float radius) const { return Length(n - o.n) * radius + std::fabs(d - o.d) < 2e-5f; } };       // where the slice cuts a mesh, in its own axes
+inline Plane PlaneOf(const DrawItem& it, const Camera4& cam) { const Vec4 ana = cam.basis.Col(3); Plane p; for (int c = 0; c < 4; c++) p.n[c] = Dot(it.world.m.Col(c), ana); p.d = Dot(ana, it.world.t - cam.pos); return p; }
+size_t CountSlice(const Mesh4D& mesh, const Plane& p);     // how many corners the triangles of Slice have
+// At most that many; quick when only the distance changes, as on the way along W.
+struct CutSizes { uint64_t version = 0; Vec4 n; float low = 0, step = 0; std::vector<uint32_t> most; bool seen = false; size_t For(const Mesh4D& mesh, const Plane& p);
+    bool Ready(const Mesh4D& mesh, const Plane& p) const { return !most.empty() && version == mesh.version && Length(n - p.n) * mesh.radius <= 1e-6f; } };     // For answers at once
 inline bool InSlice(const DrawItem& it, const Camera4& cam) { return std::fabs(cam.ToView(it.world.t).w) <= it.worldRadius; }
+// That box. False when nothing of the object can be in the picture.
+bool InPicture(const DrawItem& it, const Camera4& cam, const Mat4& proj, SliceBox& box);
 inline bool Clipped(const Surface& s) { return s.blend != Surface::Opaque || s.depth == Surface::OnlyBehind; }   // needs `discard`, which slows drawing down, so it has its own version of the shader
 inline bool CastsShadow(const DrawItem& it, const Camera4& cam) { return it.mesh && it.castShadow && it.material && InSlice(it, cam) && !it.material->Look().SeeThrough() && it.material->Look().depth != Surface::HidesOnly && it.material->Look().stencil != Surface::StencilWriteInvisible; }
 // The part of a mesh in the plane dot(normal, p) + offset = 0, as triangles.

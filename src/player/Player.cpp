@@ -1,5 +1,6 @@
 #include "Player.h"
 #include "../engine/Layers.h"
+#include "../engine/RunOrder.h"
 #include "../engine/Actions.h"
 #include "../engine/App.h"
 #include "../engine/Assets.h"
@@ -19,7 +20,7 @@ bool Player::Load(const std::string& name) {
 }
 void Player::Restart() { if (Online() && !scene.net->IsHost()) { menu = false; return; } Audio::StopAll(); Materials::Restore(); scene.Clear(); Load(start); menu = false; }
 bool Player::Init(const std::string& folder, std::string& error) {
-    root = folder; Assets::SetRoot(root); Actions::LoadProject(); Layers::LoadProject(); std::string text, e; Json game, shaders;
+    root = folder; Assets::SetRoot(root); Actions::LoadProject(); Layers::LoadProject(); RunOrder::LoadProject(); std::string text, e; Json game, shaders;
     if (!ReadTextFile(root + "/game.json", text) || !Json::Parse(text, game, e) || !ReadTextFile(root + "/shaders.json", text) || !Json::Parse(text, shaders, e)) { error = "The game's files are missing or damaged."; return false; }
     if (auto* f = game.Find("start")) start = f->StringOr(""); if (auto* f = game.Find("title")) title = f->StringOr("Game"); if (auto* f = game.Find("fullscreen")) fullscreen = f->BoolOr(false);
     IMGUI_CHECKVERSION(); ImGui::CreateContext(); ImGuiIO& io = ImGui::GetIO(); io.IniFilename = nullptr; 

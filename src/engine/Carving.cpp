@@ -6,9 +6,12 @@
 #include "Log.h"
 #include "Model.h"
 #include "Net.h"
+#include "Physics4D.h"
 #include "Script.h"
+#include "Support.h"
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cmath>
 #include <cstring>
@@ -16,6 +19,7 @@
 #include <mutex>
 #include <random>
 #include <thread>
+#include <unordered_map>
 
 REGISTER_COMPONENT(Carvable, "Physics");
 using namespace Cutting;
@@ -56,9 +60,13 @@ std::shared_ptr<Solid> SolidOf(const std::string& name) {
 
 struct Skin { std::vector<Vertex4> verts; std::vector<Tet> tets; std::vector<Vec4> edges; bool changed = false; };       // what one renderer shows
 struct Hole { Vec4 at, reach; std::vector<HalfSpace> planes; };       // reach: half of the box around it
-struct Shard { std::vector<std::shared_ptr<Mesh4D>> meshes; std::shared_ptr<ConvexSet> set; Vec4 pivot; float volume = 0; };     // a mesh for each look, some empty
-struct Done { std::vector<std::shared_ptr<Mesh4D>> meshes; std::shared_ptr<ConvexSet> set; std::vector<Shard> shards; Vec4 at, way; bool hit = false, later = false; };      // later: what follows a moment after the hole can be seen
-struct Order { Vec4 at, way, scale; float radius; uint32_t seed; int shards; };
+struct Shard { std::vector<std::shared_ptr<Mesh4D>> meshes; std::shared_ptr<ConvexSet> set; Vec4 pivot; float volume = 0; Mesh4D root; std::shared_ptr<void> work; };     // a mesh for each look, some empty. root: its size, mass and hull. work: what it needs to get holes itself
+struct Done { std::vector<std::shared_ptr<Mesh4D>> meshes; std::shared_ptr<ConvexSet> set; std::vector<Shard> shards; Vec4 at, way; bool hit = false, later = false, ask = false, fall = false; };      // ask: for what the object stands on. fall: parts that came off. later: what follows a moment after the hole can be seen
+constexpr int kMostParts = 6;        // into how many parts something that falls breaks at most
+// What a part that fell takes along from the whole: where there is something, and the holes.
+struct Before { Support support; std::vector<Hole> holes; };
+ConvexPiece Moved(ConvexPiece p, const Vec4& by) { for (auto& v : p.verts) v += by; for (auto& f : p.planes) f.second += Dot(f.first, by); return p; }
+struct Order { Vec4 at, way, scale; float radius; uint32_t seed; int shards; bool quiet = false; float long4 = 1; };       // quiet: made before this machine was there. long4: how many times as long along W as it is wide
 // Some of the points, as far from each other as can be. Debris collides as a shape with few corners: nobody sees the difference, and it takes a fraction of the time.
 std::vector<Vec4> Few(const std::vector<Vec4>& points, size_t most, const Vec4& scale) {
     if (points.size() <= most) return points; Vec4 middle; for (auto& p : points) middle += p * (1.0f / points.size()); std::vector<float> far; size_t next = 0; for (auto& p : points) { far.push_back(Length((p - middle) * scale)); if (far.back() > far[next]) next = far.size() - 1; }
@@ -71,16 +79,11 @@ std::vector<HalfSpace> Rough(const Order& o, const Vec4& at, Mat4& turn) {
     std::mt19937 random(o.seed * 2654435761u + 77u); auto any = [&] { return (random() >> 8) / 16777216.0f; };
     for (;;) { for (int c = 0; c < 4; c++) for (int r = 0; r < 4; r++) turn[r][c] = any() * 2 - 1; bool good = true; Vec4 v[4]; for (int c = 0; c < 4; c++) { v[c] = turn.Col(c); for (int k = 0; k < c; k++) v[c] -= v[k] * Dot(v[c], v[k]); const float l = Length(v[c]); good &= l > 0.2f; v[c] = v[c] / std::max(l, 1e-6f); } if (!good) continue; for (int c = 0; c < 4; c++) for (int r = 0; r < 4; r++) turn[r][c] = v[c][r]; break; }
     std::vector<HalfSpace> planes; for (int i = 0; i < 24; i++) { const int b = i - 8; planes.push_back({ turn * (i < 8 ? Axis(i / 2) * (i % 2 ? 1.0f : -1.0f) : Vec4(b & 1 ? 0.5f : -0.5f, b & 2 ? 0.5f : -0.5f, b & 4 ? 0.5f : -0.5f, b & 8 ? 0.5f : -0.5f)), (double)o.radius * (0.86f + 0.16f * any()) }); }
-    for (auto& p : planes) { const double d = Dot(p.n, at * o.scale) + p.d; p.n = p.n * o.scale; const float l = Length(p.n); p.n = p.n / l; p.d = d / l; } return planes;      // measured in the world, but the object may be stretched
+    for (auto& p : planes) { p.n.w /= o.long4; const double d = Dot(p.n, at * o.scale) + p.d; p.n = p.n * o.scale; const float l = Length(p.n); p.n = p.n / l; p.d = d / l; } return planes;      // measured in the world, but the object may be stretched
 }
 // Where a line first meets the surface, from a little before its start.
 bool Meets(const std::vector<Skin>& skins, const Vec4& from, const Vec4& way, float start, float& best) {
-    bool any = false; for (auto& s : skins) for (auto& t : s.tets) {
-        const Vec4 &a = s.verts[t[0]].p, e[3] = { s.verts[t[1]].p - a, s.verts[t[2]].p - a, s.verts[t[3]].p - a }; Bit b; b.c[0].p = {}; for (int k = 0; k < 3; k++) b.c[k + 1].p = e[k]; const Vec4 n = Across(b);
-        const float down = Dot(n, way); if (std::fabs(down) < 1e-12f) continue; const float l = Dot(n, a - from) / down; if (l < start || (any && l >= best)) continue; const Vec4 q = from + way * l - a; int skip = 0; for (int i = 1; i < 4; i++) if (std::fabs(n[i]) > std::fabs(n[skip])) skip = i;
-        int ax[3], m = 0; for (int i = 0; i < 4; i++) if (i != skip) ax[m++] = i; auto det = [&](const Vec4& x, const Vec4& y, const Vec4& z) { return (double)x[ax[0]] * (y[ax[1]] * z[ax[2]] - y[ax[2]] * z[ax[1]]) - (double)x[ax[1]] * (y[ax[0]] * z[ax[2]] - y[ax[2]] * z[ax[0]]) + (double)x[ax[2]] * (y[ax[0]] * z[ax[1]] - y[ax[1]] * z[ax[0]]); };
-        const double all = det(e[0], e[1], e[2]); if (std::fabs(all) < 1e-15) continue; const double u = det(q, e[1], e[2]) / all, v = det(e[0], q, e[2]) / all, w = det(e[0], e[1], q) / all; if (u < -1e-5 || v < -1e-5 || w < -1e-5 || u + v + w > 1 + 1e-5) continue; best = l; any = true;
-    }
+    bool any = false; for (auto& s : skins) for (auto& t : s.tets) { float l; if (MeetsTet(s.verts[t[0]].p, s.verts[t[1]].p, s.verts[t[2]].p, s.verts[t[3]].p, from, way, start, l) && (!any || l < best)) { best = l; any = true; } }
     return any;
 }
 // The part of a convex piece below all planes.
@@ -97,89 +100,167 @@ struct Carvable::Work {
     std::shared_ptr<Solid> solid; std::vector<uint64_t> shown; uint64_t cut = 0; Mesh4D root;      // shown: the objects with the renderers; cut: the one with the broken surfaces, which is the last skin
     std::vector<Skin> skins; std::vector<std::pair<float, Vec4>> sizes; std::vector<std::string> names; std::vector<ConvexPiece> hulls; std::vector<Hole> holes;             // only the crew looks at these
     std::mutex lock; std::condition_variable ready; std::vector<Done> done; std::atomic<int> waiting{ 0 };
+    // Of a part that fell. All the cutting is done where the part was in the whole; offset: from there to its own middle. bounds: where the next part begins. from: its surfaces, until the first hole
+    Vec4 offset; std::vector<HalfSpace> bounds; std::shared_ptr<const Before> before; std::vector<std::shared_ptr<Mesh4D>> from; uint32_t part = 0;
+    void Unpack() {
+        if (!before) return; support = before->support; holes = before->holes; fell = true; before = nullptr;
+        for (auto& m : from) { Skin s; if (m) { s.verts = m->verts; s.edges = m->edges; for (auto& v : s.verts) v.p += offset; for (auto& v : s.edges) v += offset; for (size_t t = 0; t + 3 < m->tets.size(); t += 4) s.tets.push_back({ m->tets[t], m->tets[t + 1], m->tets[t + 2], m->tets[t + 3] }); } skins.push_back(std::move(s)); } from.clear();
+    }
+    std::shared_ptr<ConvexSet> SetOf() const { Mesh4D m = root; m.pieces.clear(); for (auto& p : hulls) m.pieces.push_back(Moved(p, offset * -1)); return std::make_shared<ConvexSet>(MakeConvexSet(m)); }
 
     void Do(const Order& o) {
-        Done d; d.at = o.at; Make(o, d); std::lock_guard<std::mutex> l(lock); done.push_back(std::move(d)); waiting--; ready.notify_all();
+        Unpack(); Done d; d.at = o.at; Make(o, d); const bool hit = d.hit; { std::lock_guard<std::mutex> l(lock); done.push_back(std::move(d)); } Done f; if (hit) Drop(o, f); std::lock_guard<std::mutex> l(lock); if (f.fall) done.push_back(std::move(f)); waiting--; ready.notify_all();
     }
-    std::shared_ptr<Mesh4D> MeshOf(const Skin& s, size_t look) const {
-        auto m = std::make_shared<Mesh4D>(); m->verts = s.verts; m->tets.reserve(s.tets.size() * 4); for (auto& t : s.tets) m->tets.insert(m->tets.end(), t.begin(), t.end()); m->edges = s.edges; m->name = look < names.size() ? names[look] : "Inside";
-        m->radius = look < sizes.size() ? sizes[look].first : root.radius; m->halfExtent = look < sizes.size() ? sizes[look].second : root.halfExtent; m->version = NextVersion(); return m;
+    std::shared_ptr<Mesh4D> MeshOf(const Skin& s, size_t look, const Vec4& by = {}, bool tree = true) const {
+        auto m = std::make_shared<Mesh4D>(); m->verts = s.verts; m->tets.reserve(s.tets.size() * 4); for (auto& t : s.tets) m->tets.insert(m->tets.end(), t.begin(), t.end()); m->edges = s.edges; if (Dot(by, by) > 0) { for (auto& v : m->verts) v.p -= by; for (auto& v : m->edges) v -= by; } m->name = look < names.size() ? names[look] : "Inside";
+        m->radius = look < sizes.size() ? sizes[look].first : root.radius; m->halfExtent = look < sizes.size() ? sizes[look].second : root.halfExtent; m->version = NextVersion(); if (PrepareMesh) m->loaded = PrepareMesh(*m); if (tree) m->tree = MakeTree(*m); return m;
     }
-    void Make(const Order& o, Done& d) {
-        Vec4 at = o.at; const float per = Length(o.way * o.scale); const Vec4 way = per > 0 ? o.way / per : Vec4();       // one step: one unit in the world
-        if (per > 0) { float l; if (!Meets(skins, o.at, way, -o.radius, l)) return; at = o.at + way * (l + o.radius * 0.3f); d.at = o.at + way * l; }
-        Hole h; Mat4 turn; h.at = at; h.planes = Rough(o, at, turn); for (int i = 0; i < 4; i++) h.reach[i] = o.radius * 1.45f / std::max(std::fabs(o.scale[i]), 1e-4f);
-        auto away = [&](const Vec4* p, int n, int step = 1) { for (int i = 0; i < 4; i++) { bool low = true, high = true; for (int k = 0; k < n; k++) { const float x = p[k * step][i] - h.at[i]; low &= x < -h.reach[i]; high &= x > h.reach[i]; } if (low || high) return true; } return false; };
+    // The inside near a convex body, and the holes that go through it.
+    struct Region { std::vector<Prism4> blocks; std::vector<Cell5> cells; std::vector<const Hole*> old; }; Support support;
+    // New surface on the planes of a convex body from number `from` on, as far as it goes through something solid.
+    void Lids(const Region& r, const std::vector<HalfSpace>& planes, size_t from, std::vector<Bit>& to, bool alone) const {        // alone: one of several that do this at the same time
+        const int cutLook = (int)skins.size() - 1; const auto& blocks = r.blocks; const auto& cells = r.cells; const size_t step = 32, count = blocks.size() + cells.size(); std::vector<std::vector<Bit>> parts((count + step - 1) / step);
+        auto part = [&](size_t n) {
+            std::vector<Solid3> list, next; for (size_t i = n * step; i < std::min(count, (n + 1) * step); i++) for (size_t w = from; w < planes.size(); w++) {
+                list.clear(); if (i < blocks.size()) Section(blocks[i], planes[w], list); else Section(cells[i - blocks.size()], planes[w], list); if (list.empty()) continue;
+                list.erase(std::remove_if(list.begin(), list.end(), [&](Solid3& x) { return !Within(x, planes, w) || (!bounds.empty() && !Within(x, bounds)); }), list.end()); for (auto* x : r.old) { next.clear(); for (auto& y : list) { Solid3 in = y; if (Within(in, x->planes)) Without(y, x->planes, next); else next.push_back(y); } std::swap(list, next); }
+                for (auto& x : list) Divide(x, cutLook, parts[n]);
+            } }; if (alone) for (size_t n = 0; n < parts.size(); n++) part(n); else Shared(parts.size(), part);
+        for (auto& p : parts) for (auto& b : p) if (Length(Across(b)) > 1e-10f && !(fell && support.At((b.c[0].p + b.c[1].p + b.c[2].p + b.c[3].p) * 0.25f) == Support::Gone)) to.push_back(b);
+    }
+    int StateOf(const Bit& b) const { const Vec4 n = Across(b); const float l = Length(n * support.scale); Vec4 p = (b.c[0].p + b.c[1].p + b.c[2].p + b.c[3].p) * 0.25f; if (l > 1e-12f) p -= n * (support.unit * 0.3f / l); return support.At(p); }       // a little below the surface
+    // Takes away what is inside of a hole. gone: the surface that was there; rim: the new walls, as the outside of what was there. False: nothing is there.
+    bool Take(const Hole& h, std::vector<Bit>& gone, std::vector<Bit>& rim, Region& near4) {
+        auto away = [&](const Vec4* p, int n) { for (int i = 0; i < 4; i++) { bool low = true, high = true; for (int k = 0; k < n; k++) { const float x = p[k][i] - h.at[i]; low &= x < -h.reach[i]; high &= x > h.reach[i]; } if (low || high) return true; } return false; };
         auto beyond = [&](const Vec4* p, int n) { for (auto& q : h.planes) { bool out = true; for (int k = 0; k < n && out; k++) out = Side(p[k], q.n, q.d) >= 0; if (out) return true; } return false; };
-
+        const int cutLook = (int)skins.size() - 1; std::vector<Bit> added;
         // The surface: what is inside of the hole goes, and what its edge runs through is cut.
-        const int cutLook = (int)skins.size() - 1; std::vector<Bit> gone; std::vector<Bit> added;
         for (int k = 0; k <= cutLook; k++) {
             auto& s = skins[k]; size_t n = 0; const size_t before = s.tets.size(); added.clear();
             const size_t step = 8192; std::vector<char> near2(before); Shared((before + step - 1) / step, [&](size_t b) { for (size_t t = b * step; t < std::min(before, (b + 1) * step); t++) { const Tet& v = s.tets[t]; const Vec4 p[4] = { s.verts[v[0]].p, s.verts[v[1]].p, s.verts[v[2]].p, s.verts[v[3]].p }; near2[t] = !away(p, 4) && !beyond(p, 4); } });
-            for (size_t t = 0; t < before; t++) {
-                const Tet v = s.tets[t]; if (!near2[t]) { s.tets[n++] = v; continue; } Bit b{ { s.verts[v[0]], s.verts[v[1]], s.verts[v[2]], s.verts[v[3]] }, k };
-                std::vector<Solid3> left; Solid3 in = Whole(b); if (!Within(in, h.planes)) { s.tets[n++] = v; continue; } Without(Whole(b), h.planes, left); for (auto& x : left) Divide(x, k, added); gone.push_back(b);
-            }
+            std::vector<uint32_t> close; for (size_t t = 0; t < before; t++) if (near2[t]) close.push_back((uint32_t)t); const size_t few = 64, runs = (close.size() + few - 1) / few; std::vector<std::vector<Bit>> outer(runs), inner(runs);
+            Shared(runs, [&](size_t r) { std::vector<Solid3> left; for (size_t i = r * few; i < std::min(close.size(), (r + 1) * few); i++) { const Tet& v = s.tets[close[i]]; const Bit b{ { s.verts[v[0]], s.verts[v[1]], s.verts[v[2]], s.verts[v[3]] }, k }; Solid3 in = Whole(b); if (!Within(in, h.planes)) { near2[close[i]] = false; continue; }
+                left.clear(); Without(Whole(b), h.planes, left); for (auto& x : left) Divide(x, k, outer[r]); Divide(in, k, inner[r]); } });
+            for (size_t t = 0; t < before; t++) if (!near2[t]) { const Tet v = s.tets[t]; s.tets[n++] = v; } for (auto& x : outer) added.insert(added.end(), x.begin(), x.end()); for (auto& x : inner) gone.insert(gone.end(), x.begin(), x.end());
             if (n == before) continue; s.tets.resize(n); s.changed = true; Put(s, added);
             std::vector<Vec4> edges; for (size_t e = 0; e + 1 < s.edges.size(); e += 2) { const Vec4 m = (s.edges[e] + s.edges[e + 1]) * 0.5f; if (!beyond(&m, 1)) continue; edges.push_back(s.edges[e]); edges.push_back(s.edges[e + 1]); } s.edges = std::move(edges);
         }
         // The inside near the hole, and the holes that were there before.
-        std::vector<Prism4> blocks; for (auto& run : solid->places) for (size_t k = 0; k + 1 < run.size(); k++) for (auto& t : solid->tets) { Prism4 c; for (int i = 0; i < 4; i++) { c.p[i] = run[k][t[i]]; c.p[i + 4] = run[k + 1][t[i]]; } if (!away(c.p, 8) && !beyond(c.p, 8)) blocks.push_back(c); }
-        std::vector<Cell5> cells; for (auto& c : solid->cells) if (!away(c.p, 5) && !beyond(c.p, 5)) cells.push_back(c);
-        std::vector<const Hole*> old; for (auto& x : holes) { bool near2 = true; for (int i = 0; i < 4; i++) near2 &= std::fabs(x.at[i] - h.at[i]) < x.reach[i] + h.reach[i]; if (near2) old.push_back(&x); }
-        if (gone.empty() && blocks.empty() && cells.empty()) return;
-        // New surface on the planes of a convex body from number `from` on, as far as it goes through something solid.
-        auto lids = [&](const std::vector<HalfSpace>& planes, size_t from, std::vector<Bit>& to) {       // from > 0: one of several that do this at the same time
-            const size_t step = 32, count = blocks.size() + cells.size(); std::vector<std::vector<Bit>> parts((count + step - 1) / step);
-            auto part = [&](size_t n) {
-                std::vector<Solid3> list, next; for (size_t i = n * step; i < std::min(count, (n + 1) * step); i++) for (size_t w = from; w < planes.size(); w++) {
-                    list.clear(); if (i < blocks.size()) Section(blocks[i], planes[w], list); else Section(cells[i - blocks.size()], planes[w], list); if (list.empty()) continue;
-                    list.erase(std::remove_if(list.begin(), list.end(), [&](Solid3& x) { return !Within(x, planes, w); }), list.end()); for (auto* x : old) { next.clear(); for (auto& y : list) { Solid3 in = y; if (Within(in, x->planes)) Without(y, x->planes, next); else next.push_back(y); } std::swap(list, next); }
-                    for (auto& x : list) Divide(x, cutLook, parts[n]);
-                } }; if (from) for (size_t n = 0; n < parts.size(); n++) part(n); else Shared(parts.size(), part);
-            for (auto& p : parts) for (auto& b : p) if (Length(Across(b)) > 1e-10f) to.push_back(b);
-        };
-        added.clear(); lids(h.planes, 0, added); if (gone.empty() && added.empty()) return; d.hit = true; const std::vector<Bit> rim = added; for (auto& b : added) for (auto& c : b.c) c.n = -c.n; if (!added.empty()) { Put(skins[cutLook], added); skins[cutLook].changed = true; }
-        for (int k = 0; k <= cutLook; k++) { auto& s = skins[k]; if (s.changed) { Tidy(s); d.meshes.push_back(MeshOf(s, k)); s.changed = false; } else d.meshes.push_back(nullptr); }
+        auto& blocks = near4.blocks; for (auto& run : solid->places) for (size_t k = 0; k + 1 < run.size(); k++) for (auto& t : solid->tets) { Prism4 c; for (int i = 0; i < 4; i++) { c.p[i] = run[k][t[i]]; c.p[i + 4] = run[k + 1][t[i]]; } if (!away(c.p, 8) && !beyond(c.p, 8)) blocks.push_back(c); }
+        auto& cells = near4.cells; for (auto& c : solid->cells) if (!away(c.p, 5) && !beyond(c.p, 5)) cells.push_back(c);
+        auto& old = near4.old; for (auto& x : holes) { bool near2 = true; for (int i = 0; i < 4; i++) near2 &= std::fabs(x.at[i] - h.at[i]) < x.reach[i] + h.reach[i]; if (near2) old.push_back(&x); }
+        if (gone.empty() && near4.blocks.empty() && near4.cells.empty()) return false;
+        added.clear(); Lids(near4, h.planes, 0, added, false);
+        if (gone.empty() && added.empty()) return false; rim = added; for (auto& b : added) for (auto& c : b.c) c.n = -c.n; if (!added.empty()) { Put(skins[cutLook], added); skins[cutLook].changed = true; } return true;
+    }
+    bool fell = false, first = false; float usual = 1; uint32_t fallen = 0;       // usual: half of Hole Size. fallen: how often something fell. What breaks off depends only on these, so that it is the same for all players
+    // Something that comes off, made of its surface.
+    bool Piece(const std::vector<Bit>& bits, const Vec4& scale, size_t corners, float fit, Shard& s, bool tree) const {
+        const int cutLook = (int)skins.size() - 1;
+        Vec4 lo = bits[0].c[0].p, hi = lo; for (auto& b : bits) for (auto& c : b.c) for (int a = 0; a < 4; a++) { lo[a] = std::min(lo[a], c.p[a]); hi[a] = std::max(hi[a], c.p[a]); } s.pivot = (lo + hi) * 0.5f;
+        Mesh4D body; std::vector<Vec4> shell = Few(Shell(bits), corners, scale); for (auto& v : shell) v = (v - s.pivot) * fit; ConvexPiece c; if (!WrapConvex(shell, c, nullptr, &body.centroid, &body.moment)) return false; body.hasMass = true; body.pieces.push_back(c); std::vector<Skin> skin(skins.size()); for (int k = 0; k <= cutLook; k++) { std::vector<Bit> own; for (auto& b : bits) if (b.look == k) { own.push_back(b); for (auto& x : own.back().c) x.p -= s.pivot; } Put(skin[k], own); }
+        for (auto& e : c.edges) { skin[cutLook].edges.push_back(c.verts[e.first]); skin[cutLook].edges.push_back(c.verts[e.second]); } const Vec4 half = (hi - lo) * 0.5f; body.radius = Length(half); body.halfExtent = half; s.root = body; s.set = std::make_shared<ConvexSet>(MakeConvexSet(body));
+        for (int k = 0; k <= cutLook; k++) { if (skin[k].tets.empty()) { s.meshes.push_back(nullptr); continue; } auto m = MeshOf(skin[k], k, {}, tree); m->radius = body.radius; m->halfExtent = half; m->hasMass = true; m->centroid = body.centroid; m->moment = body.moment; s.meshes.push_back(m); } return true;
+    }
+    // The first look at the inside, when the first hole is made. What the object stands on is asked for where the scene may be read.
+    void Measure(const Order& o) {
+        std::vector<Prism4> blocks; for (auto& run : solid->places) for (size_t k = 0; k + 1 < run.size(); k++) for (auto& t : solid->tets) { Prism4 c; for (int i = 0; i < 4; i++) { c.p[i] = run[k][t[i]]; c.p[i + 4] = run[k + 1][t[i]]; } blocks.push_back(c); }
+        usual = o.radius; support.Build(blocks, solid->cells, o.scale, o.radius * 2); Done d; d.ask = true; std::lock_guard<std::mutex> l(lock); done.push_back(std::move(d)); waiting--; ready.notify_all();
+    }
+    void Ground(const std::vector<char>& ground, const Order& o) { Done d; if (support.Start(ground)) Drop(o, d); std::lock_guard<std::mutex> l(lock); if (d.fall) done.push_back(std::move(d)); waiting--; ready.notify_all(); }
 
-        { Done now; now.at = d.at; now.way = o.way; now.hit = true; now.meshes = std::move(d.meshes); d.meshes.clear(); d.later = true; std::lock_guard<std::mutex> l(lock); done.push_back(std::move(now)); }       // it can be seen already
+    // What is not held any more comes off, in a few large parts.
+    void Drop(const Order& o, Done& d) {
+        std::vector<std::pair<Vec4, Vec4>> boxes; if (!support.ready || !support.Judge(boxes)) return; d.fall = true; const int cutLook = (int)skins.size() - 1;
+        for (auto& b : boxes) { Hole h; h.at = (b.first + b.second) * 0.5f; h.reach = (b.second - b.first) * 0.5f; for (int i = 0; i < 4; i++) { h.planes.push_back({ Axis(i), (double)b.second[i] }); h.planes.push_back({ -Axis(i), -(double)b.first[i] }); } std::vector<Bit> gone, rim; Region r; if (Take(h, gone, rim, r)) holes.push_back(std::move(h)); }
+        // The surface that goes with it. Each connected part of the surface goes as a whole, unless the cells say that it does not hang together.
+        std::vector<Bit> off; {
+            std::unordered_map<uint64_t, int> places; std::vector<int> root; auto top = [&](int i) { while (root[i] != i) i = root[i] = root[root[i]]; return i; }; std::vector<std::vector<int>> of(skins.size()); std::vector<std::vector<char>> falls(skins.size());
+            for (size_t k = 0; k < skins.size(); k++) { auto& s = skins[k]; for (auto& v : s.verts) { uint64_t key = 1469598103934665603ull; for (int a = 0; a < 4; a++) key = (key ^ (uint64_t)(int64_t)std::lround(v.p[a] * 2e4f)) * 1099511628211ull; auto f = places.emplace(key, (int)root.size()); if (f.second) root.push_back(f.first->second); of[k].push_back(f.first->second); } for (auto& t : s.tets) for (int c = 1; c < 4; c++) root[top(of[k][t[c]])] = top(of[k][t[0]]); }
+            std::vector<double> all(root.size()), down(root.size());
+            for (size_t k = 0; k < skins.size(); k++) { auto& s = skins[k]; falls[k].resize(s.tets.size()); const size_t step = 4096; Shared((s.tets.size() + step - 1) / step, [&](size_t n) { for (size_t t = n * step; t < std::min(s.tets.size(), (n + 1) * step); t++) { const Tet& v = s.tets[t]; falls[k][t] = StateOf({ { s.verts[v[0]], s.verts[v[1]], s.verts[v[2]], s.verts[v[3]] }, (int)k }) == Support::Falls; } });
+                for (size_t t = 0; t < s.tets.size(); t++) { const Tet& v = s.tets[t]; const int r = top(of[k][v[0]]); const double l = Length(Across({ { s.verts[v[0]], s.verts[v[1]], s.verts[v[2]], s.verts[v[3]] }, 0 })); all[r] += l; if (falls[k][t]) down[r] += l; } }
+            for (size_t k = 0; k < skins.size(); k++) { auto& s = skins[k]; size_t n = 0; for (size_t t = 0; t < s.tets.size(); t++) { const Tet v = s.tets[t]; const int r = top(of[k][v[0]]); const double part = all[r] > 0 ? down[r] / all[r] : 0; if (part > 0.9 || (part > 0.1 && falls[k][t])) off.push_back({ { s.verts[v[0]], s.verts[v[1]], s.verts[v[2]], s.verts[v[3]] }, (int)k }); else s.tets[n++] = v; }
+                if (n != s.tets.size()) { s.tets.resize(n); s.changed = true; } std::vector<Vec4> edges; for (size_t e = 0; e + 1 < s.edges.size(); e += 2) if (support.At((s.edges[e] + s.edges[e + 1]) * 0.5f) != Support::Falls) { edges.push_back(s.edges[e]); edges.push_back(s.edges[e + 1]); } s.edges = std::move(edges); }
+        }
+        // Where it breaks: around places that are far from each other.
+        std::vector<const Support::Cell*> in; double weight = 0; Vec4 lo(1e9f, 1e9f, 1e9f, 1e9f), hi = lo * -1, middle; for (auto& c : support.cells) if (c.state == Support::Falls && c.now > 0) { in.push_back(&c); weight += c.now; middle += c.middle * (float)c.now; for (int i = 0; i < 4; i++) { lo[i] = std::min(lo[i], c.middle[i]); hi[i] = std::max(hi[i], c.middle[i]); } }
+        if (!in.empty()) d.at = middle / (float)weight; const float size = usual * 2; const uint32_t seed = ++fallen; const float worldWeight = (float)weight * std::pow(support.unit, 4.0f);
+        if (!o.quiet && !in.empty() && worldWeight > 0.01f * std::pow(size, 4.0f)) {
+            const Vec4 wide = (hi - lo) * support.scale + Vec4(1, 1, 1, 1) * support.unit; const int count = std::clamp((int)std::lround(wide.x * wide.y * wide.z / std::pow(std::min(3 * size, std::max({ wide.x, wide.y, wide.z }) * 0.55f), 3.0f) + 0.5f), 1, kMostParts); std::mt19937 random(seed + 11); std::vector<Vec4> seeds{ in[random() % in.size()]->middle * support.scale };
+            while ((int)seeds.size() < count) { float best = -1; Vec4 p; for (auto* c : in) { const Vec4 q = c->middle * support.scale; float l = 1e9f; for (auto& s : seeds) l = std::min(l, Length(q - s)); l *= 0.7f + 0.3f * (random() >> 8) / 16777216.0f; if (l > best) { best = l; p = q; } } seeds.push_back(p); }
+            for (int turn = 0; turn < 3; turn++) { std::vector<Vec4> sum(count); std::vector<double> m(count); for (auto* c : in) { const Vec4 q = c->middle * support.scale; int best = 0; for (int i = 1; i < count; i++) if (Length(q - seeds[i]) < Length(q - seeds[best])) best = i; sum[best] += q * (float)c->now; m[best] += c->now; } for (int i = 0; i < count; i++) if (m[i] > 0) seeds[i] = sum[i] / (float)m[i]; }
+            Region r; if (count > 1) { auto inside = [&](const Vec4* p, int n) { Vec4 m; for (int i = 0; i < n; i++) { if (support.At(p[i]) == Support::Falls) return true; m += p[i] * (1.0f / n); } return support.At(m) == Support::Falls; }; for (auto& run : solid->places) for (size_t k = 0; k + 1 < run.size(); k++) for (auto& t : solid->tets) { Prism4 c; for (int i = 0; i < 4; i++) { c.p[i] = run[k][t[i]]; c.p[i + 4] = run[k + 1][t[i]]; } if (inside(c.p, 8)) r.blocks.push_back(c); } for (auto& c : solid->cells) r.cells.push_back(c); for (auto& h : holes) r.old.push_back(&h); }
+            auto was = std::make_shared<Before>(); { Support& b = was->support; b.cells = support.cells; b.grid = support.grid; b.low = support.low; b.step = support.step; b.scale = support.scale; b.unit = support.unit; for (int i = 0; i < 4; i++) b.n[i] = support.n[i]; for (auto& c : b.cells) c.state = c.state == Support::Falls ? Support::Stands : c.state == Support::Crushed ? Support::Crushed : Support::Gone; was->holes = holes; }
+            std::vector<Shard> parts(count); Shared(count, [&](size_t i) {
+                std::vector<HalfSpace> apart; for (int k = 0; k < count; k++) if (k != (int)i) { const Vec4 n = seeds[k] - seeds[i], m = (seeds[k] + seeds[i]) * 0.5f; const double x = Dot(n, m); const Vec4 q = n * support.scale; const float l = Length(q); if (l > 1e-6f) apart.push_back({ q / l, x / l }); }
+                std::vector<Bit> bits, lids; for (auto& b : off) { Solid3 x = Whole(b); if (Within(x, apart)) Divide(x, b.look, bits); } Lids(r, apart, 0, lids, true); for (auto& b : lids) if (support.At((b.c[0].p + b.c[1].p + b.c[2].p + b.c[3].p) * 0.25f) == Support::Falls) bits.push_back(b);
+                bits.erase(std::remove_if(bits.begin(), bits.end(), [](const Bit& b) { return Length(Across(b)) < 1e-10f; }), bits.end()); if (bits.size() < 5) return; Shard s; for (auto* c : in) { const Vec4 q = c->middle * support.scale; bool mine = true; for (int k = 0; k < count && mine; k++) mine = k == (int)i || Length(q - seeds[i]) <= Length(q - seeds[k]); if (mine) s.volume += (float)c->now * std::pow(support.unit, 4.0f); }
+                if (!Piece(bits, support.scale, 16, 0.95f, s, true)) return;
+                auto w = std::make_shared<Work>(); w->solid = solid; w->offset = s.pivot; w->bounds = std::move(apart); w->before = was; w->from = s.meshes; w->names = names; w->root = s.root; for (auto& p : s.root.pieces) w->hulls.push_back(Moved(p, s.pivot)); w->root.pieces.clear(); w->sizes.assign(names.size(), { s.root.radius, s.root.halfExtent }); w->part = seed * 16 + (uint32_t)i; s.work = w; parts[i] = std::move(s); });
+            for (auto& s : parts) if (s.set) d.shards.push_back(std::move(s));
+        }
+        // The colliders keep only what stands. They are larger than the model, so they are drawn around its inside again.
+        std::vector<std::vector<ConvexPiece>> rest(hulls.size()); std::vector<char> changed(hulls.size());
+        Shared(hulls.size(), [&](size_t n) {
+            auto& p = hulls[n]; if (p.planes.empty()) return; Vec4 a = p.verts[0], b = a; for (auto& v : p.verts) for (int i = 0; i < 4; i++) { a[i] = std::min(a[i], v[i]); b[i] = std::max(b[i], v[i]); } std::vector<Vec4> stay, go;
+            for (auto& g : support.grains) { bool inside = true; for (int i = 0; i < 4 && inside; i++) inside = g.p[i] >= a[i] && g.p[i] <= b[i]; for (size_t i = 0; i < p.planes.size() && inside; i++) inside = Dot(p.planes[i].first, g.p) <= p.planes[i].second; if (inside) (support.cells[g.cell].state == Support::Stands ? stay : go).push_back(g.p); }
+            if (go.empty() && !stay.empty()) return; changed[n] = true; if (stay.empty()) return;      // nothing of the model is left in it
+            const std::function<void(std::vector<Vec4>, int)> wrap = [&](std::vector<Vec4> in2, int depth) {
+                if (in2.size() < 6) return; ConvexPiece c; if (!WrapConvex(Few(in2, 20, support.scale), c)) return; size_t wrong = 0; for (auto& q : go) { bool inside = true; for (size_t i = 0; i < c.planes.size() && inside; i++) inside = Dot(c.planes[i].first, q) <= c.planes[i].second; wrong += inside; }
+                if (wrong * 30 < in2.size() || depth == 4) { if (wrong * 2 < in2.size()) rest[n].push_back(std::move(c)); return; } Vec4 l = in2[0], h = l; for (auto& q : in2) for (int i = 0; i < 4; i++) { l[i] = std::min(l[i], q[i]); h[i] = std::max(h[i], q[i]); } int ax = 0; for (int i = 1; i < 4; i++) if ((h[i] - l[i]) * support.scale[i] > (h[ax] - l[ax]) * support.scale[ax]) ax = i;
+                std::vector<Vec4> x, y; for (auto& q : in2) (q[ax] < (l[ax] + h[ax]) / 2 ? x : y).push_back(q); wrap(std::move(x), depth + 1); wrap(std::move(y), depth + 1); }; wrap(std::move(stay), 0); });
+        std::vector<ConvexPiece> hull; for (size_t n = 0; n < hulls.size(); n++) if (changed[n]) for (auto& x : rest[n]) hull.push_back(std::move(x)); else hull.push_back(std::move(hulls[n])); hulls = std::move(hull); d.set = hulls.empty() ? std::make_shared<ConvexSet>() : SetOf();
+        for (int k = 0; k <= cutLook; k++) { auto& s = skins[k]; if (s.changed) { Tidy(s); d.meshes.push_back(MeshOf(s, k, offset)); s.changed = false; } else d.meshes.push_back(nullptr); } support.Settle(); fell = true; d.hit = true;
+    }
+    void Make(Order o, Done& d) {
+        o.at += offset; d.at = o.at;
+        Vec4 at = o.at; const float per = Length(o.way * o.scale); const Vec4 way = per > 0 ? o.way / per : Vec4();       // one step: one unit in the world
+        if (per > 0) { float l; if (!Meets(skins, o.at, way, -o.radius, l)) return; at = o.at + way * (l + o.radius * 0.3f); d.at = o.at + way * l; }
+        Hole h; Mat4 turn; h.at = at; h.planes = Rough(o, at, turn); for (int i = 0; i < 4; i++) h.reach[i] = o.radius * 1.45f / std::max(std::fabs(o.scale[i]), 1e-4f); h.reach.w *= o.long4;
+        auto away = [&](const Vec4* p, int n, int step = 1) { for (int i = 0; i < 4; i++) { bool low = true, high = true; for (int k = 0; k < n; k++) { const float x = p[k * step][i] - h.at[i]; low &= x < -h.reach[i]; high &= x > h.reach[i]; } if (low || high) return true; } return false; };
+        auto beyond = [&](const Vec4* p, int n) { for (auto& q : h.planes) { bool out = true; for (int k = 0; k < n && out; k++) out = Side(p[k], q.n, q.d) >= 0; if (out) return true; } return false; };
+
+        const int cutLook = (int)skins.size() - 1; std::vector<Bit> gone, rim; Region near4; if (!Take(h, gone, rim, near4)) return; d.hit = true; if (!first) { first = true; for (auto& s : skins) s.changed = true; }       // from now on shots meet the surface itself, so all of it has to have a tree
 
         // Collisions: each convex part that the hole touches is divided around it. A simpler hole with eight sides does for that.
-        std::vector<HalfSpace> box; for (int i = 0; i < 8; i++) { const Vec4 n = turn * (Axis(i / 2) * (i % 2 ? 1.0f : -1.0f)) * o.scale; const float l = Length(n); box.push_back({ n / l, Dot(n / l, at) + o.radius * 0.95 / l }); }
+        std::vector<HalfSpace> box; for (int i = 0; i < 8; i++) { Vec4 n = turn * (Axis(i / 2) * (i % 2 ? 1.0f : -1.0f)) * o.scale; n.w /= o.long4; const float l = Length(n); box.push_back({ n / l, Dot(n / l, at) + o.radius * 0.95 / l }); }
         std::vector<std::vector<ConvexPiece>> parts(hulls.size()); std::vector<char> changed(hulls.size()); std::vector<Shard> shards(o.shards);
         auto divide = [&](size_t n) {
+            if (part) {       // It moves, so it keeps one simple hull, around what is left. Shots meet its surface anyway
+                std::vector<Bit> bits; for (auto& s : skins) for (auto& t : s.tets) bits.push_back({ { s.verts[t[0]], s.verts[t[1]], s.verts[t[2]], s.verts[t[3]] }, 0 }); changed[n] = true; if (bits.size() < 5) return;
+                std::vector<Vec4> shell = Few(Shell(bits), 16, o.scale); Vec4 mid; for (auto& v : shell) mid += v / (float)shell.size(); for (auto& v : shell) v = mid + (v - mid) * 0.95f; ConvexPiece c; if (WrapConvex(shell, c)) parts[n].push_back(std::move(c)); return; }
+            const float least = 0.002f * std::pow(o.radius * 2, 3.0f) * std::min(o.radius * 2 * o.long4, 2 * root.halfExtent.w * std::fabs(o.scale.w)) / std::max(std::fabs(o.scale.x * o.scale.y * o.scale.z * o.scale.w), 1e-9f);      // smaller bits of the collider are left out: there can be hundreds
             const ConvexPiece& p = hulls[n]; if (p.round > 0 || away(p.verts.data(), (int)p.verts.size()) || beyond(p.verts.data(), (int)p.verts.size())) return; ConvexPiece rest = p; std::vector<ConvexPiece> made;
-            for (auto& q : box) { ConvexPiece part, in; if (Trim(rest, { { -q.n, -q.d } }, part)) made.push_back(std::move(part)); if (!Trim(rest, { q }, in)) return; rest = std::move(in); } parts[n] = std::move(made); changed[n] = true;
+            for (auto& q : box) { ConvexPiece part, in; float much = 0; if (Trim(rest, { { -q.n, -q.d } }, part)) { ConvexPiece same; if (!WrapConvex(part.verts, same, &much) || much >= least) made.push_back(std::move(part)); } if (!Trim(rest, { q }, in)) return; rest = std::move(in); } parts[n] = std::move(made); changed[n] = true;
         };
         // What was there flies out, in a few pieces.
         std::mt19937 random(o.seed + 5); auto any = [&] { return (random() >> 8) / 16777216.0f * 2 - 1; }; std::vector<Vec4> seeds; for (int i = 0; i < o.shards; i++) { Vec4 v; for (int k = 0; k < 4; k++) v[k] = any() * (k == 3 ? 0.6f : 1.0f); seeds.push_back(at * o.scale + v * (o.radius * 0.7f)); }
         auto shatter = [&](size_t i) {
             std::vector<HalfSpace> planes = h.planes, apart; for (int k = 0; k < o.shards; k++) if (k != (int)i) { const Vec4 n = (seeds[k] - seeds[i]), m = (seeds[k] + seeds[i]) * 0.5f; const double x = Dot(n, m); const Vec4 q = n * o.scale; const float l = Length(q); if (l > 1e-6f) apart.push_back({ q / l, x / l }); } planes.insert(planes.end(), apart.begin(), apart.end());
-            std::vector<Bit> bits; for (auto& b : gone) { Solid3 x = Whole(b); if (Within(x, planes)) Divide(x, b.look, bits); } for (auto& b : rim) { Solid3 x = Whole(b); if (Within(x, apart)) Divide(x, b.look, bits); } lids(planes, h.planes.size(), bits); bits.erase(std::remove_if(bits.begin(), bits.end(), [](const Bit& b) { return Length(Across(b)) < 1e-10f; }), bits.end()); if (bits.size() < 5) return;
+            std::vector<Bit> bits; for (auto* from : { &gone, &rim }) for (auto& b : *from) { Solid3 x = Whole(b); if (Within(x, apart)) Divide(x, b.look, bits); } Lids(near4, planes, h.planes.size(), bits, true); bits.erase(std::remove_if(bits.begin(), bits.end(), [](const Bit& b) { return Length(Across(b)) < 1e-10f; }), bits.end()); if (bits.size() < 5) return;
             Shard s; s.volume = (float)std::fabs(Volume(bits)) * std::fabs(o.scale.x * o.scale.y * o.scale.z * o.scale.w); if (s.volume < 0.02f * std::pow(o.radius, 4.0f)) return;
-            Vec4 lo = bits[0].c[0].p, hi = lo; for (auto& b : bits) for (auto& c : b.c) for (int a = 0; a < 4; a++) { lo[a] = std::min(lo[a], c.p[a]); hi[a] = std::max(hi[a], c.p[a]); } s.pivot = (lo + hi) * 0.5f;
-            Mesh4D body; std::vector<Vec4> shell = Few(Shell(bits), 12, o.scale); for (auto& v : shell) v = (v - s.pivot) * 0.9f; ConvexPiece c; if (!WrapConvex(shell, c, nullptr, &body.centroid, &body.moment)) return; body.hasMass = true; body.pieces.push_back(c); std::vector<Skin> skin(skins.size()); for (int k = 0; k <= cutLook; k++) { std::vector<Bit> own; for (auto& b : bits) if (b.look == k) { own.push_back(b); for (auto& x : own.back().c) x.p -= s.pivot; } Put(skin[k], own); }
-            for (auto& e : c.edges) { skin[cutLook].edges.push_back(c.verts[e.first]); skin[cutLook].edges.push_back(c.verts[e.second]); } const Vec4 half = (hi - lo) * 0.5f; body.radius = Length(half); s.set = std::make_shared<ConvexSet>(MakeConvexSet(body));
-            for (int k = 0; k <= cutLook; k++) { if (skin[k].tets.empty()) { s.meshes.push_back(nullptr); continue; } auto m = MeshOf(skin[k], k); m->radius = body.radius; m->halfExtent = half; m->hasMass = true; m->centroid = body.centroid; m->moment = body.moment; s.meshes.push_back(m); } shards[i] = std::move(s);
+            if (Piece(bits, o.scale, 12, 0.9f, s, false)) shards[i] = std::move(s);
         };
-        Shared(shards.size() + hulls.size(), [&](size_t n) { if (n < shards.size()) shatter(n); else divide(n - shards.size()); });
+        // All of it is shown at once. If the hole were there first, a piece of the object would be missing until the debris comes.
+        d.meshes.resize(skins.size()); auto show = [&](size_t k) { auto& s = skins[k]; if (s.changed) { Tidy(s); d.meshes[k] = MeshOf(s, k, offset); s.changed = false; } };
+        Shared(shards.size() + skins.size() + hulls.size(), [&](size_t n) { if (n < shards.size()) shatter(n); else if ((n -= shards.size()) < skins.size()) show(n); else if (!part) divide(n - skins.size()); }); if (part) for (size_t n = 0; n < hulls.size(); n++) divide(n);
         for (auto& s : shards) if (s.set) d.shards.push_back(std::move(s)); std::vector<ConvexPiece> hull; bool moved = false; for (size_t n = 0; n < hulls.size(); n++) if (changed[n]) { moved = true; for (auto& x : parts[n]) hull.push_back(std::move(x)); } else hull.push_back(std::move(hulls[n]));
-        hulls = std::move(hull); if (moved) { Mesh4D m = root; m.pieces = hulls; d.set = std::make_shared<ConvexSet>(MakeConvexSet(m)); }
-        d.way = o.way; holes.push_back(std::move(h));
+        hulls = std::move(hull); if (moved) d.set = SetOf();
+        d.way = o.way; d.later = true; support.Remove(h.at, h.reach, h.planes); holes.push_back(std::move(h));
     }
     static void Put(Skin& s, const std::vector<Bit>& bits) {          // corners at the same place that look the same become one
-        std::map<std::array<int, 12>, uint32_t> known; for (auto& b : bits) { Tet t; for (int k = 0; k < 4; k++) { const Vertex4& c = b.c[k]; const Vec4 n = Dot(c.n, c.n) > 1e-12f ? Normalize(c.n) : Axis(1); std::array<int, 12> key{}; for (int a = 0; a < 4; a++) { key[a] = (int)std::lround(c.p[a] * 1e5f); key[4 + a] = (int)std::lround(n[a] * 200); key[8 + a] = (int)std::lround(std::clamp(c.t[a], -1e4f, 1e4f) * 1e4f); } auto f = known.emplace(key, (uint32_t)s.verts.size()); if (f.second) s.verts.push_back({ c.p, n, c.t }); t[k] = f.first->second; } s.tets.push_back(t); }
+        struct Mix { size_t operator()(const std::array<int, 12>& a) const { uint64_t h = 1469598103934665603ull; for (int i : a) { h = (h ^ (uint32_t)i) * 1099511628211ull; h ^= h >> 29; } return (size_t)h; } }; std::unordered_map<std::array<int, 12>, uint32_t, Mix> known; known.reserve(bits.size() * 2); for (auto& b : bits) { Tet t; for (int k = 0; k < 4; k++) { const Vertex4& c = b.c[k]; const Vec4 n = Dot(c.n, c.n) > 1e-12f ? Normalize(c.n) : Axis(1); std::array<int, 12> key{}; for (int a = 0; a < 4; a++) { key[a] = (int)std::lround(c.p[a] * 1e5f); key[4 + a] = (int)std::lround(n[a] * 200); key[8 + a] = (int)std::lround(std::clamp(c.t[a], -1e4f, 1e4f) * 1e4f); } auto f = known.emplace(key, (uint32_t)s.verts.size()); if (f.second) s.verts.push_back({ c.p, n, c.t }); t[k] = f.first->second; } s.tets.push_back(t); }
     }
     static void Tidy(Skin& s) { std::vector<uint32_t> to(s.verts.size(), ~0u); uint32_t n = 0; for (auto& t : s.tets) for (uint32_t i : t) to[i] = 0; for (size_t i = 0; i < to.size(); i++) if (!to[i]) { s.verts[n] = s.verts[i]; to[i] = n++; } s.verts.resize(n); for (auto& t : s.tets) for (uint32_t& i : t) i = to[i]; }
 };
 
 Carvable::Carvable() = default; Carvable::~Carvable() = default;
 void Carvable::Reflect(Visitor& v) {
-    v.Float("Hole Size", size, 0.02f, 0.05f, 100); v.Float("Break Speed", breakSpeed, 0.1f, 0, 1000); v.Int("Debris", debris, 0, 12); v.Float("Force", force, 0.1f, 0, 1000); v.Float("Debris Seconds", debrisSeconds, 0.1f, 0, 3600); v.Color("Inside", inside); v.Int("Most Holes", most, 1, 1000);
+    v.Float("Hole Size", size, 0.02f, 0.05f, 100); v.Float("W Depth", depthW, 0.05f, 0, 1000); v.Float("Break Speed", breakSpeed, 0.1f, 0, 1000); v.Int("Debris", debris, 0, 12); v.Float("Force", force, 0.1f, 0, 1000); v.Float("Debris Seconds", debrisSeconds, 0.1f, 0, 3600); v.Bool("Can Fall", falls); v.Float("Needs To Stand", needs, 0.005f, 0, 1); v.Float("Fallen Seconds", fallenSeconds, 0.1f, 0, 3600); v.Color("Inside", inside); v.Int("Most Holes", most, 1, 1000);
 }
 std::string Carvable::Problem(const GameObject& o) {
-    auto* r = o.Get<MeshRenderer>(); if (!r) return "It needs a MeshRenderer with a 3D model or a convex shape."; const Model* m = Models::Find(r->mesh);
+    auto* r = o.Get<MeshRenderer>(); if (!r) return "It needs a MeshRenderer with a 3D model or a convex shape."; if (r->carved) return ""; const Model* m = Models::Find(r->mesh);
     if (m) return m->Moves() ? "Figures that move cannot have holes. Use a Destructible." : ""; return GetMesh(r->mesh) && GetConvexShape(r->mesh) ? "" : "Holes need a 3D model or a convex shape such as the Tesseract.";
 }
 bool Carvable::Prepare() {
@@ -199,42 +280,53 @@ void Carvable::CatchUp(Scene& s) {
 }
 void Carvable::Carve(Scene& s, const Vec4& at, const Vec4& direction, float width) {
     const Affine4 in = Inverse(owner->World()); const Vec4 p = in.Point(at), d = Dot(direction, direction) > 1e-12f ? in.m * Normalize(direction) : Vec4(); const float w = width > 0 ? width : size; const uint32_t seed = (uint32_t)Net::Me(s) << 24 | (++made & 0xFFFFFF);
-    if (s.net && s.net->state == NetSession::Running) if (const uint64_t id = s.net->NetIdOf(*owner)) { Json a = Json::MakeArray(); a.arr.push_back(Json(std::to_string(id))); for (const Vec4& v : { p, d }) for (int i = 0; i < 4; i++) a.arr.push_back(Json((double)v[i])); a.arr.push_back(Json((double)w)); a.arr.push_back(Json((double)seed)); Net::Send(s, kMessage, a); return; }
+    if (s.net && s.net->state == NetSession::Running) if (const uint64_t id = part ? whole : s.net->NetIdOf(*owner)) { Json a = Json::MakeArray(); a.arr.push_back(Json(std::to_string(id))); for (const Vec4& v : { p, d }) for (int i = 0; i < 4; i++) a.arr.push_back(Json((double)v[i])); a.arr.push_back(Json((double)w)); a.arr.push_back(Json((double)seed)); if (part) a.arr.push_back(Json((double)part)); Net::Send(s, kMessage, a); return; }
     Add(s, p, d, w, seed, false);
 }
 void Carvable::Receive(Scene& s, const Json& a, bool quiet) {
-    if (!s.net || a.arr.size() < 11 || a.arr[0].StringOr("") != std::to_string(s.net->NetIdOf(*owner))) return; Vec4 v[2]; for (int i = 0; i < 8; i++) { const float x = (float)a.arr[i + 1].FloatOr(0); if (!std::isfinite(x)) return; v[i / 4][i % 4] = x; }
+    if (!s.net || a.arr.size() < 11 || (part ? a.arr.size() != 12 || (uint32_t)a.arr[11].num != part || a.arr[0].StringOr("") != std::to_string(whole) : a.arr.size() != 11 || a.arr[0].StringOr("") != std::to_string(s.net->NetIdOf(*owner)))) return; Vec4 v[2]; for (int i = 0; i < 8; i++) { const float x = (float)a.arr[i + 1].FloatOr(0); if (!std::isfinite(x)) return; v[i / 4][i % 4] = x; }
     const uint32_t seed = (uint32_t)a.arr[10].num; if (known.count(seed) || holes >= most) return; Add(s, v[0], v[1], (float)a.arr[9].FloatOr(1), seed, quiet);
-    if (s.net->IsHost()) { const std::string list = "4d/carved/" + a.arr[0].str; Json all = Net::Get(s, list); if (all.type != Json::Array) all = Json::MakeArray(); all.arr.push_back(a); Net::Set(s, list, all); }        // for those who join later
+    if (s.net->IsHost() && !part) { const std::string list = "4d/carved/" + a.arr[0].str; Json all = Net::Get(s, list); if (all.type != Json::Array) all = Json::MakeArray(); all.arr.push_back(a); Net::Set(s, list, all); }        // for those who join later
 }
 void Carvable::Add(Scene& s, const Vec4& at, const Vec4& direction, float width, uint32_t seed, bool quiet) {
-    if (holes >= most || !(width > 0) || !Prepare() || !known.insert(seed).second) return; holes++; auto w = work; w->waiting++; const Order o{ at, direction, owner->WorldScale(), std::min(width, 1000.0f) / 2, seed, quiet ? 0 : std::clamp(debris, 0, 12) }; TheCrew().Add([w, o] { w->Do(o); }); (void)s;
+    if (holes >= most || !(width > 0) || !Prepare() || !known.insert(seed).second) return; holes++; auto w = work; Order o{ at, direction, owner->WorldScale(), std::min(width, 1000.0f) / 2, seed, quiet ? 0 : std::clamp(debris, 0, 12) };
+    auto* body = owner->Get<Rigidbody>(); const bool stands = falls && Length(s.env.gravity) > 1e-3f && !(body && body->enabled && !body->IsHeld()); o.quiet = quiet; o.long4 = std::max((depthW > 0 ? depthW : 16 * w->root.halfExtent.w * std::fabs(o.scale.w)) / std::max(o.radius * 2, 1e-4f), 1.0f);
+    if (stands && !asked) { asked = true; const Vec4 up = Transpose(owner->WorldRotation()) * -s.env.gravity; int a = 0; for (int i = 1; i < 4; i++) if (std::fabs(up[i]) > std::fabs(up[a])) a = i; w->support.foot = a; w->support.footLow = up[a] > 0; w->support.needs = needs; w->waiting++; Order m = o; m.radius = std::min(size, 1000.0f) / 2; TheCrew().Add([w, m] { w->Measure(m); }); } w->waiting++; TheCrew().Add([w, o] { w->Do(o); });
 }
-void Carvable::Update(Scene& s, float) { if (!caughtUp) CatchUp(s); if (work) Show(s); }
-void Carvable::Finish(Scene& s) { if (!work) return; { std::unique_lock<std::mutex> l(work->lock); work->ready.wait(l, [&] { return work->waiting <= 0; }); } Show(s); }
+void Carvable::Update(Scene& s, float) { if (!caughtUp) CatchUp(s); if (work) { Show(s); FindGround(s, false); } }
+void Carvable::Finish(Scene& s) { if (!work) return; for (int i = 0; i < 4; i++) { { std::unique_lock<std::mutex> l(work->lock); work->ready.wait(l, [&] { return work->waiting <= 0; }); } Show(s); FindGround(s, true); if (work->waiting <= 0) break; } }
+// Which parts of it touch something that does not move. There can be very many, so a picture gets only a little of the work.
+void Carvable::FindGround(Scene& s, bool all) {
+    const auto& u = work->support; if (!asking) return; QueryFilter f; f.ignore = { owner }; f.as = owner->Get<Collider>(); CollisionSpace space(s, f); const Affine4 w = owner->World(); Vec4 lo = u.low, hi; for (int i = 0; i < 4; i++) hi[i] = lo[i] + u.step[i] * u.n[i]; space.Around(w.Point((lo + hi) * 0.5f), Length((hi - lo) * u.scale) / 2);
+    const auto begun = std::chrono::steady_clock::now(); while (ground.size() < u.cells.size()) { if (!all && ground.size() % 64 == 0 && std::chrono::steady_clock::now() - begun > std::chrono::microseconds(700)) return; const auto& c = u.cells[ground.size()]; ground.push_back(c.edge && !space.Clear(w.Point(c.middle), u.unit * 0.75f)); }
+    asking = false; const Order o{ {}, {}, owner->WorldScale(), size / 2, 1, 0 }; auto x = work; x->waiting++; TheCrew().Add([x, o, on = std::move(ground)] { x->Ground(on, o); }); ground = {};
+}
 void Carvable::OnCollision(Scene& s, GameObject& other) {
-    if (breakSpeed <= 0 || s.impact.speed < breakSpeed || !Net::IsMine(s, other)) return; auto* b = other.Get<Rigidbody>(); if (b && b->canRest) return;       // rubble does no further harm
+    if (breakSpeed <= 0 || s.impact.speed < breakSpeed || !Net::IsMine(s, other)) return; auto* b = other.Get<Rigidbody>(); auto* mine = owner->Get<Rigidbody>(); if ((b && b->canRest) || (!b && mine && mine->canRest)) return;       // rubble does no further harm, and does not break where it lands
     for (auto* o : { &other, owner }) if (auto* c = o->Get<Collider>(); c && c->isTrigger) return; Carve(s, s.impact.point, s.impact.direction);
 }
 void Carvable::Show(Scene& s) {
     std::vector<Done> all; { std::lock_guard<std::mutex> l(work->lock); all.swap(work->done); }
     for (auto& d : all) {
-        if (!d.hit) { holes--; continue; } auto* first = owner->Get<MeshRenderer>(); if (!first) return; std::vector<MeshRenderer*> looks; for (uint64_t id : work->shown) { auto* o = s.Find(id); looks.push_back(o ? o->Get<MeshRenderer>() : nullptr); }
+        if (d.ask) { asking = true; continue; } if (!d.hit) { holes--; continue; } auto* first = owner->Get<MeshRenderer>(); if (!first) return; std::vector<MeshRenderer*> looks; for (uint64_t id : work->shown) { auto* o = s.Find(id); looks.push_back(o ? o->Get<MeshRenderer>() : nullptr); }
         auto broken = [&](MeshRenderer& r) { r.mesh.clear(); r.color = inside; r.roughness = 0.9f; r.castShadow = first->castShadow; r.outline = false; r.stencil = first->stencil; r.stencilValue = first->stencilValue; r.renderOrder = first->renderOrder; };
         d.meshes.resize(work->shown.size() + 1); if (d.meshes.back() && !s.Find(work->cut)) { auto* o = s.Create("Inside", owner); broken(*o->Add<MeshRenderer>()); work->cut = o->id; looks = {}; for (uint64_t id : work->shown) { auto* x = s.Find(id); looks.push_back(x ? x->Get<MeshRenderer>() : nullptr); } } auto* cut = s.Find(work->cut); looks.push_back(cut ? cut->Get<MeshRenderer>() : nullptr);
         for (size_t i = 0; i < looks.size(); i++) if (looks[i] && d.meshes[i]) looks[i]->carved = d.meshes[i]; if (d.set) first->carvedSet = d.set;
-        const Affine4 world = owner->World(); const Mat4 turn = owner->WorldRotation(); const Vec4 scale = owner->WorldScale(), place = world.Point(d.at), way = Dot(d.way, d.way) > 0 ? Normalize(world.m * d.way) : Vec4(); auto* shell = owner->Get<Collider>(); auto* body = owner->Get<Rigidbody>(); int n = 0;
+        const Affine4 world = owner->World(); const Mat4 turn = owner->WorldRotation(); const Vec4 scale = owner->WorldScale(), place = world.Point(d.at - work->offset), way = Dot(d.way, d.way) > 0 ? Normalize(world.m * d.way) : Vec4(); auto* shell = owner->Get<Collider>(); auto* body = owner->Get<Rigidbody>(); int n = 0;
         if (d.set) s.ForEach([&](GameObject& o) { if (auto* b = o.Get<Rigidbody>(); b && b->canRest && Length(o.WorldPosition() - place) < size * 3 + Length(o.WorldScale())) b->still = 0; });       // what lay on it may fall now
-        const std::string name = owner->name + " Debris";
+        const std::string name = owner->name + (d.fall ? " Part" : " Debris"); const float stay = d.fall ? fallenSeconds : debrisSeconds;
         for (auto& x : d.shards) {
-            n++; GameObject* top = nullptr; for (size_t i = 0; i < x.meshes.size(); i++) if (x.meshes[i]) {
-                auto* g = s.Create(name, top); auto* r = g->Add<MeshRenderer>(); if (i + 1 == x.meshes.size() || !looks[i]) broken(*r); else { static_cast<Drawable&>(*r) = static_cast<const Drawable&>(*looks[i]); r->mesh.clear(); r->castShadow = looks[i]->castShadow; r->outline = false; if (x.meshes[i]->verts[0].t.w == 0 && (!r->Look().texture.empty() || !r->Look().normalMap.empty())) { r->MakeUnique(); for (int k = 0; k < 4; k++) r->textureOffset[k] -= x.pivot[k] * (r->mapping == Surface::FitObject ? 1 : scale[k]) * r->textureSize; } }
-                r->carved = x.meshes[i]; if (!top) { top = g; r->carvedSet = x.set; } }
-            if (!top) continue; top->SetWorldScale(scale); top->SetWorldRotation(turn); top->SetWorldPosition(world.Point(x.pivot)); auto* c = top->Add<Collider>(); c->shape = Collider::Convex; if (shell) { c->friction = shell->friction; c->bounciness = shell->bounciness; c->layer = shell->layer; c->passes = shell->passes; }
-            auto* b = top->Add<Rigidbody>(); b->mass = std::clamp(10 * std::pow(x.volume, 0.75f), 0.05f, 100.0f); b->canRest = true; const Vec4 out = top->WorldPosition() - place; const Vec4 aside = out - way * Dot(out, way); const float far = Length(aside), luck = 0.8f + 0.4f * std::fabs(std::sin(n * 7.7f));
-            Vec4 v = way * (-force * luck) + (far > 1e-4f ? aside / far : Axis(1)) * (force * luck * (Dot(way, way) > 0 ? 0.3f : 1.0f)); if (force > 0.5f) { b->leaves = owner->id; b->leaving = std::min(1.2f * size / force, 0.8f); }      // back to where the hit came from, and out of the hole if (body) v += body->velocity; b->startVelocity = b->velocity = v;
-            for (int i = 0; i < 3; i++) b->startSpin.a[i == 0 ? XY : i == 1 ? XZ : YZ] = force * 30 * std::sin(n * 12.9898f + i * 78.233f); if (debrisSeconds > 0) s.After(debrisSeconds * (0.8f + 0.4f * std::fabs(std::sin(n * 4.1f))), nullptr, [&s, id = top->id] { if (auto* o = s.Find(id)) s.Destroy(*o); });
+            n++; auto inner = std::static_pointer_cast<Work>(x.work); std::vector<uint64_t> ids; GameObject* top = nullptr; for (size_t i = 0; i < x.meshes.size(); i++) { ids.push_back(0); if (!x.meshes[i]) continue;
+                auto* g = s.Create(name, top); auto* r = g->Add<MeshRenderer>(); if (i + 1 == x.meshes.size() || !looks[i]) broken(*r); else { static_cast<Drawable&>(*r) = static_cast<const Drawable&>(*looks[i]); r->mesh.clear(); r->castShadow = looks[i]->castShadow; r->outline = false; if (x.meshes[i]->verts[0].t.w == 0 && (!r->Look().texture.empty() || !r->Look().normalMap.empty())) { r->MakeUnique(); for (int k = 0; k < 4; k++) r->textureOffset[k] -= (x.pivot[k] - work->offset[k]) * (r->mapping == Surface::FitObject ? 1 : scale[k]) * r->textureSize; } }
+                r->carved = x.meshes[i]; ids.back() = g->id; if (!top) { top = g; r->carvedSet = x.set; } }
+            if (!top) continue; top->SetWorldScale(scale); top->SetWorldRotation(turn); top->SetWorldPosition(world.Point(x.pivot - work->offset)); auto* c = top->Add<Collider>(); c->shape = Collider::Convex; if (shell) { c->friction = shell->friction; c->bounciness = shell->bounciness; c->layer = shell->layer; c->passes = shell->passes; }
+            if (inner) {       // what fell can be shot at too
+                auto* more = top->Add<Carvable>(); more->size = size; more->depthW = depthW; more->breakSpeed = breakSpeed; more->debris = debris; more->force = force; more->debrisSeconds = debrisSeconds; more->inside = inside; more->most = most; more->falls = false; more->part = inner->part; more->whole = s.net ? s.net->NetIdOf(*owner) : 0;
+                inner->cut = ids.back(); ids.pop_back(); inner->shown = ids; more->work = inner; more->started = true; more->Start(s); }
+            auto* b = top->Add<Rigidbody>(); b->mass = std::clamp(10 * std::pow(x.volume, 0.75f), 0.05f, d.fall ? 2000.0f : 100.0f); b->canRest = true; const Vec4 out = top->WorldPosition() - place; const Vec4 aside = out - way * Dot(out, way); const float far = Length(aside), luck = 0.8f + 0.4f * std::fabs(std::sin(n * 7.7f));
+            Vec4 v = way * (-force * luck) + (far > 1e-4f ? aside / far : Axis(1)) * (force * luck * (Dot(way, way) > 0 ? 0.3f : 1.0f)); if (d.fall) { v = {}; b->leaves = owner->id; b->leaving = 1.5f; } else if (force > 0.5f) { b->leaves = owner->id; b->leaving = std::min(1.2f * size / force, 0.8f); }      // back to where the hit came from, and out of the hole if (body) v += body->velocity; b->startVelocity = b->velocity = v;
+            for (int i = 0; i < 3; i++) b->startSpin.a[i == 0 ? XY : i == 1 ? XZ : YZ] = (d.fall ? 12 : force * 30) * std::sin(n * 12.9898f + i * 78.233f); if (stay > 0) s.After(stay * (0.8f + 0.4f * std::fabs(std::sin(n * 4.1f))), nullptr, [&s, id = top->id] { if (auto* o = s.Find(id)) s.Destroy(*o); });
         }
-        if (!d.later) continue; Json a = Json::MakeArray(), v = Json::MakeObject(), p = Json::MakeArray(); for (int i = 0; i < 4; i++) p.arr.push_back(Json(place[i])); v.Set("v", p); a.arr.push_back(v); s.Fire(*owner, "carve", a);
+        if (!d.later && !d.fall) continue; Json a = Json::MakeArray(), v = Json::MakeObject(), p = Json::MakeArray(); for (int i = 0; i < 4; i++) p.arr.push_back(Json(place[i])); v.Set("v", p); a.arr.push_back(v); s.Fire(*owner, d.fall ? "collapse" : "carve", a);
     }
 }

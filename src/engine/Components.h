@@ -28,7 +28,7 @@ struct FullscreenEffect : Component {          // runs a fullscreen shader over 
 };
 
 struct Collider : Component {
-    enum { Hyperbox, Hypersphere, Terrain, Convex };   // Convex: exactly the shape of the object's mesh
+    enum { Hyperbox, Hypersphere, Terrain, Convex, Plane };   // Convex: exactly the shape of the object's mesh. Plane: endless, and solid on the whole side below it
     int shape = Hyperbox;
     Vec4 center;               // where its middle is, in the axes of the object and multiplied by its scale. Not for Terrain
     Vec4 Middle() const;       // the same place in the world

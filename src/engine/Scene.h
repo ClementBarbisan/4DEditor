@@ -102,10 +102,14 @@ struct Component {
     bool enabled = true;
     bool started = false;
     bool removed = false;                      // by GameObject::Remove, gone at the end of the frame
+    bool awoken = false, switchedOn = false; int order = 0, orderSeen = 0;      // Awake ran; OnEnable ran last, not OnDisable. order: see RunOrder.h
     virtual ~Component() = default;
     virtual const char* TypeName() const = 0;
     virtual void Reflect(Visitor&) {}
-    virtual void Start(Scene&) {}
+    virtual void Awake(Scene&) {}                                   // once, as soon as its object is there and active, even if the component is switched off. Every Awake runs before the first Start
+    virtual void OnEnable(Scene&) {}                                // each time it begins to run: after Awake, and when it or its object was switched on again
+    virtual void OnDisable(Scene&) {}                               // each time it stops: switched off, removed or destroyed, or the scene ends
+    virtual void Start(Scene&) {}                                   // once, before its first Update
     virtual void Update(Scene&, float /*dt*/) {}
     virtual void OnCollision(Scene&, GameObject& /*other*/) {}      // first contact
     virtual void OnCollisionEnd(Scene& s, GameObject& other) { OnCollisionExit(s, other); }      // contact ended
@@ -233,7 +237,13 @@ public:
     std::shared_ptr<class NetSession> net;     // the game with other machines, if any; kept when switching scenes
     std::string file;                          // the name that LoadScene knows this scene by, set by whoever loads it
     int loads = 0;                             // how many times Load ran
+    std::vector<std::vector<uint64_t>> lanes;  // for the editor: objects that share one bar on the W ruler. Kept with the scene
+    const std::vector<uint64_t>* LaneOf(uint64_t id) const; void MergeLanes(const std::vector<uint64_t>& ids); void SplitLane(uint64_t id); void LeaveLane(uint64_t id);      // MergeLanes: lanes that one of them is in join as a whole
     bool begun = false;                        // the first Update has come, so the player is there
+    bool awake = false;                        // the first Awake has run. From then on copies that SpawnPrefab makes wake up at once
+    void Wake(GameObject& o);                  // Awake and OnEnable of a new object and everything below it, if the scene runs
+    void SwitchOff();                          // OnDisable of what was switched off or destroyed
+    void End();                                // OnDisable of everything, before the scene is left
     std::function<void(Scene&)> arrived;       // called once, when the player is there and before anything starts
     bool tellEmpty = false; std::set<std::string> toldEmpty;       // the editor: say which references of components that start are not set, each only once
     // Events and timers for C++. Lua scripts share the events: event("name"):fire(...) there reaches On("name", ...) here, and the other way round.
@@ -267,6 +277,7 @@ public:
     GameObject* SpawnPrefab(const GameObject& original, const Vec4& position, const Mat4& rotation);
     // For a Ref<GameObject>, which may refer to an object or to a prefab. Null, with a warning, if it is empty.
     GameObject* SpawnPrefab(const GameObject* original, const Vec4& position); GameObject* SpawnPrefab(const GameObject* original, const Vec4& position, const Mat4& rotation);
+    GameObject* SpawnFile(const std::string& prefab, const Vec4& position, const Mat4* rotation);
     GameObject* Original(const std::string& prefab) const;            // what references to a prefab lead to; null if there is no such prefab
     const std::string* IsOriginal(const GameObject& o) const;         // its name, if o belongs to one
     void Destroy(GameObject& o);

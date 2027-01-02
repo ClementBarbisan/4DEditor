@@ -84,7 +84,7 @@ private:
     void ScenePanel(float dt); void GamePanel(); bool DrawGame(RenderTarget& t, Scene& s, int w, int h); void StatsOverlay(ImVec2 pos, ImVec2 size); void PreviewPanel(float dt);
     void FlyCamera(float dt); void ArrowCamera(float dt); void DropObjects(ImVec2 pos, ImVec2 size); void EndDrop(); void DrawGizmos(const Scene& s, const Camera4& cam, ImVec2 pos, ImVec2 size); void DrawColliders(const Scene& s, const Camera4& cam, ImVec2 pos, ImVec2 size, bool chosen); void Focus(); void Gizmo(const Camera4& cam, ImVec2 pos, ImVec2 size, bool hovered);
     void AxisWidget(const Camera4& cam, ImVec2 center, float r); void WRuler(ImVec2 pos, ImVec2 size);
-    struct RulerView { float range = 12, height = 0, scroll = 0, from = 0; int drag = 0; bool moved = false; uint64_t grabbed = 0, shown = 0; std::vector<std::pair<uint64_t, Vec4>> grabs; std::map<uint64_t, int> lanes; size_t count = 0; float packed = 0; int side = 0; float start[4] = {}; Vec4 part, scale, at; } wruler;       // drag: 1 the slice, 2 bars. height: in lines of text, 0 for the usual one. shown: the selected object that was scrolled to. side: the end of a bar that is dragged, -1 or 1; start: both ends and the range of Seen Whole before that, part: how much each axis of the object adds to its reach
+    struct RulerView { float range = 12, height = 0, scroll = 0, from = 0; int drag = 0; bool moved = false; uint64_t grabbed = 0, shown = 0; std::vector<std::pair<uint64_t, Vec4>> grabs; std::map<uint64_t, int> lanes; size_t count = 0; float packed = 0; int side = 0; float start[4] = {}; Vec4 part, scale, at; struct Grab { uint64_t id; float from, to; Vec4 part, scale, at; }; std::vector<Grab> parts; uint64_t dropped = 0; } wruler;       // drag: 1 the slice, 2 bars. height: in lines of text, 0 for the usual one. shown: the selected object that was scrolled to. side: the end of a bar that is dragged, -1 or 1; start: both ends and the range of Seen Whole before that, part: how much each axis of the object adds to its reach
     void Icons(const Camera4& cam, ImVec2 pos, ImVec2 size); void Pick(const Camera4& cam, ImVec2 pos, ImVec2 size); uint64_t ObjectAt(const Camera4& cam, ImVec2 pos, ImVec2 size, bool icons) const;
     Camera4 SceneCamera() const; float ShaderTime() const;
 
@@ -128,9 +128,9 @@ private:
     AnimationClip* EditClip(); void CommitAnimation(); void SwapAnimation(Step& s); void SetKey(const std::string& object, const AnimatedField& f, const AnimatedField* before);
     AnimationView anim; std::vector<Original> originals; std::map<std::string, AnimatedField> seen; std::string animationDirty, animationBefore; bool animationFocused = false; char newAnimationName[64] = "";
 
-    // StatesPanel.cpp, LayersPanel.cpp
+    // StatesPanel.cpp, LayersPanel.cpp, OrderPanel.cpp
     struct StatesState { std::string name, state, from, link; uint64_t object = 0; int way = -1; bool any = false, linking = false, fit = true; float zoom = 1, menuX = 0, menuY = 0; ImVec2 pan, last; char fresh[64] = ""; } statesView; std::string statesDirty, statesBefore; bool statesFocused = false;
-    void StatesPanel(); void OpenStates(const std::string& name); StateMachine* EditStates(); void CommitStates(); void SwapStates(Step& s); bool layersOpen = false; void LayersWindow(); std::vector<std::string> TagNames() const; bool TagAndLayer(GameObject& o, const std::vector<GameObject*>& others); std::vector<std::string> LayerNames() const;
+    void StatesPanel(); void OpenStates(const std::string& name); StateMachine* EditStates(); void CommitStates(); void SwapStates(Step& s); bool layersOpen = false; void LayersWindow(); bool orderOpen = false; void OrderWindow(); std::vector<std::string> TagNames() const; bool TagAndLayer(GameObject& o, const std::vector<GameObject*>& others); std::vector<std::string> LayerNames() const;
 
     // ScriptPanel.cpp
     struct OpenScript;

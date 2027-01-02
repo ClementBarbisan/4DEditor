@@ -10,13 +10,18 @@
 struct GameObject; class Scene;
 struct Station { float w, s, a, dw, ds, da; };   // place along W, scale and turn there, and how fast they change
 // Remembers how each vertex of a built model came from its 3D points, so that the 4D shape can follow the bones.
-struct ModelRig {
+struct ModelRig : std::enable_shared_from_this<ModelRig> {
     struct Corner { Vec4 p, n; Skeleton::Weight weight; Vec4 core; float reach = 1; }; struct From { uint32_t station, corner; };
     std::vector<Station> stations; std::vector<Corner> corners; std::vector<From> verts, edges; uint32_t surface = 0;    // surface: that many corners lie on the model, others close its ends or draw its outline
     float thickness = 1; bool body = false;    // body: shrinks towards the cores, see Model
     // One list of matrices for the whole model, or one per station when the movement travels along W.
     void Apply(const std::vector<std::vector<Affine4>>& joints, Mesh4D& out) const;
+    // The same, but leaves the vertices to the graphics card, see Mesh4D::bend. Only finds out how large the shape becomes: at least as large as it is. False if that is not possible.
+    bool Later(std::vector<std::vector<Affine4>>& joints, Mesh4D& out) const;
+    struct Extent { std::vector<Vec4> low, high, sum; Vec4 all; float ana = 0; bool turned = false; };      // for each joint: the box around its points, and what they add up to (w: how many)
+    mutable std::shared_ptr<const Extent> extent; mutable std::shared_ptr<void> loaded;        // loaded: what a renderer keeps
 };
+struct ModelBend : Mesh4D::Bend { std::shared_ptr<const ModelRig> rig; std::vector<std::vector<Affine4>> joints; std::vector<Vec4> centers; void Now(Mesh4D& m) const override; };
 struct Model {
     // Along W it shrinks towards its middle like a hypersphere, evenly to a point, or not at all. A Body keeps its size and place: every
     // limb gets thinner around its own middle, and thin ones end sooner.

@@ -112,6 +112,8 @@ int Rename::PatchFile(const std::string& file, std::string& text) {
             bool own = false; for (auto& m : Models::List()) if (auto* f = Models::Find(m)) own |= f->skeleton.Find(c->str) != nullptr;      // an animation of a model goes before one of the project
             if (own) notes.push_back("\"" + c->str + "\" in " + fs::u8path(file).filename().u8string() + ", which is also an animation of a 3D model"); else { c->str = v; n++; }
         }
+    } else if (end == ".json" && fs::u8path(file).filename() == "order.json") {       // see RunOrder.h
+        if (Json* o = Get(j, "order")) for (auto& [name, number] : o->obj) n += Map(Script, name);
     } else if (end == ".json") {         // the scenes of a build
         const std::string root = Assets::Root() + "/"; auto put = [&](Json& v) { if (v.type != Json::String) return; const std::string old = root + v.str, now = newPath.empty() ? old : MapPath(old); if (Same(old, path) || (folder && Below(old, path))) n++; v.str = now.substr(root.size()); };
         if (Json* s = Get(j, "scenes")) for (auto& v : s->arr) put(v); if (Json* s = Get(j, "start")) put(*s);
@@ -121,7 +123,7 @@ int Rename::PatchFile(const std::string& file, std::string& text) {
 std::vector<std::string> Rename::Files() const {
     std::vector<std::string> r; std::error_code ec; static const std::set<std::string> ends = { ".scene4d", ".prefab4d", ".mat4d", ".model4d", ".graph4d", ".states4d", ".hlsl" };
     for (fs::recursive_directory_iterator it(fs::u8path(Assets::Root()), ec), end; !ec && it != end; it.increment(ec)) if (const std::string p = it->path().generic_u8string(); ends.count(EndingOf(p))) r.push_back(p);
-    const std::string build = fs::u8path(Assets::Root()).parent_path().generic_u8string() + "/build_settings.json"; if (IsFile(build)) r.push_back(build); std::sort(r.begin(), r.end()); return r;
+    const std::string build = fs::u8path(Assets::Root()).parent_path().generic_u8string() + "/build_settings.json"; if (IsFile(build)) r.push_back(build); if (const std::string order = Assets::Root() + "/order.json"; IsFile(order)) r.push_back(order); std::sort(r.begin(), r.end()); return r;
 }
 
 // ---------------------------------------------------------------- looking and renaming

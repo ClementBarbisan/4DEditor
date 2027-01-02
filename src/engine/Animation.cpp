@@ -230,7 +230,7 @@ void PoseModels(Scene& scene) {
                     }
                 }
                 if (!r->posed || r->posedFrom != rest) { r->posed = std::make_shared<Mesh4D>(); auto& q = *r->posed; q.name = rest->name; q.verts = rest->verts; q.tets = rest->tets; q.edges = rest->edges; q.closed = rest->closed; q.rest = rest; r->posedFrom = rest; }
-                rig->Apply(joints, *r->posed); r->posedKey = p->key;
+                if (!BendOnCard || !rig->Later(joints, *r->posed)) rig->Apply(joints, *r->posed); r->posedKey = p->key;
             }
         }
         for (auto& c : o.children) visit(*c, p);

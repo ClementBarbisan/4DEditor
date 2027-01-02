@@ -2,6 +2,7 @@
 #include <windows.h>
 #include "editor/ModelImport.h"
 #include "engine/Layers.h"
+#include "engine/RunOrder.h"
 #include "editor/Editor.h"
 #include "engine/Net.h"
 #include "engine/App.h"
@@ -243,7 +244,7 @@ static int Run(const std::vector<std::string>& args) {
     if (sim || automated) { Input::Simulate(keys); Input::SimulateMouse(mx, my); }
     Editor editor; Game game; ProjectWindow choose; choose.home = home; bool ready = isGame;
     auto begin = [&](const std::string& folder) { ready = true; if (!automated) Projects::Remember(home, folder); editor.Init(&renderer, folder, home, st); };
-    if (isGame) { game.folder = (exeDir / "scenes").u8string(); game.start = startScene; Assets::SetRoot(exeDir.u8string()); Actions::LoadProject(); Layers::LoadProject(); if (!automated) Actions::SetUserFile(Actions::UserFile(title)); Results::SetFolder(exeDir.generic_u8string() + "/Results", Results::DocumentsFolder(title)); Saves::SetFolder(automated ? exeDir.generic_u8string() + "/Saves" : Saves::GameFolder(title));
+    if (isGame) { game.folder = (exeDir / "scenes").u8string(); game.start = startScene; Assets::SetRoot(exeDir.u8string()); Actions::LoadProject(); Layers::LoadProject(); RunOrder::LoadProject(); if (!automated) Actions::SetUserFile(Actions::UserFile(title)); Results::SetFolder(exeDir.generic_u8string() + "/Results", Results::DocumentsFolder(title)); Saves::SetFolder(automated ? exeDir.generic_u8string() + "/Saves" : Saves::GameFolder(title));
         if (std::string e; (st.vr || st.vrSimulated) && !VRSession::Start(g_dev.Get(), g_ctx.Get(), st.vrSimulated, e)) LOG_ERROR("VR could not start, the game runs in its window: %s", e.c_str());
         if (std::string e, dll = (exeDir / "Scripts.dll").u8string(); fs::exists(exeDir / "Scripts.dll", ec) && !CppScripts::Load(dll, e)) return Fatal(("The scripts of this game could not be loaded: " + e).c_str());
         if (!game.Load(startScene)) return Fatal("The first scene is missing or damaged.");

@@ -2,6 +2,7 @@
 #include "Assets.h"
 #include "Components.h"
 #include "Scene.h"
+#include "RunOrder.h"
 #include "Sound.h"
 #include "CustomShader.h"
 #include "Log.h"
@@ -227,7 +228,21 @@ static bool Flush(std::vector<std::unique_ptr<GameObject>>& list) {
     for (auto& o : list) { auto& c = o->components; if (std::any_of(c.begin(), c.end(), [](auto& x) { return x->removed; })) c.erase(std::remove_if(c.begin(), c.end(), [](auto& x) { return x->removed; }), c.end()); removed |= Flush(o->children); }
     return removed;
 }
-void Scene::FlushDestroyed() { if (Flush(roots)) indexStale = true; }
+void Scene::FlushDestroyed() { SwitchOff(); if (Flush(roots)) indexStale = true; }
+static void Each(const std::vector<std::unique_ptr<GameObject>>& list, bool on, const std::function<void(Component&, bool)>& f) { for (auto& o : list) { const bool a = on && o->active && !o->destroyed; for (auto& c : o->components) f(*c, a); Each(o->children, a, f); } }
+void Scene::SwitchOff() {
+    if (!awake) return; std::vector<Component*> off; Each(roots, true, [&](Component& c, bool on) { if (c.switchedOn && !(on && c.enabled && !c.removed)) off.push_back(&c); });
+    RunOrder::Sort(off); for (auto* c : off) { c->switchedOn = false; c->OnDisable(*this); }
+}
+void Scene::End() {
+    if (!awake) return; awake = false; MakeCurrent(); std::vector<Component*> all; Each(roots, true, [&](Component& c, bool) { if (c.switchedOn) all.push_back(&c); });
+    RunOrder::Sort(all); for (auto* c : all) { c->switchedOn = false; c->OnDisable(*this); }
+}
+void Scene::Wake(GameObject& o) {
+    if (!awake || o.destroyed || !o.IsActiveInHierarchy()) return; std::vector<Component*> all; std::function<void(GameObject&)> add = [&](GameObject& x) { if (!x.active || x.destroyed) return; for (auto& c : x.components) all.push_back(c.get()); for (auto& k : x.children) add(*k); }; add(o);
+    RunOrder::Sort(all); for (auto* c : all) if (!c->awoken && !c->removed) { c->awoken = true; c->Awake(*this); }
+    for (auto* c : all) if (!c->switchedOn && c->enabled && !c->removed && !c->owner->destroyed && c->owner->IsActiveInHierarchy()) { c->switchedOn = true; c->OnEnable(*this); }
+}
 
 GameObject* Scene::FindNear(const GameObject& from, const std::string& name) const {
     std::function<GameObject*(const GameObject&)> below = [&](const GameObject& o) -> GameObject* { for (auto& c : o.children) if (!c->destroyed && c->name == name && c.get() != &from) return c.get(); for (auto& c : o.children) if (auto* r = below(*c)) return r; return nullptr; };
@@ -266,9 +281,14 @@ void Scene::Update(float real) {
     hud.clear(); labels.clear(); gizmos.erase(std::remove_if(gizmos.begin(), gizmos.end(), [&](GizmoLine& g) { g.left -= dt; return g.left <= 0 && (dt > 0 || g.left == 0); }), gizmos.end());
     if (!begun) { begun = true; StartSpot::Begin(*this); }
     const auto session = net; if (session) session->Begin(*this, real); if (arrived) { const auto f = std::move(arrived); arrived = nullptr; f(*this); }
-    std::vector<Component*> live;
-    ForEach([&](GameObject& o) { if (o.IsActiveInHierarchy()) for (auto& c : o.components) if (c->enabled) live.push_back(c.get()); });
-    std::vector<Component*> fresh; for (auto* c : live) if (!c->started) { c->started = true; c->Start(*this); if (tellEmpty) fresh.push_back(c); }
+    std::vector<Component*> live, asleep; awake = true;
+    for (int round = 0; round < 10; round++) {          // Awake can switch on other objects, which wake up in the same frame
+        live.clear(); asleep.clear(); Each(roots, true, [&](Component& c, bool on) { if (!on || c.removed) return; if (c.enabled) live.push_back(&c); if (!c.awoken) asleep.push_back(&c); });
+        if (asleep.empty()) break; RunOrder::Sort(asleep); for (auto* c : asleep) if (!c->awoken && !c->owner->destroyed && !c->removed) { c->awoken = true; c->Awake(*this); }
+    }
+    RunOrder::Sort(live); auto runs = [](Component* c) { return c->enabled && !c->removed && !c->owner->destroyed && c->owner->IsActiveInHierarchy(); };
+    for (auto* c : live) if (!c->switchedOn && runs(c)) { c->switchedOn = true; c->OnEnable(*this); }
+    std::vector<Component*> fresh; for (auto* c : live) if (!c->started && runs(c)) { c->started = true; c->Start(*this); if (tellEmpty) fresh.push_back(c); }
     for (auto* c : fresh) if (!c->owner->destroyed && !c->removed) {          // now, as Start often finds them
         EmptyRefs v; c->Reflect(v); for (auto& [field, never] : v.found) if (toldEmpty.insert(std::string(c->TypeName()) + "/" + field + "/" + c->owner->name).second) LOG_WARN("%s on '%s': %s %s", c->TypeName(), c->owner->name.c_str(), field.c_str(), never ? "is not set" : "refers to something that is not there");
     }
@@ -346,18 +366,19 @@ std::unique_ptr<GameObject> Scene::ReadObject(const Json& j, bool keepIds) {
     return o;
 }
 
-GameObject* Scene::SpawnPrefab(const std::string& prefab, const Vec4& position) {
+GameObject* Scene::SpawnFile(const std::string& prefab, const Vec4& position, const Mat4* rotation) {
     std::string text, error; Json j; if (!Assets::SafeName(prefab) || !ReadTextFile(Assets::Root() + "/prefabs/" + prefab + ".prefab4d", text) || !Json::Parse(text, j, error)) { LOG_ERROR("There is no prefab named '%s'", prefab.c_str()); return nullptr; }
-    auto* o = Instantiate(j); o->SetWorldPosition(position); return o;
+    auto* o = Instantiate(j); o->SetWorldPosition(position); if (rotation) o->SetWorldRotation(*rotation); Wake(*o); return o;
 }
-GameObject* Scene::SpawnPrefab(const std::string& prefab, const Vec4& position, const Mat4& rotation) { auto* o = SpawnPrefab(prefab, position); if (o) o->SetWorldRotation(rotation); return o; }
+GameObject* Scene::SpawnPrefab(const std::string& prefab, const Vec4& position) { return SpawnFile(prefab, position, nullptr); }
+GameObject* Scene::SpawnPrefab(const std::string& prefab, const Vec4& position, const Mat4& rotation) { return SpawnFile(prefab, position, &rotation); }
 GameObject* Prefab::Spawn(Scene& s, const Vec4& position) const { return name.empty() ? nullptr : s.SpawnPrefab(name, position); }
 GameObject* Prefab::Spawn(Scene& s, const Vec4& position, const Mat4& rotation) const { return name.empty() ? nullptr : s.SpawnPrefab(name, position, rotation); }
 GameObject* Scene::SpawnPrefab(const GameObject* original, const Vec4& position) { if (original) return SpawnPrefab(*original, position); LOG_WARN("SpawnPrefab: nothing is chosen, so there is nothing to copy"); return nullptr; }
 GameObject* Scene::SpawnPrefab(const GameObject* original, const Vec4& position, const Mat4& rotation) { if (original) return SpawnPrefab(*original, position, rotation); LOG_WARN("SpawnPrefab: nothing is chosen, so there is nothing to copy"); return nullptr; }
 GameObject* Scene::SpawnPrefab(const GameObject& original, const Vec4& position) { return SpawnPrefab(original, position, original.WorldRotation()); }
 GameObject* Scene::SpawnPrefab(const GameObject& original, const Vec4& position, const Mat4& rotation) {
-    const Vec4 size = original.WorldScale(); Json j = SaveObject(original); auto* o = Instantiate(j); o->active = true; o->transform.position = position; o->transform.rotation = Orthonormalize(rotation); o->transform.scale = size; return o;
+    const Vec4 size = original.WorldScale(); Json j = SaveObject(original); auto* o = Instantiate(j); o->active = true; o->transform.position = position; o->transform.rotation = Orthonormalize(rotation); o->transform.scale = size; Wake(*o); return o;
 }
 
 // ---------------------------------------------------------------- events and timers of C++ components
@@ -417,10 +438,19 @@ Json Scene::Save() const {
     Json objs = Json::MakeArray();
     for (auto& o : roots) if (!o->destroyed) objs.arr.push_back(SaveObject(*o));
     j.Set("objects", std::move(objs));
+    Json shared = Json::MakeArray(); for (auto& l : lanes) { Json one = Json::MakeArray(); for (auto id : l) if (auto* o = Find(id); o && !o->destroyed) one.arr.push_back((double)id); if (one.arr.size() > 1) shared.arr.push_back(std::move(one)); } if (!shared.arr.empty()) j.Set("lanes", std::move(shared));
     return j;
 }
 
-void Scene::Clear() { gizmos.clear(); Audio::Hold(this, false); Audio::StopScene(this, true, 0.05f); paused = false; speed = 1; clock = 0; native.events.clear(); native.timers.clear(); begun = false; roots.clear(); originals.clear(); index.clear(); indexStale = true; scripts.reset(); inputs.reset(); env = {}; name = "Untitled"; nextId = firstMade = 1; time = 0; score = 0; globals.clear(); nextScene.clear(); hud.clear(); const float width = ui.width, pixels = ui.pixels; ui = {}; ui.width = width; ui.pixels = pixels; }
+const std::vector<uint64_t>* Scene::LaneOf(uint64_t id) const { for (auto& l : lanes) if (std::find(l.begin(), l.end(), id) != l.end()) return &l; return nullptr; }
+void Scene::MergeLanes(const std::vector<uint64_t>& ids) {
+    std::vector<uint64_t> all; auto add = [&](uint64_t id) { if (Find(id) && std::find(all.begin(), all.end(), id) == all.end()) all.push_back(id); };
+    for (auto id : ids) { if (auto* l = LaneOf(id)) { const auto whole = *l; SplitLane(id); for (auto x : whole) add(x); } add(id); } if (all.size() > 1) lanes.push_back(std::move(all));
+}
+void Scene::SplitLane(uint64_t id) { lanes.erase(std::remove_if(lanes.begin(), lanes.end(), [&](auto& l) { return std::find(l.begin(), l.end(), id) != l.end(); }), lanes.end()); }
+void Scene::LeaveLane(uint64_t id) { for (auto& l : lanes) l.erase(std::remove(l.begin(), l.end(), id), l.end()); lanes.erase(std::remove_if(lanes.begin(), lanes.end(), [](auto& l) { return l.size() < 2; }), lanes.end()); }
+
+void Scene::Clear() { End(); lanes.clear(); gizmos.clear(); Audio::Hold(this, false); Audio::StopScene(this, true, 0.05f); paused = false; speed = 1; clock = 0; native.events.clear(); native.timers.clear(); begun = false; roots.clear(); originals.clear(); index.clear(); indexStale = true; scripts.reset(); inputs.reset(); env = {}; name = "Untitled"; nextId = firstMade = 1; time = 0; score = 0; globals.clear(); nextScene.clear(); hud.clear(); const float width = ui.width, pixels = ui.pixels; ui = {}; ui.width = width; ui.pixels = pixels; }
 
 void Scene::Load(const Json& j) {
     Clear();
@@ -429,11 +459,12 @@ void Scene::Load(const Json& j) {
     if (auto* os = j.Find("objects")) for (auto& o : os->arr) roots.push_back(ReadObject(o, true));
     References::Each(const_cast<Json&>(j), true, [&](Json& ref) { nextId = std::max(nextId, References::Id(ref) + 1); });       // the number of an object that was deleted is not given to another one, which something would then refer to
     indexStale = true; firstMade = nextId; loads++;
+    if (auto* ls = j.Find("lanes")) for (auto& l : ls->arr) { std::vector<uint64_t> ids; for (auto& id : l.arr) if (id.num >= 1) ids.push_back((uint64_t)id.num); MergeLanes(ids); }
 }
 
 void Scene::LoadScene(const std::string& n) { if (!net || !net->Redirect(*this, n)) nextScene = n; }
 void Scene::SwitchTo(const Json& j) {
-    int keepScore = score; auto keepGlobals = std::move(globals);
+    End(); int keepScore = score; auto keepGlobals = std::move(globals);
     Load(j);
     score = keepScore; globals = std::move(keepGlobals);
 }

@@ -43,7 +43,7 @@ std::vector<UIRadar::Mark> UIRadar::Marks(const Scene& s) const {
     Vec4 up = Dot(s.env.gravity, s.env.gravity) > 1e-6f ? Normalize(-s.env.gravity) : Axis(1), ana = view.basis.Col(3); if (Dot(up - view.basis.Col(1), up - view.basis.Col(1)) > 3.9f) up = view.basis.Col(1);
     Vec4 ahead4 = view.basis.Col(2); ahead4 -= up * Dot(ahead4, up); ahead4 -= ana * Dot(ahead4, ana); if (Dot(ahead4, ahead4) < 1e-4f) ahead4 = view.basis.Col(1) - up * Dot(view.basis.Col(1), up); if (Dot(ahead4, ahead4) < 1e-6f) return r; ahead4 = Normalize(ahead4); const Vec4 right = view.basis.Col(0);
     s.ForEach([&](GameObject& o) {
-        auto* c = o.Get<Collider>(); if (!c || !c->enabled || c->shape == Collider::Terrain || !o.IsActiveInHierarchy() || (!layers.empty() && !Collider::Listed(layers, c->layer))) return;
+        auto* c = o.Get<Collider>(); if (!c || !c->enabled || c->shape == Collider::Terrain || c->shape == Collider::Plane || !o.IsActiveInHierarchy() || (!layers.empty() && !Collider::Listed(layers, c->layer))) return;
         const Affine4 at = o.World(); const Vec4 d = c->Middle() - view.pos; Vec4 half = c->size / 2; auto* m = o.Get<MeshRenderer>(); if (c->shape == Collider::Convex && m) if (auto* mesh = GetMesh(m->mesh)) half = mesh->halfExtent * c->size;
         auto reach = [&](const Vec4& n) { float e = 0, big = 0; for (int i = 0; i < 4; i++) { e += std::fabs(half[i] * Dot(at.m.Col(i), n)); big = std::max(big, Length(at.m.Col(i))); } return c->shape == Collider::Hypersphere ? c->radius * big : e; };
         const float w = Dot(d, ana), f = Dot(d, ahead4), rw = reach(ana), rf = reach(ahead4); Mark k{ w - rw, w + rw, f - rf, f + rf, 1, m ? m->Look().color : Vec4(0.8f, 0.8f, 0.85f, 1), &o, &o == me || o.IsDescendantOf(me) };
@@ -56,7 +56,7 @@ std::vector<UIRadar::Mark> UIRadar::Marks(const Scene& s) const {
 }
 
 float UI::Value(const Scene& s, const std::string& n, float otherwise) { if (n == "score") return (float)s.score; if (n == "time") return s.time; auto it = s.globals.find(n); return it == s.globals.end() ? otherwise : it->second; }
-void UI::SetValue(Scene& s, const std::string& n, float v) { if (n == "score") s.score = (int)std::lround(v); else if (!n.empty()) s.globals[n] = v; if (n == "volume") Audio::SetVolume(v); }      // so that a slider for it needs no script
+void UI::SetValue(Scene& s, const std::string& n, float v) { if (n == "score") s.score = (int)std::lround(v); else if (!n.empty()) s.globals[n] = v; if (n == "volume") Audio::SetVolume(v); else if (n.size() > 7 && !n.compare(n.size() - 7, 7, "_volume")) if (const int g = FindSoundGroup(n.substr(0, n.size() - 7)); g >= 0) Audio::SetGroupVolume(g, v); }      // so that a slider for it needs no script
 float UIBar::Fraction(const Scene& s) const { const float f = (value.empty() ? amount : UI::Value(s, value, amount)) / std::max(max, 1e-6f); return std::isfinite(f) ? std::clamp(f, 0.0f, 1.0f) : 0; }
 float UISlider::Now(const Scene& s) const { return std::clamp(UI::Value(s, value, start), std::min(min, max), std::max(min, max)); }
 bool UIToggle::Now(const Scene& s) const { return UI::Value(s, value, start) != 0; }

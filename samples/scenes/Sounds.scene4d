@@ -223,6 +223,7 @@
      "type": "AudioSource",
      "enabled": true,
      "Sound": "Music",
+     "Group": "Music",
      "Volume": 0.35,
      "Loop": true,
      "In The World": false
