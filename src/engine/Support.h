@@ -55,9 +55,9 @@ struct Support {
         std::vector<int> root(cells.size()); std::iota(root.begin(), root.end(), 0); auto top = [&](int i) { while (root[i] != i) i = root[i] = root[root[i]]; return i; }; std::vector<char> on(cells.size()); for (size_t i = 0; i < cells.size(); i++) on[i] = Holds((int)i) && cells[i].ground;
         for (int y = 0; y < count; y++) { for (auto [a, b] : tied[y]) { a = top(a); b = top(b); if (a != b) { root[a] = b; on[b] |= on[a]; } } for (int i : in[y]) if (on[top(i)]) r[(size_t)y * slabs + (slabs > 1 ? cells[i].at[3] : 0)] += cells[i].now; } return r;
     }
-    // ground: for each cell, whether it touches what the model stands on. False: it stands on nothing, so nothing can fall.
+    // ground: for each cell, whether it touches something solid: 2, if that is below it, else 1. What is only beside it does not carry it, unless there is nothing below at all, as for a beam between two walls. False: it stands on nothing, so nothing can fall.
     bool Start(const std::vector<char>& ground) {
-        bool any = false; for (size_t i = 0; i < cells.size(); i++) any |= cells[i].ground = ground[i] != 0; if (!any) for (auto& c : cells) any |= c.ground = c.at[foot] == (footLow ? 0 : n[foot] - 1);         // it hovers: then it stands on its lowest part
+        bool any = false; const char least = std::count(ground.begin(), ground.end(), 2) > 0 ? 2 : 1; for (size_t i = 0; i < cells.size(); i++) any |= cells[i].ground = ground[i] >= least; if (!any) for (auto& c : cells) any |= c.ground = c.at[foot] == (footLow ? 0 : n[foot] - 1);         // it hovers: then it stands on its lowest part
         if (!any) return false;
         std::vector<std::vector<int>> loose; std::vector<double> now; for (auto& c : cells) { now.push_back(c.now); c.now = c.whole; } Groups([&](const std::vector<int>& g) { bool on = false; for (int i : g) on |= cells[i].ground; if (!on) loose.push_back(g); });
         // Loose bits of the model hang on what is nearest to them.

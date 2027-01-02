@@ -60,6 +60,9 @@ Shown in the Inspector while nothing is selected.
 | **Fog Density** | Number, 0 to 0.5 | 0.006 | How quickly distant things fade into the sky. 0: no fog. |
 | **Gravity** | vec4 | 0, -9.81, 0, 0 | Acceleration of falling bodies along each axis, W included. |
 | **Passthrough** | On or off | Off | In a headset: shows the real room in place of the sky. |
+| **Limit W** | On or off | Off | Players and all bodies with a moving Rigidbody stay between Lowest W and Highest W. The W ruler shows both as lines that can be dragged. |
+| **Lowest W** | Number | -2 | With Limit W: no further in the kata direction than this. What counts is the middle of an object. |
+| **Highest W** | Number | 2 | With Limit W: no further in the ana direction than this. |
 
 ### Look of a surface
 

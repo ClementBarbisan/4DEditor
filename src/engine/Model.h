@@ -37,11 +37,12 @@ struct Model {
     // of the hull for collisions. All places are those in the whole model. pivot is the one that becomes the middle; bone: the one it goes with.
     std::vector<Vertex4> solid; std::vector<uint32_t> solidTets; std::vector<Vec4> shell; Vec4 pivot; int bone = -1;
     int steps = 0;                             // in how many steps a round shape goes along W; 0: by the size of the model. Not saved.
+    struct Corner { Vec4 p, core; float reach; }; void Along(const std::vector<Corner>& part, std::vector<ConvexPiece>& out) const;      // for a Body without a twist: what a convex part of it is in 4D, in convex pieces
     std::vector<std::vector<Station>> Stations() const; static Vec4 Lift(const Station& s, const Vec4& p, const Vec4& core, float reach);      // how Build brings a 3D point into 4D
     Vec4 low, high;
     Skeleton skeleton; std::vector<Skeleton::Weight> weights;    // per point; empty for models that cannot move
 
-    void Measure(); void FindCores(); std::vector<float> Reaches() const;     // how far along W the body goes at each point; 1: the whole thickness
+    void Measure(); void FindCores(); void Divide(); std::vector<float> Reaches() const;     // how far along W the body goes at each point; 1: the whole thickness
     Vec4 GridPoint(int i, int j, int k) const;
     Json Save() const; bool Load(const Json& j, std::string& error);
     Mesh4D Build(int material = -1, ModelRig* rig = nullptr) const;     // -1: everything

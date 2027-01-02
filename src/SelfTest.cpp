@@ -1618,6 +1618,9 @@ static void TestCollapse() {
     {   Scene s; auto* c = gate(s, true); Physics4D ph; run(s, ph, 1); int heard = 0; s.On(*c->owner, "collapse", nullptr, [&](const Json&) { heard++; }); shoot(s, c, 0, 5.4f); Check(parts(s).empty() && !heard, "a hole in the beam: it stands"); RayHit h; Check(Raycast(s, { 2.5f, 5.3f, -9, 0 }, Axis(2), 50, h) && h.object == c->owner, "and is solid");
         shoot(s, c, -2.4f, 1.5f); Check(parts(s).empty(), "nor does it without one leg"); shoot(s, c, 2.4f, 1.5f); const size_t n = parts(s).size(); Check(n > 0 && heard == 1, "without both legs it falls", (double)n, 3); Check(!Raycast(s, { -1.5f, 9, 0, 0 }, -Axis(1), 8, h, 0, [&] { QueryFilter f; for (auto* p : parts(s)) f.ignore.push_back(p); return f; }()), "what fell is not solid there any more");
         float high = -99; for (auto* p : parts(s)) high = std::max(high, p->WorldPosition().y); run(s, ph, 300); float now = -99, low = 99; for (auto* p : parts(s)) { now = std::max(now, p->WorldPosition().y); low = std::min(low, p->WorldPosition().y); } Check(now < high - 1.5f && low > 0, "down to the floor", now, high - 2.5); Check(Raycast(s, { -2.4f, 0.4f, -9, 0 }, Axis(2), 50, h), "the stump of the leg still stands"); }
+    for (int kind = 0; kind < 3; kind++) {       // a wall that it touches, at its side or at its end along W, does not hold it up. Only when nothing at all is below
+        Scene s; auto* c = gate(s, kind < 2); auto wall = [&](Vec4 at, Vec4 size) { auto* o = s.Create("Wall"); o->transform.position = at; o->transform.scale = size; o->Add<Collider>(); }; if (kind != 1) wall({ 3.9f, 5, 0, 0 }, { 2, 10, 10, 10 }); if (kind == 1) wall({ 0, 5, 0, 1.4f }, { 20, 10, 20, 2 }); if (kind == 2) wall({ -3.9f, 5, 0, 0 }, { 2, 10, 10, 10 });
+        Physics4D ph; run(s, ph, 1); shoot(s, c, -2.4f, 1.5f); shoot(s, c, 2.4f, 1.5f); Check(parts(s).empty() == (kind == 2), kind == 0 ? "a wall beside it does not hold it" : kind == 1 ? "nor one at its end along W" : "between two walls, with nothing below, they do", (double)parts(s).size()); }
     for (int kind = 0; kind < 3; kind++) {       // nothing below it, without gravity, or switched off
         Scene s; auto* c = gate(s, kind != 0); if (kind == 1) s.env.gravity = {}; if (kind == 2) c->falls = false; Physics4D ph; run(s, ph, 1); shoot(s, c, -2.4f, 1.5f); shoot(s, c, 2.4f, 1.5f); Check(parts(s).empty() == (kind > 0) && c->Holes() >= 3, kind == 0 ? "what hovers stands on its lowest part" : kind == 1 ? "without gravity nothing falls" : "and when it is switched off"); }
     {   Scene s; auto* c = gate(s, true); c->fallenSeconds = 1; Physics4D ph; run(s, ph, 1); shoot(s, c, -2.4f, 1.5f); shoot(s, c, 2.4f, 1.5f); Check(!parts(s).empty(), "without both legs"); run(s, ph, 90); Check(parts(s).empty(), "and the parts go after a while", (double)parts(s).size(), 0); }
@@ -1998,12 +2001,39 @@ static void TestTerrains() {
     Assets::SetRoot(before); fs::remove_all(fs::u8path(root), ec);
 }
 
-static void TestUnseen() {       // TEMPORARY
-    Assets::SetRoot(getenv("WALLS")); for (const char* name : { "Building_1", "Building_2", "Building_3", "Golem_2", "Wall_1-textured", "Monolith_1-textured", "Rumble_2", "Scrap_3-textured", "Mannequin" }) {
-        const Mesh4D* m = GetMesh(name); if (!m) continue; const auto tree = MakeTree(*m); Mesh4D seen = *m; seen.tree = tree; Scene s; auto* o = s.Create("M"); o->Add<MeshRenderer>()->mesh = name; o->Add<Collider>()->shape = Collider::Convex; std::mt19937 rng(5); std::uniform_real_distribution<float> u(-1, 1); const Vec4 half = m->halfExtent;
-        printf("%s half %.2f %.2f %.2f W %.2f, parts %d\n  W: seen / collider / collider only / seen only / mean gap\n", name, half.x, half.y, half.z, half.w, (int)m->pieces.size());
-        for (int k = 0; k <= 11; k++) { const float w = 0.03f * k; int v = 0, c = 0, more = 0, less = 0; double gap = 0; for (int i = 0; i < 400; i++) { Vec4 to(u(rng) * half.x, u(rng) * half.y, u(rng) * half.z, w), from(u(rng), u(rng), u(rng), 0); from = Normalize(from) * 3; from.w = w; const Vec4 way = Normalize(to - from); float l = 9; Vec4 n; RayHit h; const bool a = MeetsMesh(seen, from, way, l, n), b = Raycast(s, from, way, 9, h, 0.001f); v += a; c += b; more += b && !a; less += a && !b; if (a && b) gap += l - h.distance; } printf("  %.2f: %3d %3d  %3d %3d  %.3f\n", w, v, c, more, less, gap / std::max(1, v)); }
+// Models get narrower along W bit by bit, their colliders end with them, a player meets only what is in its slice, and a scene can have an end along W.
+static void TestSlices() {
+    namespace fs = std::filesystem; const std::string before = Assets::Root(), root = (fs::temp_directory_path() / ("4dspace_slices_test_" + std::to_string(GetCurrentProcessId()))).generic_u8string(); std::error_code ec; fs::remove_all(fs::u8path(root), ec); fs::create_directories(fs::u8path(root + "/models"), ec); Assets::SetRoot(root); Models::Forget();
+    auto box = [](Vec4 half) { Model m; m.shape = Model::Body; m.thickness = 0.6f; for (int i = 0; i < 8; i++) m.points.push_back({ i & 1 ? half.x : -half.x, i & 2 ? half.y : -half.y, i & 4 ? half.z : -half.z, 0 }); m.triangles = { 0,2,3, 0,3,1, 4,5,7, 4,7,6, 0,4,6, 0,6,2, 1,3,7, 1,7,5, 0,1,5, 0,5,4, 2,6,7, 2,7,3 }; m.looks.assign(12, 0); m.materials.emplace_back(); m.hulls = { m.points }; m.Measure(); return m; };
+    std::string why; Check(Models::Write("Wall", box({ 0.5f, 0.4f, 0.05f, 0 }), why) && Models::Write("Body", box({ 0.15f, 0.5f, 0.15f, 0 }), why), ("models for the test " + why).c_str());
+    const Model* wall = Models::Find("Wall"); const Mesh4D* mesh = GetMesh("Wall"); Check(wall && mesh && wall->triangles.size() > 36, "a large flat wall gets places in between"); if (wall && mesh) {
+        std::map<std::pair<uint32_t, uint32_t>, int> sides; for (size_t i = 0; i < wall->triangles.size(); i++) { const uint32_t a = wall->triangles[i], b = wall->triangles[i - i % 3 + (i + 1) % 3]; sides[{ std::min(a, b), std::max(a, b) }]++; } int open = 0; for (auto& e : sides) open += e.second != 2; Check(open == 0, "and stays closed", open, 0);
+        float last = 9, most = 0; int shown = 0; std::string widths; Scene s; auto* o = s.Create("wall"); o->Add<MeshRenderer>()->mesh = "Wall"; o->Add<Collider>()->shape = Collider::Convex; int ghost = 0, missed = 0;
+        for (int k = 0; k <= 32; k++) {
+            const float w = 0.01f * k + 0.0005f; std::vector<Vertex4> v; RenderData::Slice(*mesh, Axis(3), -w, v); float lo = 0, hi = 0, high = 0; for (auto& x : v) { lo = std::min(lo, x.p.x); hi = std::max(hi, x.p.x); high = std::max(high, x.p.y); } const float wide = hi - lo; if (last < 9) most = std::max(most, last - wide); last = wide; shown += wide > 0.1f && wide < 0.9f; if (wide > 0.3f) Check(high > 0.3f, "as high as before", high, 0.4);
+            for (float x = -0.5f; x < 0.51f; x += 0.05f) { RayHit h; const bool hit = Raycast(s, { x, 0.02f, -2, w }, Axis(2), 4, h); ghost += hit && (x < lo - 0.06f || x > hi + 0.06f || v.empty()); missed += !hit && x > lo + 0.06f && x < hi - 0.06f; }
+        }
+        Check(last == 0, "it is gone in the end", last, 0); Check(shown >= 8 && most < 0.3f, "it gets narrower bit by bit", most, 0.1); Check(ghost == 0, "nothing is hit where nothing is seen", ghost, 0); Check(missed <= 4, "and what is seen is hit", missed, 0);
     }
+    struct Feel : Component { int met = 0, entered = 0, balls = 0; const char* TypeName() const override { return "Feel"; } void Reflect(Visitor&) override {} void OnCollision(Scene&, GameObject& o) override { met++; balls += o.name == "bullet"; } void OnTrigger(Scene&, GameObject&) override { entered++; } };
+    // The player's model reaches 0.3 to both sides along W. In front of it is a thing that begins just beside its slice.
+    for (float w : { 0.0f, 0.55f }) for (bool ghostly : { false, true }) {
+        Scene s; Physics4D ph; auto* f = s.Create("floor"); f->transform.position = { 0, -0.5f, 0, 0 }; f->transform.scale = { 100, 1, 100, 100 }; f->Add<Collider>(); auto* p = s.Create("Player"); p->transform.position = { 0, 0.5f, 0, 0 }; p->Add<MeshRenderer>()->mesh = "Body"; p->Add<Collider>()->shape = Collider::Convex; auto* c = dynamic_cast<PlayerController*>(p->Add("FirstPersonController")); c->wPerMove = {}; c->stepHeight = 0;
+        auto* o = s.Create("thing"); o->transform.position = { 0, 1, 2, w }; o->transform.scale = { 4, 2, 1, 1 - 0.1f * (w > 0) }; o->Add<Collider>()->isTrigger = ghostly; auto owned = std::make_unique<Feel>(); auto* feel = owned.get(); owned->owner = o; o->components.push_back(std::move(owned)); s.gameInput = true;
+        Input::Simulate("W"); for (int i = 0; i < 60; i++) { Input::NewFrame(nullptr); s.Update(1 / 60.0f); ph.Update(s, 1 / 60.0f); } Input::Simulate(""); Input::NewFrame(nullptr); const float z = p->WorldPosition().z; const int met = ghostly ? feel->entered : feel->met;
+        if (w > 0) Check(z > 3 && met == 0, ghostly ? "a trigger that is not in sight stays silent" : "the player walks past what is not in sight", z, met); else Check((ghostly ? z > 3 : z < 1.5f) && met > 0, ghostly ? "one in sight does not" : "and not through what is", z, met);
+        auto* ball = s.Create("bullet"); ball->transform.position = { p->WorldPosition().x, 0.5f, z - 2, 0.2f }; ball->transform.scale = { 0.1f, 0.1f, 0.1f, 0.1f }; ball->Add<Collider>()->shape = Collider::Hypersphere; auto hurt = std::make_unique<Feel>(); auto* hit = hurt.get(); hurt->owner = p; p->components.push_back(std::move(hurt)); auto* b = ball->Add<Rigidbody>(); b->mass = 0.01f; b->gravityScale = 0; b->startVelocity = { 0, 0, 20, 0 }; for (int i = 0; i < 20; i++) { s.Update(1 / 60.0f); ph.Update(s, 1 / 60.0f); } Check(hit->balls > 0, "a bullet beside its slice still hits it", hit->balls, 1);
+    }
+    // Limits of the scene along W.
+    { Scene s; s.env.limitW = true; s.env.lowestW = -0.5f; s.env.highestW = 1; Scene t; t.Load(s.Save()); Check(t.env.limitW && t.env.lowestW == -0.5f && t.env.highestW == 1, "the limits are saved with the scene"); }
+    for (const char* type : { "FirstPersonController", "ThirdPersonController" }) for (float sign : { 1.0f, -1.0f }) {
+        Scene s; Physics4D ph; auto run = [&](const char* keys, float seconds, float* shake = nullptr) { Input::Simulate(keys); float last = 0; for (int i = 0; i < seconds * 60; i++) { Input::NewFrame(nullptr); s.Update(1 / 60.0f); ph.Update(s, 1 / 60.0f); const float w = s.Find("Player")->WorldPosition().w; if (shake && i > 30) *shake = std::max(*shake, std::fabs(w - last)); last = w; } Input::Simulate(""); };
+        auto* f = s.Create("floor"); f->transform.position = { 0, -0.5f, 0, 0 }; f->transform.scale = { 400, 1, 400, 400 }; f->Add<Collider>(); auto* p = s.Create("Player"); p->transform.position = { 0, 0.5f, 0, 0 }; auto* c = dynamic_cast<PlayerController*>(p->Add(type)); c->wPerMove = { 0, 0, 0.1f * sign, 0 }; s.gameInput = true; s.env.limitW = true; s.env.lowestW = -0.5f; s.env.highestW = 0.5f;
+        const std::string n = std::string(type).substr(0, 5) + (sign > 0 ? " up: " : " down: "); run("W", 2); const float far = p->WorldPosition().z * (p->WorldPosition().w * sign > 0 ? 1.0f : -1.0f); Near(p->WorldPosition().w, 0.5f * sign, 0.01, n + "walking stops at the limit"); Check(std::fabs(far) > 9, (n + "but goes on").c_str(), far); float shake = 0; run("W", 1.5f, &shake); Check(shake < 2e-3f, (n + "and stays there quietly").c_str(), shake, 0);
+        for (int i = 0; i < 60 && std::fabs(p->WorldPosition().z) > 3; i++) run("S", 0.1f); const Vec4 q = p->WorldPosition(); Near(q.w, 0.1f * sign * q.z, 0.05, n + "walking back shows the same places as before"); run(sign > 0 ? "E" : "Q", 2, nullptr); Near(p->WorldPosition().w, 0.5f * sign, 0.01, n + "moving along W stops as well"); run(sign > 0 ? "Q" : "E", 0.1f); Check(std::fabs(p->WorldPosition().w) < 0.45f, (n + "and leads back at once").c_str(), p->WorldPosition().w);
+        auto* o = s.Create("ball"); o->transform.position = { 20, 3, 0, 0 }; o->Add<Collider>()->shape = Collider::Hypersphere; auto* b = o->Add<Rigidbody>(); b->startVelocity = { 1, 0, 0, 5 * sign }; run("", 1); Near(o->WorldPosition().w, 0.5f * sign, 1e-3, n + "bodies stop too"); s.env.limitW = false; b->velocity = { 0, 0, 0, 5 * sign }; run("", 0.5f); Check(std::fabs(o->WorldPosition().w) > 1, "without limits nothing stops them", o->WorldPosition().w);
+    }
+    Assets::SetRoot(before); Models::Forget(); fs::remove_all(fs::u8path(root), ec);
 }
 static void TestLanes() {
     Scene s; std::vector<uint64_t> id; for (const char* n : { "A", "B", "C", "D", "E" }) id.push_back(s.Create(n)->id); using Ids = std::vector<uint64_t>; const std::string plain = s.Save().Dump(); Check(plain.find("lanes") == std::string::npos, "scenes without merged lanes stay as they were");
@@ -2284,7 +2314,7 @@ int RunSelfTest(const std::string& group) {
     if (group == "convex3") { known = true; TestConvex(12345); }
     if (want("rest")) { TestRest(); TestHollow(); TestCenters(); }
     if (want("query")) { TestQueries(); TestTriggers(); }
-    if (want("player")) { TestPlayers(); TestBumps(); }
+    if (want("player")) { TestPlayers(); TestBumps(); TestSlices(); }
     if (want("input")) { TestInput(); TestInputEvents(); }
     if (want("vr")) TestVR();
     if (want("shader")) TestShaders();
@@ -2305,7 +2335,6 @@ int RunSelfTest(const std::string& group) {
     if (want("bend")) TestBend();
     if (want("spots")) { TestStartSpots(); TestPlayFromHere(); }
     if (want("break")) TestBreaking();
-    if (group == "unseen") { known = true; TestUnseen(); }
     if (want("carve")) TestCarving();
     if (want("collapse")) TestCollapse();
     if (want("rename")) TestRename();

@@ -132,7 +132,7 @@ const Hint kReference[] = {
     { "Scene", "scene.spawn_prefab(\"Name\", vec4(0, 1, 0, 0))", "Creates a copy of a prefab from the project, or of an object if you give one instead of the name." },
     { "Scene", "scene.load(\"Islands\")", "Switches to another scene. Include it in the build. In a game with others, everyone goes there." },
     { "Scene", "scene.time()", "Seconds since the scene started." },
-    { "Scene", "scene.set(\"Gravity\", vec4(0, -2, 0, 0))", "Changes a setting of the scene: Gravity, Fog Density, Ambient, Sky Top, Sky Horizon, Ground or Passthrough. scene.get reads it." },
+    { "Scene", "scene.set(\"Gravity\", vec4(0, -2, 0, 0))", "Changes a setting of the scene: Gravity, Fog Density, Ambient, Sky Top, Sky Horizon, Ground, Passthrough, Limit W, Lowest W or Highest W. scene.get reads it." },
     { "Scene", "scene.label(\"Here\", self)", "Shows a text at an object or place for this frame. A color can follow." },
     { "Scene", "materials.set(\"Name\", \"Emission\", 5)", "Changes a material for all objects that use it, until the game ends. materials.get reads a field." },
     { "Program", "app.pause(true)", "The game stands still; scripts and the interface go on with dt 0. app.pause(false) ends it, app.pause() tells whether it is paused." },

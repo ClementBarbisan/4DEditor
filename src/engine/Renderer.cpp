@@ -470,7 +470,7 @@ void Renderer::Render(RenderTarget& t, const Camera4& cam, const std::vector<Dra
                 auto& e = list[i]; const Surface& m = *e.s; if (e.rank != 1 || e.it->particles || !e.it->mesh || e.box.atEye || m.depth != Surface::DepthNormal || m.stencil == Surface::StencilWrite || m.stencil == Surface::StencilWriteInvisible) continue;
                 const int copy = copies[e.it->id]++; auto* k = cutOf[e.it - items.data()]; if (k ? k->corners < 600 : e.it->mesh->tets.size() < 2000) continue;       // as quick to draw as to ask
                 auto& b = behind[{ &t, e.it->id, copy }]; b.used = 0; looks[i].known = &b;
-                for (int q = 0; q < 4; q++) { const int n = (b.next + q) % 4; BOOL seen = TRUE; if (b.open[n] && ctx->GetData(b.ask[n].Get(), &seen, sizeof seen, D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK) { b.open[n] = false; b.hidden = !seen; } }
+                for (int q = 0; q < 4; q++) { const int n = (b.next + q) % 4; BOOL seen = TRUE; if (b.open[n] && ctx->GetData(b.ask[n].Get(), &seen, sizeof seen, D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK) { b.open[n] = false; b.hidden = !seen; b.seen = seen ? b.seen + 1 : 0; } }
                 looks[i].late = b.hidden;
             }
         }
@@ -478,10 +478,13 @@ void Renderer::Render(RenderTarget& t, const Camera4& cam, const std::vector<Dra
             size_t end = i; while (end < list.size() && list[end].rank == list[i].rank && list[end].s->renderOrder == list[i].s->renderOrder) end++;
             for (size_t k = i; k < end; k++) if (!looks[k].late) row.push_back(k); for (size_t k = i; k < end; k++) if (looks[k].late) row.push_back(k); i = end;
         }
-        Bind(slice, meshLayout.Get(), D3D11_PRIMITIVE_TOPOLOGY_LINELIST_ADJ);
+        std::vector<ID3D11Predicate*> answers(list.size()); Bind(slice, meshLayout.Get(), D3D11_PRIMITIVE_TOPOLOGY_LINELIST_ADJ);
         for (size_t at = 0; at < row.size(); at++) {
-            auto& e = list[row[at]]; const Look look = looks[row[at]]; ID3D11Predicate* only = nullptr;
-            if (look.late) { ctx->RSSetViewports(1, &vp); only = Ask(*look.known, e.box); Bind(slice, meshLayout.Get(), D3D11_PRIMITIVE_TOPOLOGY_LINELIST_ADJ); }
+            auto& e = list[row[at]]; const Look look = looks[row[at]]; ID3D11Predicate* only = look.late ? answers[row[at]] : nullptr;
+            if (look.late && !only) {       // all of them at once, which saves changing everything to and fro
+                ctx->RSSetViewports(1, &vp); for (size_t k = at; k < row.size() && looks[row[k]].late && list[row[k]].s->renderOrder == e.s->renderOrder; k++) if (!answers[row[k]]) answers[row[k]] = Ask(*looks[row[k]].known, list[row[k]].box);
+                only = answers[row[at]]; Bind(slice, meshLayout.Get(), D3D11_PRIMITIVE_TOPOLOGY_LINELIST_ADJ);
+            }
             const Surface& m = *e.s; bool invisible = m.stencil == Surface::StencilWriteInvisible || m.depth == Surface::HidesOnly;
             if (!e.it->particles) ctx->PSSetShader(m.shader.empty() ? Clipped(m) ? sliceClipped.Get() : slice.ps.Get() : Custom(m.shader, false, Clipped(m)), nullptr, 0);
             if (!m.shader.empty()) BindProperties(m.shader, m.shaderProperties, true);
@@ -494,10 +497,10 @@ void Renderer::Render(RenderTarget& t, const Camera4& cam, const std::vector<Dra
             if (only) ctx->SetPredication(only, FALSE);
             drawTets(*e.it, slice);
             if (only) { ctx->SetPredication(nullptr, FALSE); stats.hidden++; } else { stats.drawn++; stats.tetrahedra += (int)e.it->mesh->tets.size() / 4; }
-            // At the end of the solid ones: is any of them hidden now? Not for all of them in every picture, as it may be found a little later.
+            // At the end of the solid ones: is any of them hidden now? Not for all of them in every picture, as it may be found a little later, and less often for those that are always visible.
             if (e.rank == 1 && (at + 1 == row.size() || list[row[at + 1]].rank != 1 || list[row[at + 1]].s->renderOrder != e.s->renderOrder)) {
                 ctx->RSSetViewports(1, &vp); bool asked = false;
-                for (size_t k = at + 1; k-- > 0 && list[row[k]].rank == 1 && list[row[k]].s->renderOrder == e.s->renderOrder;) if (auto& l = looks[row[k]]; l.known && !l.late && (picture + row[k]) % 4 == 0) { Ask(*l.known, list[row[k]].box); asked = true; }
+                for (size_t k = at + 1; k-- > 0 && list[row[k]].rank == 1 && list[row[k]].s->renderOrder == e.s->renderOrder;) if (auto& l = looks[row[k]]; l.known && !l.late && (picture + row[k]) % (4u << std::min(l.known->seen / 3, 3)) == 0) { Ask(*l.known, list[row[k]].box); asked = true; }
                 if (asked) Bind(slice, meshLayout.Get(), D3D11_PRIMITIVE_TOPOLOGY_LINELIST_ADJ);
             }
         }

@@ -37,7 +37,7 @@ protected:
     GameObject* CameraObject() const;
     Mat4 heading;                              // the view without its pitch: right, up, forward, ana
     float pitch = 0; Vec4 spawn; Mat4 spawnRotation; bool turned = false;
-    Vec4 last; float drift = 0, owed = 0;      // for wPerMove: the speed in W it causes now, and what is left to make up for
+    Vec4 last; float drift = 0, owed = 0, beyond = 0;      // for wPerMove: the speed in W it causes now, what is left to make up for, and how far it would be past the limit of the scene
     Vec4 own, walked;                          // the speed that comes from walking, and how far that may have led; being shoved is no walking
     Vec4 before, wanted; float climb = 0, hangs = 0; void StepUp(const Scene& s, struct Rigidbody& rb, const Vec4& went, float dt);      // low ledges, also those along W, which cannot be seen
     Actions::WMove wMove; Vec4 slide, slid;    // steps along W that are still to go, and the velocity they cause now

@@ -158,6 +158,7 @@ void Environment::Reflect(Visitor& v) {
     v.Float("Fog Density", fogDensity, 0.0005f, 0, 0.5f);
     v.Vector("Gravity", gravity);
     v.Bool("Passthrough", passthrough);
+    v.Bool("Limit W", limitW); v.Float("Lowest W", lowestW, 0.05f); v.Float("Highest W", highestW, 0.05f);
 }
 
 GameObject* Scene::Create(const std::string& n, GameObject* parent) {

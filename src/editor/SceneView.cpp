@@ -391,7 +391,11 @@ void Editor::WRuler(ImVec2 pos, ImVec2 size) {
         if (shared == 1 && ImGui::BeginMenu("Take Out")) { uint64_t out = 0; for (auto& k : merged->kids) { ImGui::PushID((int)k.id); if (ImGui::MenuItem(k.name.c_str())) out = k.id; ImGui::PopID(); } if (out) { scene.LeaveLane(out); r.count = 0; Changed(); } ImGui::EndMenu(); }
         ImGui::EndPopup();
     }
-    if (pressed) {
+    // The limits of the scene: a line each, which can be dragged by its handle on the scale.
+    const bool limits = scene.env.limitW && std::fabs(ana.w) > 0.5f; float* limit[2] = { &scene.env.lowestW, &scene.env.highestW }; int edgeOf = r.drag == 3 ? r.side : -1;
+    if (limits && !r.drag && hovered && mouse.y < body.y + 4) for (int i = 0; i < 2; i++) if (std::fabs(mouse.x - X(*limit[i] * ana.w)) < 6) edgeOf = i;
+    if (pressed && edgeOf >= 0) { r.drag = 3; r.side = edgeOf; r.moved = false; }
+    else if (pressed) {
         r.moved = false; r.drag = hot ? 2 : 1; r.side = side; r.dropped = hot ? hot->id : 0;
         if (hot) {
             r.grabbed = hot->id; if (io.KeyCtrl || io.KeyShift) { if (!whole(*hot)) add(*hot); else if (io.KeyCtrl) r.grabbed = 0; } else if (!whole(*hot)) only(*hot);
@@ -400,6 +404,7 @@ void Editor::WRuler(ImVec2 pos, ImVec2 size) {
             r.parts.clear(); for (auto& k : hot->kids) { auto* o = scene.Find(k.id); bool below = false; for (auto& x : hot->kids) below |= o && x.id != k.id && o->IsDescendantOf(scene.Find(x.id)); if (o && !below) r.parts.push_back({ k.id, k.from, k.to, k.part, o->transform.scale, o->WorldPosition() }); }
         }
     }
+    if (active && r.drag == 3 && limits) { const float w = (mouse.x - pos.x - width / 2) / unit / ana.w, grid = snapping != io.KeyCtrl && snap > 0 ? snap : 0.01f, to = std::round(w / grid) * grid; float& x = *limit[r.side]; const float held = r.side ? std::max(to, scene.env.lowestW) : std::min(to, scene.env.highestW); if (held != x) { x = held; Changed(); } }
     if (active && r.drag == 1) { float w = std::clamp((mouse.x - pos.x - width / 2) / unit, -r.range, r.range); if (io.KeyCtrl) w = std::round(w * 2) / 2; camPos += ana * (w - here); here = w; }
     auto round = [&](float w) { return snapping != io.KeyCtrl && snap > 0 ? std::round(w / snap) * snap : w; };
     if (active && r.drag == 2 && r.side && r.grabbed && (r.moved || std::fabs(mouse.x - r.from) > 2)) if (auto* o = scene.Find(r.grabbed); o && hot && !hot->kids.empty()) {
@@ -458,11 +463,16 @@ void Editor::WRuler(ImVec2 pos, ImVec2 size) {
         const float left = std::max(x0, body.x) + 4, right = std::min(x1, body.x + width) - 3; if (right - left < em * 1.5f) continue;
         dl->PushClipRect({ left, y }, { right, y + row }, true); const bool light = 0.3f * k.x + 0.59f * k.y + 0.11f * k.z > 0.5f; dl->AddText({ left, y + (row - 2 - em) / 2 }, light ? IM_COL32(15, 16, 20, 255) : IM_COL32(240, 240, 246, 255), b.name.c_str()); dl->PopClipRect();
     }
+    if (limits) for (int i = 0; i < 2; i++) {
+        const float x = X(*limit[i] * ana.w); const bool left = (i == 0) == (ana.w > 0); dl->AddRectFilled({ left ? body.x : std::max(x, body.x), body.y }, { left ? std::min(x, body.x + width) : body.x + width, body.y + bodyH }, IM_COL32(200, 60, 50, 46));
+    }
     dl->PopClipRect();
+    if (limits) for (int i = 0; i < 2; i++) { const float x = X(*limit[i] * ana.w); const ImU32 k = edgeOf == i ? kHot : IM_COL32(235, 95, 80, 255); dl->AddLine({ x, body.y - 4 }, { x, pos.y + size.y }, k, 2); dl->AddRectFilled({ x - 4, body.y - 12 }, { x + 4, body.y }, k, 2); }
     { const float x = std::clamp(X(here), pos.x + 1, pos.x + width - 1); char t[32]; snprintf(t, sizeof t, "W %.2f", std::fabs(here) < 0.005f ? 0.0f : here); const ImVec2 ts = ImGui::CalcTextSize(t); const float half = ts.x / 2 + 6, c = std::clamp(x, pos.x + half, std::max(pos.x + half, pos.x + width - half));
       dl->AddLine({ x, body.y - 2 }, { x, pos.y + size.y }, IM_COL32(0, 0, 0, 150), 5); dl->AddLine({ x, body.y - 2 }, { x, pos.y + size.y }, kAxis[3], 3); dl->AddRectFilled({ c - half, pos.y + 1 }, { c + half, body.y - 5 }, kAxis[3], 4); dl->AddTriangleFilled({ x - 6, body.y - 5 }, { x + 6, body.y - 5 }, { x, body.y + 2 }, kAxis[3]); dl->AddText({ c - ts.x / 2, pos.y + (head - 4 - ts.y) / 2 }, IM_COL32(20, 12, 28, 255), t); }
     dl->PopClipRect();
     if (ImGui::IsPopupOpen("wmenu")) {}
+    else if (edgeOf >= 0) ImGui::SetTooltip("%s W of the scene: %.2f\nPlayers and bodies stop here. Drag to change it", edgeOf ? "Highest" : "Lowest", *limit[edgeOf]);
     else if (hot && !hot->kids.empty()) {
         if (r.drag) ImGui::SetTooltip("%s  from %.2f to %.2f", hot->name.c_str(), hot->from, hot->to);
         else if (explain) { std::string names; for (size_t i = 0; i < hot->kids.size() && i < 8; i++) names += (i ? ", " : "") + hot->kids[i].name; if (hot->kids.size() > 8) names += ", ..."; ImGui::SetTooltip("%d objects in one lane: %s\nReaches from %.2f to %.2f\nDrag to move all of them along W, an end to resize all. Right-click to split", (int)hot->kids.size(), names.c_str(), hot->from, hot->to); }

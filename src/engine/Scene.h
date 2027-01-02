@@ -202,6 +202,8 @@ struct Environment {
     float ambient = 0.55f, fogDensity = 0.006f;
     Vec4 gravity{ 0, -9.81f, 0, 0 };
     bool passthrough = false;                  // in VR: the cameras' view of the real room in place of the sky
+    bool limitW = false; float lowestW = -2, highestW = 2;      // players and other bodies stay between them
+    float KeepW(float w) const { return limitW ? std::clamp(w, std::min(lowestW, highestW), std::max(lowestW, highestW)) : w; }
     void Reflect(Visitor& v);
 };
 

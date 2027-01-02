@@ -73,7 +73,7 @@ void PlayerController::ReflectShared(Visitor& v) {
 }
 GameObject* PlayerController::CameraObject() const { for (auto& c : owner->children) if (c->Get<Camera>() && !c->destroyed) return c.get(); return nullptr; }
 void PlayerController::Start(Scene& s) { CompletePlayer(s, *owner); if (auto* c = CameraObject(); c && VR::IsActive() && !owner->Get<ThirdPersonController>()) AddHands(s, *c); Arrive(); }
-void PlayerController::Arrive() { last = before = owner->WorldPosition(); wanted = {}; pitch = 0; climb = hangs = 0; drift = owed = 0; own = walked = {}; slide = slid = {}; spawn = owner->WorldPosition(); heading = spawnRotation = owner->WorldRotation(); }
+void PlayerController::Arrive() { last = before = owner->WorldPosition(); wanted = {}; pitch = 0; climb = hangs = 0; drift = owed = beyond = 0; own = walked = {}; slide = slid = {}; spawn = owner->WorldPosition(); heading = spawnRotation = owner->WorldRotation(); }
 void AddHands(Scene& s, GameObject& camera) {
     bool has = false; s.ForEach([&](GameObject& c) { has |= c.Get<VRHand>() != nullptr; }); if (has) return;
     for (int h = 0; h < 2; h++) {
@@ -106,7 +106,7 @@ void PlayerController::Update(Scene& s, float dt) {
     Vec4 pos = owner->WorldPosition(), wish;
     if (pos.y < -25) {
         owner->SetWorldPosition(spawn); owner->SetWorldRotation(spawnRotation); heading = spawnRotation;
-        rb->velocity = {}; pitch = 0; last = before = spawn; wanted = {}; drift = owed = 0; own = walked = {}; slide = slid = {};
+        rb->velocity = {}; pitch = 0; last = before = spawn; wanted = {}; drift = owed = beyond = 0; own = walked = {}; slide = slid = {};
         LOG_INFO("Player fell out of the world and was respawned");
         return;
     }
@@ -143,13 +143,15 @@ void PlayerController::Update(Scene& s, float dt) {
     for (int i : { 0, 2 }) {                    // no further than walking leads: a collision may push the player back
         walked[i] += own[i] * dt; const float went = std::clamp(moved[i], std::min(walked[i], 0.0f), std::max(walked[i], 0.0f)), room = std::fabs(own[i]) * 0.05f; moved[i] = went; walked[i] = std::clamp(walked[i] - went, -room, room);
     }
-    rb->velocity.w -= drift; rb->velocity -= slid; slide -= slid * dt; if (Length(slide) < 1e-4f) slide = {};
-    if (Length(moved) > 3) owed = 0; else owed += Dot(moved, perMove) - drift * dt;      // (a jump that long was a teleport)
+    // At the limit of the scene along W it stays, but how far the way would have led beyond is remembered: who walks back sees the same places as before.
+    const auto& env = s.env; const int over = !env.limitW ? 0 : pos.w >= env.KeepW(1e9f) - 5e-3f ? 1 : pos.w <= env.KeepW(-1e9f) + 5e-3f ? -1 : 0; if (over * beyond <= 0) beyond = 0;
+    { Vec4 had = slid; had.w += drift; if (over * had.w > 0 && over * rb->velocity.w < 1e-4f) had.w = rb->velocity.w; rb->velocity -= had; } slide -= slid * dt; if (Length(slide) < 1e-4f) slide = {};
+    if (Length(moved) > 3) owed = beyond = 0; else owed += Dot(moved, perMove) - drift * dt;      // (a jump that long was a teleport)
     float grip = 1 - std::exp(-dt * (rb->grounded ? 14.0f : 4.0f));
     for (int i : { 0, 2, 3 }) { rb->velocity[i] += (v[i] - rb->velocity[i]) * grip; own[i] += (v[i] - own[i]) * grip; }
     if (s.IsPlaying() && rb->grounded && Actions::Pressed(Actions::kJump)) { rb->velocity.y = jump; rb->grounded = false; }
-    { Vec4 u = rb->velocity; u.w = 0; for (int i : { 0, 2 }) u[i] = std::clamp(u[i], std::min(own[i], 0.0f), std::max(own[i], 0.0f)); drift = Dot(u, perMove) + owed * 10; rb->velocity.w += drift; slid = slide * 10; if (const float l = Length(slid); l > 25) slid = slid * (25 / l); rb->velocity += slid; }
-    StepUp(s, *rb, pos - before, dt); before = pos; wanted = Vec4(own.x, 0, own.z, own.w + drift) + slid;
+    { Vec4 u = rb->velocity; u.w = 0; for (int i : { 0, 2 }) u[i] = std::clamp(u[i], std::min(own[i], 0.0f), std::max(own[i], 0.0f)); const float rate = Dot(u, perMove); drift = rate + owed * 10; if (over) { const float at = beyond + owed + rate * dt; owed = at - rate * dt; drift = rate + owed * 10; beyond = 0; if (at * over > 0) { beyond = at; owed = -rate * dt; drift = 0; } else if (drift * over > 0) drift = 0; } rb->velocity.w += drift; slid = slide * 10; if (const float l = Length(slid); l > 25) slid = slid * (25 / l); rb->velocity += slid; }
+    StepUp(s, *rb, pos - before, dt); before = pos; wanted = Vec4(own.x, 0, own.z, own.w + drift) + slid; if (over * wanted.w > 0) wanted.w = 0;
     Place(s, dt, wish);
 
     if (!showHelp) return;

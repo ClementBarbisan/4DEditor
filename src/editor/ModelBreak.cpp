@@ -47,7 +47,7 @@ std::vector<Model> BreakModel(const Model& original, const BreakOptions& o, std:
         Vec4 a[4], b[4]; for (int i = 0; i < 4; i++) { const auto& c = fill.points[t[i]]; a[i] = Model::Lift(run[k], c.p, c.core, c.reach); b[i] = Model::Lift(run[k + 1], c.p, c.core, c.reach); }
         blocks.push_back({ { a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3] } }); cells.push_back({ { a[0], a[1], a[2], a[3], b[3] } }); cells.push_back({ { a[0], a[1], a[2], b[2], b[3] } }); cells.push_back({ { a[0], a[1], b[1], b[2], b[3] } }); cells.push_back({ { a[0], b[0], b[1], b[2], b[3] } });
     }
-    { Model bare = whole; bare.skeleton = {}; bare.weights.clear(); bare.hulls.clear(); bare.grid = 0; bare.depth.clear(); for (int l = 0; l < inside; l++) { const Mesh4D m = bare.Build(l); for (size_t t = 0; t < m.tets.size(); t += 4) surface.push_back({ { m.verts[m.tets[t]], m.verts[m.tets[t + 1]], m.verts[m.tets[t + 2]], m.verts[m.tets[t + 3]] }, l }); } }
+    { Model bare = whole; bare.skeleton.clips.clear(); bare.weights.clear(); bare.hulls.clear(); bare.grid = 0; bare.depth.clear(); for (int l = 0; l < inside; l++) { const Mesh4D m = bare.Build(l); for (size_t t = 0; t < m.tets.size(); t += 4) surface.push_back({ { m.verts[m.tets[t]], m.verts[m.tets[t + 1]], m.verts[m.tets[t + 2]], m.verts[m.tets[t + 3]] }, l }); } }
     if (whole.shape == Model::Straight) for (int end = 0; end < 2; end++) for (auto& t : fill.tets) { Bit x; x.look = 0; for (int i = 0; i < 4; i++) { x.c[i].p = Model::Lift(end ? runs[0].back() : runs[0].front(), fill.points[t[i]].p, {}, 1); x.c[i].n = Axis(3) * (end ? 1.0f : -1.0f); } surface.push_back(x); }
 
     // Around which places the pieces form: anywhere in the four dimensions, and far from each other.

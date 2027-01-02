@@ -25,6 +25,9 @@ const Help kHelp[] = {
     { "Scene", "Fog Density", "How quickly distant things fade into the sky. 0: no fog." },
     { "Scene", "Gravity", "Acceleration of falling bodies along each axis, W included." },
     { "Scene", "Passthrough", "In a headset: shows the real room in place of the sky." },
+    { "Scene", "Limit W", "Players and all bodies with a moving Rigidbody stay between Lowest W and Highest W. The W ruler shows both as lines that can be dragged." },
+    { "Scene", "Lowest W", "With Limit W: no further in the kata direction than this. What counts is the middle of an object." },
+    { "Scene", "Highest W", "With Limit W: no further in the ana direction than this." },
 
     { "Look", "Color", "Color of the surface. A texture is multiplied by it, so use white to see an image as it is." },
     { "Look", "Texture", "An image of the project." },

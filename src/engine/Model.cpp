@@ -3,6 +3,7 @@
 #include "Assets.h"
 #include "Convex4D.h"
 #include "Hull.h"
+#include "Cutting.h"
 #include "Humanoid.h"
 #include "Log.h"
 #include "Components.h"
@@ -110,12 +111,95 @@ void Model::FindCores() {
     for (int round = 0; round < 2; round++) { auto old = r; std::vector<float> sum(n), parts(n); for (size_t i = 0; i < triangles.size(); i++) { const uint32_t a = triangles[i], b = triangles[i - i % 3 + (i + 1) % 3]; sum[a] += old[b]; sum[b] += old[a]; parts[a]++; parts[b]++; } for (size_t i = 0; i < n; i++) if (parts[i] > 0) r[i] = (old[i] + sum[i] / parts[i]) / 2; }
     cores.resize(n); for (size_t i = 0; i < n; i++) cores[i] = points[i] - normal[i] * (Dot(normal[i], normal[i]) > 0.5f ? r[i] : 0.0f);
 }
-// Limbs that are thinner in 3D are thinner along W as well, but not in proportion: hands would be gone at once.
+// Cuts long edges in halves, for a Body that does not move: a large flat wall needs places in between that can end at different W.
+void Model::Divide() {
+    if (shape != Body || !skeleton.joints.empty() || !weights.empty()) return; const float longest = 0.25f; const size_t most = triangles.size() * 4 + 3000; bool any = false;
+    for (int round = 0; round < 4 && triangles.size() < most; round++) {
+        auto far = [&](uint32_t a, uint32_t b) { const Vec4 d = points[a] - points[b]; return Dot(d, d) > longest * longest; }; std::map<std::pair<uint32_t, uint32_t>, uint32_t> halves; const bool mapped = uvs.size() == triangles.size();
+        auto half = [&](uint32_t a, uint32_t b) { auto [i, fresh] = halves.try_emplace({ std::min(a, b), std::max(a, b) }, (uint32_t)points.size()); if (fresh) points.push_back((points[a] + points[b]) * 0.5f); return i->second; };
+        std::vector<uint32_t> to; std::vector<Vec4> uv; std::vector<int> look; struct C { uint32_t p; Vec4 t; }; for (size_t t = 0; t + 2 < triangles.size(); t += 3) {
+            C c[3], m[3]; bool cut[3]; int n = 0; for (int k = 0; k < 3; k++) c[k] = { triangles[t + k], mapped ? uvs[t + k] : Vec4() };
+            for (int k = 0; k < 3; k++) { const C &a = c[k], &b = c[(k + 1) % 3]; if ((cut[k] = far(a.p, b.p))) { m[k] = { half(a.p, b.p), (a.t + b.t) * 0.5f }; n++; } }
+            auto put = [&](const C& a, const C& b, const C& d) { for (auto* x : { &a, &b, &d }) { to.push_back(x->p); if (mapped) uv.push_back(x->t); } if (t / 3 < looks.size()) look.push_back(looks[t / 3]); };
+            if (!n) put(c[0], c[1], c[2]); else if (n == 3) { put(c[0], m[0], m[2]); put(m[0], c[1], m[1]); put(m[2], m[1], c[2]); put(m[0], m[1], m[2]); }
+            else if (n == 1) { int k = cut[0] ? 0 : cut[1] ? 1 : 2; put(c[k], m[k], c[(k + 2) % 3]); put(m[k], c[(k + 1) % 3], c[(k + 2) % 3]); }
+            else { int k = !cut[0] ? 0 : !cut[1] ? 1 : 2; const C &a = c[k], &b = c[(k + 1) % 3], &d = c[(k + 2) % 3], &bd = m[(k + 1) % 3], &da = m[(k + 2) % 3]; put(a, b, bd); put(a, bd, da); put(da, bd, d); }
+        }
+        if (halves.empty()) break; any = true; triangles = std::move(to); if (mapped) uvs = std::move(uv); looks = std::move(look);
+    }
+    if (any) cores.clear();
+}
+// Limbs that are thinner in 3D are thinner along W as well, but not in proportion: hands would be gone at once. What does not move ends
+// sooner the further it is from its upright middle: a wall gets narrower along W until it is gone, and stays as high.
 std::vector<float> Model::Reaches() const {
-    std::vector<float> r(cores.size()); for (size_t i = 0; i < r.size(); i++) r[i] = Length(points[i] - cores[i]); if (r.empty()) return r; auto sorted = r; auto thick = sorted.begin() + sorted.size() * 9 / 10; std::nth_element(sorted.begin(), thick, sorted.end()); const float most = std::max(*thick, 1e-6f); for (float& x : r) x = std::clamp(std::sqrt(x / most), 0.5f, 1.0f); return r;
+    std::vector<float> r(cores.size()); for (size_t i = 0; i < r.size(); i++) r[i] = Length(points[i] - cores[i]); if (r.empty()) return r; auto sorted = r; auto thick = sorted.begin() + sorted.size() * 9 / 10; std::nth_element(sorted.begin(), thick, sorted.end()); const float most = std::max(*thick, 1e-6f); for (float& x : r) x = std::clamp(std::sqrt(x / most), 0.5f, 1.0f); if (!skeleton.joints.empty()) return r;
+    std::vector<float> off(r.size()); float least = 1e9f; for (size_t i = 0; i < r.size(); i++) { const float x = points[i].x - (low.x + high.x) / 2, z = points[i].z - (low.z + high.z) / 2; least = std::min(least, off[i] = std::sqrt(x * x + z * z)); }
+    for (size_t i = 0; i < r.size(); i++) r[i] = std::max(0.5f + r[i] / 2, 0.8f) * (1 - 0.8f * std::min((off[i] - least) * 2, 1.0f)); return r;
 }
 std::vector<std::vector<Station>> Model::Stations() const { return Runs(*this, steps > 0 ? steps : triangles.size() / 3 > 1500 ? 6 : 8); }
 Vec4 Model::Lift(const Station& s, const Vec4& p, const Vec4& core, float reach) { return ::At(s, p, core, reach); }
+// Convex pieces around points at some places along W, and the same on the other side of the middle. Places are taken together as long as that adds
+// little empty space. loose: how much
+constexpr int kLevels = 12; constexpr float kEnds[] = { 0.0f, 0.1f, 0.2f, 0.3f, 0.4f, 0.495f, 0.505f, 0.6f, 0.7f, 0.8f, 0.9f, 0.999f };
+void JoinAlongW(const std::array<std::vector<Vec4>, kLevels>& at, float T, float loose, std::vector<ConvexPiece>& to4) {
+    auto wrap = [&](int from, int to, bool both, ConvexPiece& out) { std::vector<Vec4> v; for (int side = both ? 0 : 1; side < 2; side++) for (int k = from; k <= to; k++) if ((side || kEnds[k] > 0) && (to - from < 4 || k == from || k == to || k == to - 2 || k == (from + to) / 2)) for (Vec4 x : at[k]) { if (!side) x.w = -x.w; v.push_back(x); } float much = 0; out = {}; return v.size() > 4 && WrapConvex(v, out, &much) ? much : 0.0f; };
+    auto mirror = [](ConvexPiece c) { for (auto& v : c.verts) v.w = -v.w; for (auto& q : c.planes) q.first.w = -q.first.w; return c; };
+    // How much there is between two places: exact when one is a smaller copy of the other, else a little less.
+    double size[kLevels], between[kLevels] = {}; for (int k = 0; k < kLevels; k++) { std::vector<std::array<double, 3>> p; for (auto& v : at[k]) p.push_back({ v.x, v.y, v.z }); ConvexHull<3> h; size[k] = p.size() > 3 && h.Make(p) ? std::cbrt(std::fabs(h.Volume(p))) : 0; }
+    for (int k = 0; k + 1 < kLevels; k++) { const double x = size[k], y = size[k + 1]; between[k] = T * (kEnds[k + 1] - kEnds[k]) * (x * x * x + x * x * y + x * y * y + y * y * y) / 4; }
+    int last = 0; for (int from = 0; from + 1 < kLevels; from = last) {
+        last = from; while (last + 1 < kLevels && !at[last].empty() && !at[last + 1].empty()) last++; if (last == from) { last++; continue; }
+        const bool both = from == 0; ConvexPiece c; for (;; last = from + (last - from) / 2) { double sum = 0; for (int k = from; k < last; k++) sum += between[k] * (both ? 2 : 1); const float all = wrap(from, last, both, c); if (last == from + 1 || all <= sum * loose) break; }
+        if (c.verts.empty()) continue; if (!both) to4.push_back(mirror(c)); to4.push_back(std::move(c));
+    }
+}
+// The same for a small convex part of the inside.
+void Model::Along(const std::vector<Corner>& part, std::vector<ConvexPiece>& out) const {
+    std::array<std::vector<Vec4>, kLevels> at; const float T = thickness / 2; for (int k = 0; k < kLevels; k++) {
+        auto put = [&](const Vec4& p, const Vec4& core, float reach) { const float x = std::min(kEnds[k] / reach, 1.0f); Vec4 v = core + (p - core) * std::sqrt(1 - x * x); v.w = T * kEnds[k]; for (auto& o : at[k]) if (Dot(o - v, o - v) < 4e-6f) return; at[k].push_back(v); };
+        for (size_t i = 0; i < part.size(); i++) { if (part[i].reach >= kEnds[k]) put(part[i].p, part[i].core, part[i].reach); for (size_t j = i + 1; j < part.size(); j++) if ((part[i].reach < kEnds[k]) != (part[j].reach < kEnds[k])) { const float t = (kEnds[k] - part[i].reach) / (part[j].reach - part[i].reach); put(Lerp(part[i].p, part[j].p, t), Lerp(part[i].core, part[j].core, t), kEnds[k]); } }
+    } JoinAlongW(at, T, 2.0f, out);
+}
+// Colliders for bodies. Their limbs and walls end at different places along W, and one hull around all of that would go on where nothing
+// is seen any more. So the surface is cut at many W, and each hull holds what is seen of its part there. Where that stays convex it is one piece.
+static std::vector<ConvexPiece> AlongW(const Model& m, const std::vector<std::vector<Station>>& runs, const std::vector<float>& reaches) {
+    const float T = m.thickness / 2; static constexpr int kWays = 42; const auto& run = runs[0]; const size_t n = m.points.size(), count = m.triangles.size() / 3;
+    std::vector<Vec4> ways; for (int i = 0; i < 27; i++) if (i != 13) ways.push_back(Normalize(Vec4((float)(i % 3 - 1), (float)(i / 3 % 3 - 1), (float)(i / 9 - 1), 0))); for (int i = 0; (int)ways.size() < kWays; i++) { const float y = 1 - 2 * (i + 0.5f) / (kWays - 26), a = i * 2.39996f, s = std::sqrt(1 - y * y); ways.push_back({ s * std::cos(a), y, s * std::sin(a), 0 }); }
+    struct Part { std::vector<std::pair<Vec4, float>> planes; Vec4 low{ 1e9f, 1e9f, 1e9f, 0 }, high{ -1e9f, -1e9f, -1e9f, 0 }; }; std::vector<Part> parts;
+    for (auto& h : m.hulls) { std::vector<std::array<double, 3>> p; for (auto& v : h) p.push_back({ v.x, v.y, v.z }); ConvexHull<3> hull; if (!hull.Make(p)) continue; Part q; for (auto& f : hull.facets) q.planes.push_back({ Vec4((float)f.n[0], (float)f.n[1], (float)f.n[2], 0), (float)f.d + 0.015f }); for (auto& v : h) for (int a = 0; a < 3; a++) { q.low[a] = std::min(q.low[a], v[a] - 0.015f); q.high[a] = std::max(q.high[a], v[a] + 0.015f); } parts.push_back(std::move(q)); }
+    struct Far { std::array<float, kWays> d; std::array<Vec4, kWays> at; bool any = false; Far() { d.fill(-1e30f); } void Add(const Vec4& p, const std::vector<Vec4>& ways) { any = true; for (int k = 0; k < kWays; k++) if (const float x = p.x * ways[k].x + p.y * ways[k].y + p.z * ways[k].z; x > d[k] + 1e-6f) { d[k] = x; at[k] = p; } } };
+    struct Flat { Vec4 v[4]; int n; }; using Slices = std::array<std::vector<Flat>, kLevels>; std::vector<Slices> cuts(parts.size());       // of the surface within each part
+    std::vector<Vec4> lifted(n * run.size()); for (size_t k = 0; k < run.size(); k++) for (size_t i = 0; i < n; i++) lifted[k * n + i] = At(run[k], m.points[i], m.cores[i], reaches[i]);
+    Cutting::Shared(kLevels, [&](size_t level) {
+        const float w = T * kEnds[level] + 1e-6f; std::vector<Vec4> poly, next;
+        for (size_t k = 0; k + 1 < run.size(); k++) for (size_t t = 0; t < count; t++) {
+            uint32_t c[3] = { m.triangles[t * 3], m.triangles[t * 3 + 1], m.triangles[t * 3 + 2] }; const Vec4 *a = &lifted[k * n], *b = &lifted[(k + 1) * n]; if (std::min({ a[c[0]].w, a[c[1]].w, a[c[2]].w, b[c[0]].w, b[c[1]].w, b[c[2]].w }) > w || std::max({ a[c[0]].w, a[c[1]].w, a[c[2]].w, b[c[0]].w, b[c[1]].w, b[c[2]].w }) < w) continue; std::sort(c, c + 3);
+            const Vec4* tets[3][4] = { { &a[c[0]], &a[c[1]], &a[c[2]], &b[c[2]] }, { &a[c[0]], &a[c[1]], &b[c[1]], &b[c[2]] }, { &a[c[0]], &b[c[0]], &b[c[1]], &b[c[2]] } };
+            for (auto& q : tets) {
+                const Vec4 *lo[4], *hi[4]; int l = 0, h = 0; for (auto* v : q) (v->w < w ? lo[l++] : hi[h++]) = v; if (!l || !h) continue; auto cut = [&](const Vec4* x, const Vec4* y) { return Lerp(*x, *y, (w - x->w) / (y->w - x->w)); };
+                Vec4 flat[4]; int size = 0; if (l == 2) { flat[size++] = cut(lo[0], hi[0]); flat[size++] = cut(lo[0], hi[1]); flat[size++] = cut(lo[1], hi[1]); flat[size++] = cut(lo[1], hi[0]); } else for (int i = 0; i < 3; i++) flat[size++] = l == 1 ? cut(lo[0], hi[i]) : cut(lo[i], hi[0]);
+                Vec4 low = flat[0], high = low; for (int i = 1; i < size; i++) for (int x = 0; x < 3; x++) { low[x] = std::min(low[x], flat[i][x]); high[x] = std::max(high[x], flat[i][x]); }
+                for (size_t p = 0; p < parts.size(); p++) { const Part& part = parts[p]; bool away = false; for (int x = 0; x < 3; x++) away |= low[x] > part.high[x] || high[x] < part.low[x]; if (away) continue;
+                    poly.assign(flat, flat + size); for (auto& s : part.planes) { bool out = false; for (auto& v : poly) out |= Dot(s.first, v) > s.second; if (!out) continue; next.clear(); for (size_t i = 0; i < poly.size(); i++) { const Vec4 &x = poly[i], &y = poly[(i + 1) % poly.size()]; const float d = Dot(s.first, x) - s.second, e = Dot(s.first, y) - s.second; if (d <= 0) next.push_back(x); if ((d < 0 && e > 0) || (d > 0 && e < 0)) next.push_back(Lerp(x, y, d / (d - e))); } poly.swap(next); if (poly.empty()) break; }
+                    if (poly.size() < 3) continue; for (size_t i = 0; i < poly.size();) { Flat f; f.n = 0; f.v[f.n++] = poly[0]; for (i = std::max<size_t>(i, 1); i < poly.size() && f.n < 4; i++) f.v[f.n++] = poly[i]; while (f.n < 4) { f.v[f.n] = f.v[f.n - 1]; f.n++; } cuts[p][level].push_back(f); } }
+            }
+        }
+    });
+    auto volume = [](const Far& f) { if (!f.any) return 0.0; std::vector<std::array<double, 3>> p; for (auto& v : f.at) { bool twice = false; for (auto& q : p) twice |= std::fabs(q[0] - v.x) + std::fabs(q[1] - v.y) + std::fabs(q[2] - v.z) < 1e-4; if (!twice) p.push_back({ v.x, v.y, v.z }); } ConvexHull<3> h; return p.size() > 3 && h.Make(p) ? std::fabs(h.Volume(p)) : 0.0; };
+    std::vector<std::vector<ConvexPiece>> made(parts.size()); Cutting::Shared(parts.size(), [&](size_t p) { std::function<void(const Slices&, int)> fit = [&](const Slices& cut, int depth) {
+        // Doorways, rooms and what is left near the ends: it is divided where that leaves much less empty space.
+        if (depth < 4 && !m.Moves()) {
+            static const int look[] = { 0, 4, 7, 9 }; Vec4 low{ 1e9f, 1e9f, 1e9f, 0 }, high = low * -1; double own = 0, best = 0; int axis = 0; float place = 0; for (int k : look) { Far f; for (auto& x : cut[k]) for (int i = 0; i < x.n; i++) { f.Add(x.v[i], ways); for (int a = 0; a < 3; a++) { low[a] = std::min(low[a], x.v[i][a]); high[a] = std::max(high[a], x.v[i][a]); } } own += volume(f); } best = own * 0.85;
+            if (own > 1e-5) for (int a = 0; a < 3; a++) if (high[a] - low[a] > 0.06f) for (int q = 1; q < 4; q++) {
+                const float at = low[a] + (high[a] - low[a]) * q / 4; double sum = 0; for (int k : look) { Far l, h; for (auto& x : cut[k]) for (int i = 0; i < x.n; i++) { const Vec4 &u = x.v[i], &v = x.v[(i + 1) % x.n]; (u[a] < at ? l : h).Add(u, ways); if ((u[a] < at) != (v[a] < at)) { const Vec4 mid = Lerp(u, v, (at - u[a]) / (v[a] - u[a])); l.Add(mid, ways); h.Add(mid, ways); } } sum += volume(l) + volume(h); if (sum >= best) break; } if (sum < best) { best = sum; axis = a; place = at; } }
+            if (own > 1e-5 && best < own * 0.85) { Slices half[2]; for (int k = 0; k < kLevels; k++) for (auto& x : cut[k]) for (int side = 0; side < 2; side++) { Vec4 v[8]; int n = 0; for (int i = 0; i < x.n; i++) { const Vec4 &u = x.v[i], &w = x.v[(i + 1) % x.n]; const float d = side ? place - u[axis] : u[axis] - place, e = side ? place - w[axis] : w[axis] - place; if (d <= 0) v[n++] = u; if ((d < 0 && e > 0) || (d > 0 && e < 0)) v[n++] = Lerp(u, w, d / (d - e)); } if (n < 3) continue; for (int i = 1; i + 1 < n; i += 2) half[side][k].push_back({ { v[0], v[i], v[i + 1], v[std::min(i + 2, n - 1)] }, 4 }); } fit(half[0], depth + 1); fit(half[1], depth + 1); return; }
+        }
+        std::array<Far, kLevels> far; for (int k = 0; k < kLevels; k++) for (auto& x : cut[k]) for (int i = 0; i < x.n; i++) far[k].Add(x.v[i], ways);
+        std::array<std::vector<Vec4>, kLevels> at; for (int k = 0; k < kLevels; k++) if (far[k].any) for (Vec4 v : far[k].at) { v.w = T * kEnds[k]; bool twice = false; for (auto& o : at[k]) twice |= Dot(o - v, o - v) < 4e-6f; if (!twice) at[k].push_back(v); }
+        JoinAlongW(at, T, 1.2f, made[p]);
+    }; fit(cuts[p], 0); });
+    std::vector<ConvexPiece> r; for (auto& m2 : made) for (auto& c : m2) r.push_back(std::move(c)); return r;
+}
 Mesh4D Model::Build(int only, ModelRig* rig) const {
     if (!solid.empty()) {       // a piece
         Mesh4D m; std::vector<uint32_t> to(solid.size(), ~0u); for (size_t t = 0; t + 3 < solidTets.size(); t += 4) if (only < 0 || looks[t / 4] == only) for (int k = 0; k < 4; k++) { const uint32_t i = solidTets[t + k]; if (to[i] == ~0u) { to[i] = (uint32_t)m.verts.size(); m.verts.push_back(solid[i]); m.verts.back().p -= pivot; } m.tets.push_back(to[i]); }
@@ -188,6 +272,7 @@ Mesh4D Model::Build(int only, ModelRig* rig) const {
         std::vector<std::vector<Run>> stretches; if (whole) stretches.push_back(few); else for (auto& r : few) for (size_t k = 0; k + 1 < r.size(); k++) stretches.push_back({ { r[k], r[k + 1] } });
         for (auto& s : stretches) { ConvexPiece c; if (Extrude(h, s, c, mass, middle, far)) m.pieces.push_back(std::move(c)); }
     }
+    if (body && twist == 0 && runs.size() == 1) if (auto exact = AlongW(*this, runs, reaches); !exact.empty()) m.pieces = std::move(exact);
     if (mass.v > 1e-12) { m.hasMass = true; for (int i = 0; i < 4; i++) { m.centroid[i] = (float)(mass.first[i] / mass.v); if (std::fabs(m.centroid[i]) < 1e-4f) m.centroid[i] = 0; m.moment[i] = std::max((float)(mass.second[i] / mass.v) - m.centroid[i] * m.centroid[i], 1e-6f); } }
     // Vertices that no tetrahedron uses would only cost memory, and make the bounds too large.
     std::vector<uint32_t> to(m.verts.size(), ~0u); std::vector<Vertex4> used; std::vector<ModelRig::From> from; for (uint32_t& i : m.tets) { if (to[i] == ~0u) { to[i] = (uint32_t)used.size(); used.push_back(m.verts[i]); if (rig) from.push_back(rig->verts[i]); } i = to[i]; } m.verts = std::move(used); if (rig) rig->verts = std::move(from);
@@ -285,7 +370,7 @@ bool Model::Load(const Json& j, std::string& error) {
     auto uv = numbers(j, "uvs"); if (uv.size() == triangles.size() * 2) for (size_t i = 0; i < uv.size(); i += 2) uvs.push_back({ uv[i], uv[i + 1], 0, 0 });
     readLooks(triangles.size() / 3);
     if (auto* h = j.Find("hulls")) for (auto& p : h->arr) { std::vector<float> v; for (auto& x : p.arr) v.push_back((float)x.FloatOr(0)); hulls.push_back(places(v)); }
-    grid = std::clamp((int)number(j, "grid", 0), 0, 64); depth = numbers(j, "depth"); Measure(); if (shape == Body) { cores = places(numbers(j, "cores")); if (cores.size() != points.size()) FindCores(); }
+    grid = std::clamp((int)number(j, "grid", 0), 0, 64); depth = numbers(j, "depth"); Measure(); if (shape == Body) { cores = places(numbers(j, "cores")); if (!j.Find("skeleton")) Divide(); if (cores.size() != points.size()) FindCores(); }
     if (auto* s = j.Find("skeleton")) {
         if (!skeleton.Load(*s, error)) return false; const auto a = numbers(j, "weightJoints"), b = numbers(j, "weights"); if (a.size() != points.size() * 4 || b.size() != a.size()) return fail("the weights of its bones are damaged");
         for (size_t i = 0; i < points.size(); i++) { Skeleton::Weight w; float sum = 0; for (int k = 0; k < 4; k++) if (const float x = b[i * 4 + k], n = a[i * 4 + k]; x > 0) { if (!(n >= 0 && n < (float)skeleton.joints.size())) return fail("a point follows a bone that does not exist"); w.joint[k] = (int)n; w.part[k] = x; sum += x; } if (sum > 0) for (float& x : w.part) x /= sum; weights.push_back(w); }
@@ -315,7 +400,7 @@ const Mesh4D* Models::Mesh(const std::string& name) {
 }
 const ModelRig* Models::Rig(const std::string& name) { if (!Mesh(name)) return nullptr; auto i = rigs.find(name); return i == rigs.end() ? nullptr : i->second.get(); }
 void Models::Forget() { for (auto& m : meshes) ForgetConvex(m.first); Human::Forget(); models.clear(); meshes.clear(); rigs.clear(); }
-bool Models::Write(const std::string& name, const Model& given, std::string& error) { Model m = given; if (m.shape == Model::Body && m.cores.size() != m.points.size()) m.FindCores(); if (!Assets::SafeName(name) || name.find('#') != std::string::npos) { error = "'" + name + "' cannot be used as a name"; return false; } if (!WriteTextFile(PathOf(name), m.Save().Dump())) { error = "could not write " + PathOf(name); return false; } Forget(); return true; }
+bool Models::Write(const std::string& name, const Model& given, std::string& error) { Model m = given; m.Divide(); if (m.shape == Model::Body && m.cores.size() != m.points.size()) m.FindCores(); if (!Assets::SafeName(name) || name.find('#') != std::string::npos) { error = "'" + name + "' cannot be used as a name"; return false; } if (!WriteTextFile(PathOf(name), m.Save().Dump())) { error = "could not write " + PathOf(name); return false; } Forget(); return true; }
 void Models::Dress(Surface& s, const Model::Look& l) { s.color = l.color; s.texture = l.texture; s.textureSize = 1; s.roughness = l.roughness; s.emissive = l.emissive; s.emission = l.emissive.x + l.emissive.y + l.emissive.z > 0 ? 1.0f : 0.0f; s.blend = l.blend; s.opacity = l.blend ? l.color.w : 1; }
 GameObject* Models::Place(Scene& scene, const std::string& name, GameObject* parent, bool solid) {
     const Model* m = Find(name); if (!m) return nullptr; const std::string plain = Plain(name); GameObject* o = nullptr;

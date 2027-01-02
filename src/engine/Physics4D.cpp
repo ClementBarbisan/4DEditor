@@ -322,6 +322,14 @@ float Meet(const Body& a, const Body& b) {
     const float room = whole(ha > hb - 1e-4f ? a : b) || (std::fabs(ha - hb) < 1e-4f) ? 0 : std::fabs(ha - hb);
     return std::clamp(std::clamp(a.pos.w, b.pos.w - room, b.pos.w + room) - a.pos.w, a.wholeFrom - b.wholeTo, a.wholeTo - b.wholeFrom);
 }
+// A player touches what does not move, and other players, with the slice of it that is seen: not with what of its model lies further along W, where
+// it would bump into things that are nowhere in sight. What flies or rolls meets all of it, since others may see that part.
+bool Thin(const Body& x, const Body& o) { return x.Dynamic() && x.rb->keepsW && (!o.Dynamic() || o.rb->keepsW) && !x.col->isTrigger && (x.shape == Collider::Convex || x.shape == Collider::Hyperbox); }
+constexpr float kThin = 0.05f;
+Body Flat(Body b) {
+    float far = 0; if (b.shape == Collider::Hyperbox) far = b.half.w; else { if (b.set) far = std::max(std::fabs(b.set->low.w), std::fabs(b.set->high.w)); else if (b.convex.shape) { if (b.convex.shape->verts.empty()) far = b.convex.shape->bound; else for (auto& v : b.convex.shape->verts) far = std::max(far, std::fabs(v.w)); } far *= std::fabs(b.convex.scale.w); }
+    if (far > kThin) { const float f = kThin / far; b.half.w *= f; b.convex.scale.w *= f; b.inner = std::min(b.inner, kThin); } return b;
+}
 Body Shifted(Body b, float w) { b.pos.w += w; b.convex.origin.w += w; b.core.w += w; return b; }
 
 // hollow: also the bodies without a Collider
@@ -402,10 +410,11 @@ bool RayBody(const Body& b, const Vec4& from, const Vec4& dir, float maxDistance
 float FreeWay(const Body& b, const std::vector<Body>& all, float h, const std::set<std::pair<uint64_t, uint64_t>>& joined) {
     float free = 1; std::vector<std::pair<Vec4, float>> cores; const Vec4& s = b.convex.scale;
     if (b.set) for (auto& q : b.set->parts) cores.push_back({ b.convex.origin + b.convex.rot * (q.center * s), 0.5f * q.inner * std::min({ s.x, s.y, s.z, s.w }) }); else cores.push_back({ b.core, b.inner });
-    float least = 1e9f; for (auto& c : cores) least = std::min(least, c.second);
+    float least = 1e9f; for (auto& c : cores) least = std::min(least, c.second); if (b.rb && b.rb->keepsW) least = std::min(least, kThin);
     for (auto& real : all) {
         if (&real == &b || real.hollow || real.col->isTrigger || Ignore(real, b) || (!joined.empty() && joined.count(std::minmax(real.go->id, b.go->id)))) continue; Body near4; if (Reaches(real, b)) near4 = Shifted(real, Meet(real, b)); const Body& o = Reaches(real, b) ? near4 : real; const Vec4 way = (b.vel - o.vel + o.moved) * h; const float l = Length(way); if (l <= least || (!Endless(o) && Length(o.pos - b.pos) > b.bound + o.bound + l)) continue;
-        for (auto& [at, inner] : cores) { if (l <= inner) continue;
+        const bool thin = Thin(b, real); for (auto& [full, size] : cores) {
+        const Vec4 ana = b.rot.Col(3), at = thin ? full - ana * Dot(full - b.convex.origin, ana) : full; const float inner = thin ? std::min(size, kThin) : size; if (l <= inner) continue;
         Body core{}, wall = o; core.shape = Collider::Hypersphere; core.pos = at; core.radius = core.bound = inner * 1.02f; core.convex.shape = PointShape(); core.convex.origin = at; core.convex.radius = core.radius; std::vector<Manifold> ms; Body *p = &wall, *q = &core;
         if (Collide(p, q, ms)) { for (auto& m : ms) if (Dot(way, m.n) * (p == &wall ? 1.0f : -1.0f) < 0) free = 0; continue; }     // it touches already: not deeper, the contact pushes it back
         RayHit hit; if (RayBody(o, at, way / l, l * free, inner, hit)) free = std::min(free, std::max(hit.distance, 0.0f) / l); }
@@ -525,7 +534,7 @@ void Physics4D::Step(Scene& scene, float h) {
     struct Early { size_t i, j; Body *a, *b; bool touch; std::vector<Manifold> all; }; std::vector<Early> early; size_t fresh = 0, next = 0;
     for (size_t i = 0; i < bodies.size(); i++) for (size_t j = i + 1; j < bodies.size(); j++) {
         Body &a = bodies[i], &b = bodies[j]; const float r = a.bound + b.bound; if ((!a.Dynamic() && !b.Dynamic()) || Endless(a) || Endless(b) || Dot(a.pos - b.pos, a.pos - b.pos) > r * r) continue;
-        if (a.hollow || b.hollow || (a.shape != Collider::Convex && b.shape != Collider::Convex) || Ignore(a, b) || Reaches(a, b)) continue;
+        if (a.hollow || b.hollow || (a.shape != Collider::Convex && b.shape != Collider::Convex) || Ignore(a, b) || Reaches(a, b) || Thin(a, b) || Thin(b, a)) continue;
         if (memory->met.insert(std::minmax(a.go->id, b.go->id)).second) fresh++; early.push_back({ i, j, &a, &b, false, {} });
     }
     const bool many = fresh >= 12 || (memory->heavy && early.size() >= 12); using Clock = std::chrono::steady_clock; const auto begun = Clock::now(); if (many) Cutting::Shared(early.size(), [&](size_t k) { auto& e = early[k]; e.touch = Collide(e.a, e.b, e.all, memory.get()); }, true); else early.clear();
@@ -536,9 +545,13 @@ void Physics4D::Step(Scene& scene, float h) {
         if (a->hollow || b->hollow || Ignore(*a, *b) || (!joined.empty() && joined.count(std::minmax(a->go->id, b->go->id)))) continue;
         bool triggerPair = a->col->isTrigger || b->col->isTrigger;
         if (!a->Dynamic() && !b->Dynamic() && !(triggerPair && (a->rb || b->rb))) continue;
-        std::vector<Manifold> all; Body moved; const Body *at = a, *bt = b;      // at, bt: where they are for each other
+        std::vector<Manifold> all; Body moved, slim; const Body *at = a, *bt = b;      // at, bt: where they are for each other
         while (next < early.size() && (early[next].i < i || (early[next].i == i && early[next].j < j))) next++;
         if (next < early.size() && early[next].i == i && early[next].j == j) { auto& e = early[next]; if (!e.touch) continue; a = e.a; b = e.b; at = a; bt = b; all = std::move(e.all); }
+        else if (const bool ta = Thin(*a, *b), tb = !ta && Thin(*b, *a); ta || tb) {       // one of two players is enough: it meets what is seen of the other
+            slim = Flat(ta ? *a : *b); Body *p = ta ? &slim : a, *q = tb ? &slim : b; if (Reaches(*p, *q)) { moved = Shifted(*p, Meet(*p, *q)); p = &moved; }
+            const Body* one = p; if (!Collide(p, q, all, memory.get())) continue; if (p != one) std::swap(a, b); at = p; bt = q;
+        }
         else if (Reaches(*a, *b)) {
             moved = Shifted(*a, Meet(*a, *b)); Body *p = &moved, *q = b; if (!Collide(p, q, all)) continue;
             if (p != &moved) { std::swap(a, b); at = a; bt = &moved; } else at = &moved;
@@ -613,7 +626,9 @@ void Physics4D::Step(Scene& scene, float h) {
             rot = Orthonormalize(r * b.rot);
             b.go->SetWorldRotation(rot);
         }
-        b.go->SetWorldPosition(b.pos + b.vel * (h * way[&b - bodies.data()]) + b.push - rot * b.com);
+        Vec4 to = b.pos + b.vel * (h * way[&b - bodies.data()]) + b.push - rot * b.com;
+        if (b.Dynamic()) { const float w = scene.env.KeepW(to.w); if (w != to.w) { b.vel.w = to.w > w ? std::min(b.vel.w, 0.0f) : std::max(b.vel.w, 0.0f); to.w = w; } }
+        b.go->SetWorldPosition(to);
         if (b.Dynamic()) { b.rb->velocity = b.vel; b.rb->angular = b.ang; }
         if (b.Dynamic() && b.rb->canRest) {
             // What creeps along on others is slowed down, so that a pile settles. Nothing in the air is, as it has to fall.

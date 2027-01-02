@@ -68,7 +68,7 @@ private:
     std::vector<std::unique_ptr<KeptCut>> kept; std::map<const Mesh4D*, RenderData::CutSizes> cutSizes; std::vector<KeptCut*> cutOf; ComPtr<ID3D11VertexShader> keepVs, flatVs, flatShadowVs; ComPtr<ID3D11GeometryShader> keepGs; void KeepCuts(const RenderTarget& t, const std::vector<DrawItem>& items, const Camera4& cam);
     // What is known about objects that may be behind others. The answers come a few pictures later. `hidden` only decides how an object is drawn: one that was hidden
     // is drawn last, and only if the graphics card finds, in the same picture, that its box can be seen. So nothing ever appears too late.
-    struct Behind { ComPtr<ID3D11Predicate> ask[4]; bool open[4] = {}; int next = 0, used = 0; bool hidden = false; };
+    struct Behind { ComPtr<ID3D11Predicate> ask[4]; bool open[4] = {}; int next = 0, used = 0, seen = 0; bool hidden = false; };      // seen: how many answers in a row said that it is visible
     std::map<std::tuple<const RenderTarget*, uint64_t, int>, Behind> behind; ComPtr<ID3D11VertexShader> boxVs; ComPtr<ID3D11Buffer> boxCB; unsigned picture = 0;
     // Models that move: a compute shader brings the vertices to where the bones are.
     struct BendData { ComPtr<ID3D11ShaderResourceView> corners, from, fromEdges, stations, uvs; UINT verts = 0, edges = 0; }; ComPtr<ID3D11ComputeShader> bendCs; ComPtr<ID3D11Buffer> bendCB, bendJoints, bendCenters; ComPtr<ID3D11ShaderResourceView> bendJointsSrv, bendCentersSrv; size_t bendRoom = 0, centerRoom = 0;
